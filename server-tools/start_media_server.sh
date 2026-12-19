@@ -46,18 +46,33 @@ SRV_PY=""
 for cand in "$SCRIPT_DIR/serve_library.py" "$HOME/serve_library.py"; do
     if [ -f "$cand" ]; then SRV_PY="$cand"; break; fi
 done
+# HTTP Basic Auth for remote VLC access: VLC sends
+# ``http://user:pass@host:8000/...`` and the server answers 401 without it.
+# The password file is created by setup_all.sh (or manually with:
+#   echo -n "yourpassword" > ~/.flametv_server_password
+# Username is always ``flametv``; only ever set this on a trusted home LAN.
+PW_ARGS=""
+if [ -f "$HOME/.flametv_server_password" ]; then
+    PW_ARGS="--password-file $HOME/.flametv_server_password"
+    PW_INFO=" + Basic auth (user flametv)"
+elif [ -n "${FLAMETV_PASSWORD:-}" ]; then
+    PW_INFO=" + Basic auth via FLAMETV_PASSWORD env"
+else
+    PW_INFO=" - NO AUTH (trusted-LAN only!)"
+fi
 if [ -n "$MAIN_RUNNING" ]; then
     echo "media server already running (pid $MAIN_RUNNING)"
 else
     if [ -n "$SRV_PY" ]; then
-        nohup python3 "$SRV_PY" --port 8000 --bind "$BIND" --directory "$LIB" > "$HOME/media_server.log" 2>&1 &
+        # shellcheck disable=SC2086
+        nohup python3 "$SRV_PY" --port 8000 --bind "$BIND" --directory "$LIB" $PW_ARGS > "$HOME/media_server.log" 2>&1 &
         KIND="serve_library.py"
     else
         nohup python3 -m http.server 8000 --bind "$BIND" --directory "$LIB" > "$HOME/media_server.log" 2>&1 &
         KIND="http.server fallback"
     fi
     echo $! > "$PIDFILE"
-    echo "media server started (pid $!), serving $LIB on http://$BIND:8000 (home LAN only, $KIND)"
+    echo "media server started (pid $!), serving $LIB on http://$BIND:8000 (home LAN only$PW_INFO, $KIND)"
 fi
 # Second instance on the Wi-Fi Direct (SiFi) address when a group is up,
 # so a TV joined to the phone's SiFi group can sync/download with no
@@ -68,12 +83,13 @@ if [ -n "$P2P_IP" ] && [ "$P2P_IP" != "$BIND" ]; then
         echo "p2p media server already running (pid $(cat "$PID2"))"
     else
         if [ -n "$SRV_PY" ]; then
-            nohup python3 "$SRV_PY" --port 8000 --bind "$P2P_IP" --directory "$LIB" > "$HOME/media_server_p2p.log" 2>&1 &
+            # shellcheck disable=SC2086
+            nohup python3 "$SRV_PY" --port 8000 --bind "$P2P_IP" --directory "$LIB" $PW_ARGS > "$HOME/media_server_p2p.log" 2>&1 &
         else
             nohup python3 -m http.server 8000 --bind "$P2P_IP" --directory "$LIB" > "$HOME/media_server_p2p.log" 2>&1 &
         fi
         echo $! > "$PID2"
-        echo "p2p media server started (pid $!), serving $LIB on http://$P2P_IP:8000 (SiFi link)"
+        echo "p2p media server started (pid $!), serving $LIB on http://$P2P_IP:8000 (SiFi link$PW_INFO)"
     fi
 fi
 # Loopback instance: serves this device's own FlameTV install at
@@ -84,11 +100,12 @@ if [ "$BIND" != "127.0.0.1" ]; then
         echo "loopback media server already running (pid $(cat "$PID3"))"
     else
         if [ -n "$SRV_PY" ]; then
-            nohup python3 "$SRV_PY" --port 8000 --bind 127.0.0.1 --directory "$LIB" > "$HOME/media_server_loopback.log" 2>&1 &
+            # shellcheck disable=SC2086
+            nohup python3 "$SRV_PY" --port 8000 --bind 127.0.0.1 --directory "$LIB" $PW_ARGS > "$HOME/media_server_loopback.log" 2>&1 &
         else
             nohup python3 -m http.server 8000 --bind 127.0.0.1 --directory "$LIB" > "$HOME/media_server_loopback.log" 2>&1 &
         fi
         echo $! > "$PID3"
-        echo "loopback media server started (pid $!), serving $LIB on http://127.0.0.1:8000"
+        echo "loopback media server started (pid $!), serving $LIB on http://127.0.0.1:8000$PW_INFO"
     fi
 fi

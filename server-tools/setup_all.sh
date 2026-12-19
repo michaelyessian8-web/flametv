@@ -135,6 +135,21 @@ if [ -n "${FLAMETV_MEDIA_DIR:-}" ]; then
     info "FLAMETV_MEDIA_DIR=$MEDIA_DIR overrides the config at runtime"
 fi
 
+# --- 3b. server password for VLC remote access ------------------------------
+step "3b/8 Server password (VLC remote access)"
+PW_FILE="$HOME_DIR/.flametv_server_password"
+if [ -f "$PW_FILE" ] && [ -s "$PW_FILE" ]; then
+    ok "server password already set ($PW_FILE)"
+else
+    PW=$(head -c 24 /dev/urandom 2>/dev/null | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+    if [ -z "$PW" ]; then
+        PW=$(date +%s | sha256sum | base64 | head -c 24)
+    fi
+    printf '%s' "$PW" > "$PW_FILE"
+    chmod 600 "$PW_FILE"
+    ok "created server password at $PW_FILE"
+fi
+
 # --- 4. Transmission install ---------------------------------------------------
 step "4/8 Transmission (loopback downloader)"
 if command -v transmission-daemon >/dev/null 2>&1 || [ -x "$TERMUX_PREFIX/bin/transmission-daemon" ]; then
@@ -418,6 +433,15 @@ echo "TV install page:           $BASE/download"
 echo "Direct APK:                $BASE/FlameTV.apk"
 echo "Config:                    $CONFIG_FILE"
 echo "Logs:                      ~/media_server.log ~/auto_sync.log ~/download_requests.log ~/transmission.log"
+echo ""
+echo "--- VLC remote access -----------------------------------------------"
+echo "VLC on any LAN device can open the library directly:"
+echo "  http://$LAN_IP:8000/<path/to/video.mkv>"
+echo "  (no auth, trusted LAN only)"
+echo "If a server password was set ($PW_FILE), open in VLC as:"
+echo "  http://flametv:<password>@$LAN_IP:8000/<path/to/video.mkv>"
+echo "  Username is always \"flametv\"."
+echo "Never port-forward this server - home LAN only."
 echo ""
 echo "Still manual (cannot be done from Termux):"
 echo "  1. FlameTV app > Server Setup: grant 'All files access' (queue"
