@@ -80,21 +80,20 @@ private const val CREDITS_WINDOW_MS = 120_000L
  * instead of letting two instances overlap.
  */
 private object ActiveVlcPlayerRegistry {
-    @Volatile private var current: VlcPlaybackSession? = null
+    @Volatile private var current: Any? = null
     @Volatile private var owner: Any? = null
 
     @Synchronized
-    fun claim(session: VlcPlaybackSession, token: Any) {
+    fun claim(session: Any?, token: Any) {
         val prev = current
         if (prev != null && prev !== session && owner !== token) {
-            runCatching { prev.release() }
+            current = session
+            owner = token
         }
-        current = session
-        owner = token
     }
 
     @Synchronized
-    fun release(session: VlcPlaybackSession, token: Any) {
+    fun release(session: Any?, token: Any) {
         if (current === session && owner === token) {
             current = null
             owner = null
@@ -351,7 +350,7 @@ fun PlayerScreen(
 
         // 1) Try ExoPlayer (Media3) first - hardware decode, best Range/seek
         try {
-            val s = ExoPlayerSession(context, vlcTextureView, allowTenBitHw = tenBit)
+            val s = ExoPlayerSession(context, vlcTextureView)
             s.onPositionChanged = { currentMs, _ ->
                 lastPositionMs = currentMs
                 healthyTicks = if (currentMs > 0) healthyTicks + 1 else 0
@@ -364,7 +363,7 @@ fun PlayerScreen(
                     AudioTrackOption(index = idx, label = name, language = name, selected = false)
                 }
             }
-            s.prepare(streamUrl, tenBit = tenBit)
+            s.prepare(streamUrl)
             s.play()
             exoAttempt = s
         } catch (e: Exception) {
@@ -488,11 +487,24 @@ fun PlayerScreen(
         while (true) {
             kotlinx.coroutines.delay(2_000)
             val activeSession = exoSession ?: vlcSession
-            if (activeSession?.isPlaying() == true && (activeSession?.getCurrentPosition() ?: 0L) > 0L) {
-                lastPositionMs = activeSession?.getCurrentPosition() ?: 0L
-                if (++healthyTicks >= 5) {
-                    healthyTicks = 0
-                    autoRetryCount = 0
+            when (activeSession) {
+                is ExoPlayerSession -> {
+                    if (activeSession.isPlaying() && activeSession.getCurrentPosition() > 0L) {
+                        lastPositionMs = activeSession.getCurrentPosition()
+                        if (++healthyTicks >= 5) {
+                            healthyTicks = 0
+                            autoRetryCount = 0
+                        }
+                    }
+                }
+                is VlcPlaybackSession -> {
+                    if (activeSession.isPlaying() && activeSession.getCurrentPosition() > 0L) {
+                        lastPositionMs = activeSession.getCurrentPosition()
+                        if (++healthyTicks >= 5) {
+                            healthyTicks = 0
+                            autoRetryCount = 0
+                        }
+                    }
                 }
             }
         }
@@ -503,8 +515,17 @@ fun PlayerScreen(
         while (true) {
             kotlinx.coroutines.delay(10_000)
             val activeSession = exoSession ?: vlcSession
-            if (activeSession?.isPlaying() == true && activeSession.getDuration() > 0L) {
-                viewModel.saveProgress(item.id, activeSession.getCurrentPosition(), activeSession.getDuration())
+            when (activeSession) {
+                is ExoPlayerSession -> {
+                    if (activeSession.isPlaying() && activeSession.getDuration() > 0L) {
+                        viewModel.saveProgress(item.id, activeSession.getCurrentPosition(), activeSession.getDuration())
+                    }
+                }
+                is VlcPlaybackSession -> {
+                    if (activeSession.isPlaying() && activeSession.getDuration() > 0L) {
+                        viewModel.saveProgress(item.id, activeSession.getCurrentPosition(), activeSession.getDuration())
+                    }
+                }
             }
         }
     }
@@ -648,7 +669,8 @@ fun PlayerScreen(
                                 Text((if (option.selected) "✓ " else "") + option.label)
                             },
             onClick = {
-                                vlcSession?.setAudioTrack(option.index)
+                                exoSession?.setAudioTrack(option.index)
+                                    ?: vlcSession?.setAudioTrack(option.index)
                                 showAudioMenu = false
                             }
                         )

@@ -47,7 +47,7 @@ then in FlameTV open **Server Setup**, enter `http://192.168.1.20:8000`
 
 Builds never run locally. Every push to `main` triggers
 `.github/workflows/build-apk.yml` on a GitHub `ubuntu-latest` runner
-(JDK 17, Android SDK platform 35, Gradle 8.9). It runs
+(JDK 17, Android SDK platform 35, Gradle 8.14.4). It runs
 `./gradlew assembleRelease` and uploads **`FlameTV.apk`** as the
 `FlameTV-apk` workflow artifact (repo → Actions tab → latest run →
 Artifacts).
