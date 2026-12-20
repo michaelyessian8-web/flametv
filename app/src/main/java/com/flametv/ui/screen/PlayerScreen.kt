@@ -265,6 +265,10 @@ fun PlayerScreen(
     // Last known playback position and auto-retry bookkeeping.
     var lastPositionMs by remember(item.id) { mutableLongStateOf(0L) }
     var healthyTicks by remember { mutableIntStateOf(0) }
+    // Watchdog: if ExoPlayer is playing but position stays at 0 for
+    // too long (silent decode failure, e.g. HEVC Main 10 without decoder),
+    // release it and fall back to VLC after ~10s of no progress.
+    var exoStuckTicks by remember { mutableIntStateOf(0) }
     var autoRetryCount by remember { mutableIntStateOf(0) }
     // User-requested on-demand conversion: triggers conversion to H.264/AAC copy
     // in the same folder (using server-tools/convert_incompatible_videos.sh)
@@ -452,18 +456,37 @@ fun PlayerScreen(
     // Sample the playhead every 2s so auto-recovery resumes from the
     // exact spot playback died at; ~10s of healthy playback resets the
     // auto-retry budget for the next hiccup.
+    // Also watchdogs ExoPlayer: if it claims to be playing but position
+    // stays at 0 for ~10s (silent decode failure, no error callback),
+    // release it and fall back to VLC.
     LaunchedEffect(exoSession) {
         while (true) {
             kotlinx.coroutines.delay(2_000)
             val activeSession = exoSession ?: vlcSession
             when (activeSession) {
                 is ExoPlayerSession -> {
-                    if (activeSession.isPlaying() && activeSession.getCurrentPosition() > 0L) {
-                        lastPositionMs = activeSession.getCurrentPosition()
+                    val pos = activeSession.getCurrentPosition()
+                    if (activeSession.isPlaying() && pos > 0L) {
+                        lastPositionMs = pos
+                        exoStuckTicks = 0
                         if (++healthyTicks >= 5) {
                             healthyTicks = 0
                             autoRetryCount = 0
                         }
+                    } else if (activeSession.isPlaying() && pos == 0L) {
+                        // ExoPlayer is "playing" but making no progress:
+                        // silent decode failure (e.g. HEVC Main 10 without
+                        // a decoder). Fall back to VLC after ~10s.
+                        if (++exoStuckTicks >= 5) {
+                            exoSession?.let {
+                                ActiveVlcPlayerRegistry.release(it, instanceToken)
+                                it.release()
+                            }
+                            exoSession = null
+                            playerChoice = "vlc"
+                        }
+                    } else {
+                        exoStuckTicks = 0
                     }
                 }
                 is VlcPlaybackSession -> {
@@ -771,6 +794,49 @@ fun PlayerScreen(
             }
         }
 
+        // ---- Persistent bottom control bar: play/pause + current time ----
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 56.dp)
+                .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                .padding(horizontal = 40.dp, vertical = 14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    timeText(lastPositionMs),
+                    color = Color.White, fontSize = 12.sp,
+                    modifier = Modifier.width(50.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        val s = exoSession ?: vlcSession
+                        if (s?.isPlaying() == true) s.pause() else s?.play()
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.Blue,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.focusRequester(containerFocus)
+                ) {
+                    Text(
+                        if ((exoSession ?: vlcSession)?.isPlaying() == true) "⏸" else "▶",
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    if ((exoSession ?: vlcSession)?.isPlaying() == true) "Playing" else "",
+                    color = Color.Gray, fontSize = 12.sp
+                )
+            }
+        }
+
         if (playbackError.isNotBlank()) {
             Column(
                 Modifier.align(Alignment.Center).padding(24.dp)
@@ -930,6 +996,20 @@ fun PlayerScreen(
             }
         }
     }
+}
+
+/** Format milliseconds as MM:SS. */
+private fun timeText(ms: Long): String {
+    val total = ms.coerceAtLeast(0L)
+    val mins = (total / 60_000).coerceAtLeast(0)
+    val secs = ((total % 60_000) / 1_000).coerceAtLeast(0)
+    "${mins}:${secsString(secs)}"
+}
+
+private fun secsString(s: Long): String {
+    val sInt = s.toInt()
+    if (sInt < 10) return "0$sInt"
+    return "$sInt"
 }
 
 /** Try to open [url] in the best installed external player (Kodi, VLC, etc.). */
