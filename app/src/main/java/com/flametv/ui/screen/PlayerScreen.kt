@@ -267,14 +267,17 @@ fun PlayerScreen(
     // User-requested on-demand conversion: triggers conversion to H.264/AAC copy
     // in the same folder (using server-tools/convert_incompatible_videos.sh)
     var convertRequested by remember(item.id) { mutableStateOf(false) }
-    // User-requested VLC fallback playback (in-app LibVLC decoder fallback)
-    var vlcActive by remember(item.id) { mutableStateOf(false) }
+    // User-selected player preference: "auto" tries ExoPlayer first then VLC,
+    // "exo" forces ExoPlayer only, "vlc" forces VLC only.
+    var playerChoice by remember(item.id) { mutableStateOf("auto") }
     // Last error shown in the error panel.
     var playbackError by remember(item.id) { mutableStateOf("") }
     // External players detected on this device (Kodi, VLC app, etc.)
     var externalPlayersAvailable by remember(item.id) { mutableStateOf(emptyList<ExternalVideoPlayer>()) }
     // Whether the audio language dropdown is open.
     var showAudioMenu by remember { mutableStateOf(false) }
+    // Whether the player-choice dropdown is open.
+    var showPlayerMenu by remember { mutableStateOf(false) }
 
     // Keep the screen awake while the player is open; restore the
     // system brightness override when leaving.
@@ -328,7 +331,7 @@ fun PlayerScreen(
     }
 
     // Create/recreate session when streamUrl changes or first time
-    LaunchedEffect(streamUrl, startFromBeginning) {
+    LaunchedEffect(streamUrl, startFromBeginning, playerChoice) {
         // Release any previous session first
         vlcSession?.let {
             ActiveVlcPlayerRegistry.release(it, instanceToken)
@@ -349,30 +352,34 @@ fun PlayerScreen(
         var lastError: String? = null
 
         // 1) Try ExoPlayer (Media3) first - hardware decode, best Range/seek
-        try {
-            val s = ExoPlayerSession(context, vlcTextureView)
-            s.onPositionChanged = { currentMs, _ ->
-                lastPositionMs = currentMs
-                healthyTicks = if (currentMs > 0) healthyTicks + 1 else 0
-                if (healthyTicks >= 5) { healthyTicks = 0; autoRetryCount = 0 }
-            }
-            s.onStateChanged = { _ -> }
-            s.onError = { errorMsg -> playbackError = errorMsg }
-            s.onTracksChanged = { audioNames, _ ->
-                audioOptions = audioNames.mapIndexed { idx, name ->
-                    AudioTrackOption(index = idx, label = name, language = name, selected = false)
+        //    Skip entirely if user chose VLC only.
+        if (playerChoice != "vlc") {
+            try {
+                val s = ExoPlayerSession(context, vlcTextureView)
+                s.onPositionChanged = { currentMs, _ ->
+                    lastPositionMs = currentMs
+                    healthyTicks = if (currentMs > 0) healthyTicks + 1 else 0
+                    if (healthyTicks >= 5) { healthyTicks = 0; autoRetryCount = 0 }
                 }
+                s.onStateChanged = { _ -> }
+                s.onError = { errorMsg -> playbackError = errorMsg }
+                s.onTracksChanged = { audioNames, _ ->
+                    audioOptions = audioNames.mapIndexed { idx, name ->
+                        AudioTrackOption(index = idx, label = name, language = name, selected = false)
+                    }
+                }
+                s.prepare(streamUrl)
+                s.play()
+                exoAttempt = s
+            } catch (e: Exception) {
+                android.util.Log.e("PlayerScreen", "ExoPlayer cannot play this video", e)
+                lastError = e.message
             }
-            s.prepare(streamUrl)
-            s.play()
-            exoAttempt = s
-        } catch (e: Exception) {
-            android.util.Log.e("PlayerScreen", "ExoPlayer cannot play this video", e)
-            lastError = e.message
         }
 
         // 2) ExoPlayer failed to prepare -> try LibVLC (software/every-codec fallback)
-        if (exoAttempt == null) {
+        //    Skip if user chose ExoPlayer only ("exo").
+        if (exoAttempt == null && playerChoice != "exo") {
             try {
                 val s = VlcPlaybackSession(context, vlcTextureView, allowTenBitHw = tenBit)
                 s.onPositionChanged = { currentMs, _ ->
@@ -426,57 +433,17 @@ fun PlayerScreen(
         }
     }
 
-    // When vlcActive becomes true, re-prepare with VLC instead of ExoPlayer
-    LaunchedEffect(vlcActive) {
-        if (vlcActive) {
+    // Release ExoPlayer/VLC session when screen is disposed
+    DisposableEffect(exoSession, vlcSession) {
+        onDispose {
             exoSession?.let {
                 ActiveVlcPlayerRegistry.release(it, instanceToken)
-                it.release()
+                exoSession = null
             }
-            exoSession = null
             vlcSession?.let {
                 ActiveVlcPlayerRegistry.release(it, instanceToken)
-                it.release()
+                vlcSession = null
             }
-            vlcSession = null
-
-            val tenBit = isTenBitContent(streamUrl, item.fileName)
-            val session = VlcPlaybackSession(context, vlcTextureView, allowTenBitHw = tenBit)
-            session.onPositionChanged = { currentMs, _ ->
-                lastPositionMs = currentMs
-                healthyTicks = if (currentMs > 0) healthyTicks + 1 else 0
-                if (healthyTicks >= 5) {
-                    healthyTicks = 0
-                    autoRetryCount = 0
-                }
-            }
-            session.onStateChanged = { _ -> }
-            session.onError = { errorMsg -> playbackError = errorMsg }
-            session.onTracksChanged = { audioNames, _ ->
-                audioOptions = audioNames.mapIndexed { idx, name ->
-                    AudioTrackOption(index = idx, label = name, language = name, selected = false)
-                }
-            }
-            session.prepare(streamUrl, tenBit = tenBit)
-            session.play()
-            ActiveVlcPlayerRegistry.claim(session, instanceToken)
-            vlcSession = session
-        }
-    }
-
-    // Release VLC session when vlcActive becomes false or screen is disposed
-    DisposableEffect(vlcActive) {
-        onDispose {
-            vlcSession?.release()
-            vlcSession = null
-        }
-    }
-
-    // Release ExoPlayer session when screen is disposed
-    DisposableEffect(exoSession) {
-        onDispose {
-            exoSession?.release()
-            exoSession = null
         }
     }
 
@@ -679,6 +646,91 @@ fun PlayerScreen(
             }
         }
 
+        // Player choice menu: ExoPlayer / VLC / Auto
+        if (showPlayerMenu) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp)
+                    .background(Color.Black.copy(alpha = 0.8f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column {
+                    Text("Choose player", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            playerChoice = "exo"
+                            showPlayerMenu = false
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = playerChoice == "exo" ? Color.Blue else Color.Black.copy(alpha = 0.65f),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("ExoPlayer", fontSize = 12.sp)
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Button(
+                        onClick = {
+                            playerChoice = "vlc"
+                            showPlayerMenu = false
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = playerChoice == "vlc" ? Color.Red else Color.Black.copy(alpha = 0.65f),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("VLC", fontSize = 12.sp)
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Button(
+                        onClick = {
+                            playerChoice = "auto"
+                            showPlayerMenu = false
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = playerChoice == "auto" ? Color.Green else Color.Black.copy(alpha = 0.65f),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("Auto", fontSize = 12.sp)
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    // External players (Kodi, VLC app, etc.) - opens the URL
+                    // in the best installed external player instead.
+                    val externalPlayers = ExternalPlayerDetector.availablePlayers(context)
+                    if (externalPlayers.isNotEmpty()) {
+                        Text("Or open in an external player:", fontSize = 12.sp, color = TextSecondary)
+                        externalPlayers.forEach { player ->
+                            Button(
+                                onClick = {
+                                    showPlayerMenu = false
+                                    ExternalPlayerDetector.openInBestInstalledPlayer(context, streamUrl)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.Black.copy(alpha = 0.65f),
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text("📱 ${player.displayName}", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (hint.isNotBlank()) {
             Text(
                 hint, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
@@ -788,6 +840,14 @@ fun PlayerScreen(
                         }
                     ) { Text("↺  Retry", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
 
+                    // Player choice button - opens the ExoPlayer/VLC/Auto menu
+                    Button(
+                        onClick = { showPlayerMenu = true },
+                        shape = RoundedCornerShape(8),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3F51B5), contentColor = Color.White),
+                        modifier = Modifier.focusRequester(externalFocus).tvActivate { showPlayerMenu = true }
+                    ) { Text("🎮  Player", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+
                     // 🔧 Convert & play compatible copy
                     Button(
                         onClick = {
@@ -802,18 +862,18 @@ fun PlayerScreen(
                         }
                     ) { Text("🔧  Convert & play H.264", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
 
-                    // VLC fallback button - enabled if we have a VLC session from previous attempt
+                    // VLC fallback button - forces the in-app VLC player now
                     if (vlcSession != null || exoSession == null) {
                         Button(
                             onClick = {
                                 playbackError = ""
-                                vlcActive = true
+                                playerChoice = "vlc"
                             },
                             shape = RoundedCornerShape(8),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6200EE), contentColor = Color.White),
                             modifier = Modifier.focusRequester(externalFocus).tvActivate {
                                 playbackError = ""
-                                vlcActive = true
+                                playerChoice = "vlc"
                             }
                         ) { Text("📟  Play with VLC", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
                     }

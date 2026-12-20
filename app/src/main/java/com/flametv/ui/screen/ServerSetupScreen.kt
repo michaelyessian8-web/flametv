@@ -517,6 +517,14 @@ fun ServerSetupScreen(
                     .tvActivate { viewModel.saveSettings(effective()) }
             ) { Text("Save custom server", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
         }
+        // Open server in VLC app
+        if (serverUrl.isNotBlank()) {
+            Button(
+                onClick = { ExternalPlayerDetector.openInBestInstalledPlayer(context, serverUrl) },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A32), contentColor = Color.White),
+                modifier = Modifier.height(40.dp).align(Alignment.End)
+            ) { Text("Open in VLC", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+        }
 
         Text(
             "How it stays automatic:\n" +
