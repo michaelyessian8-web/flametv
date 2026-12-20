@@ -434,8 +434,8 @@ private fun RailItem(glyph: String, label: String, selected: Boolean, onClick: (
     Column(
         Modifier.padding(vertical = if (compact) 3.dp else 6.dp).width(if (compact) 86.dp else 92.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) SurfaceDark else Color.Transparent)
-            .border(2.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
+            .background(if (selected) SurfaceDark else if (focused) Color(0xFF1F1F21) else Color.Transparent)
+            .border(3.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
             .onFocusChanged { focused = it.isFocused }
             .tvClickable { onClick() }
             .padding(vertical = if (compact) 7.dp else 12.dp),
