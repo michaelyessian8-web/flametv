@@ -815,8 +815,13 @@ fun PlayerScreen(
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = {
-                        val s = exoSession ?: vlcSession
-                        if (s?.isPlaying() == true) s.pause() else s?.play()
+                        when {
+                            exoSession?.isPlaying() == true -> exoSession?.pause()
+                            vlcSession?.isPlaying() == true -> vlcSession?.pause()
+                            exoSession != null -> exoSession?.play()
+                            vlcSession != null -> vlcSession?.play()
+                            else -> { /* no session to toggle */ }
+                        }
                     },
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -825,13 +830,15 @@ fun PlayerScreen(
                     ),
                     modifier = Modifier.focusRequester(containerFocus)
                 ) {
+                    val isPlayingNow = exoSession?.isPlaying() == true || vlcSession?.isPlaying() == true
                     Text(
-                        if ((exoSession ?: vlcSession)?.isPlaying() == true) "⏸" else "▶",
+                        if (isPlayingNow) "⏸" else "▶",
                         fontSize = 18.sp, fontWeight = FontWeight.Bold
                     )
                 }
+                val isPlayingNow2 = exoSession?.isPlaying() == true || vlcSession?.isPlaying() == true
                 Text(
-                    if ((exoSession ?: vlcSession)?.isPlaying() == true) "Playing" else "",
+                    if (isPlayingNow2) "Playing" else "",
                     color = Color.Gray, fontSize = 12.sp
                 )
             }
