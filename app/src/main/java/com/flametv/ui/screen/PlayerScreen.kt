@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,6 +60,7 @@ import java.io.File
 import kotlin.math.roundToInt
 import com.flametv.player.ExoPlayerSession
 import com.flametv.ui.screen.VlcPlaybackSession
+import com.flametv.ui.theme.TextSecondary
 
 /**
  * Opening credits/recap skip for TV episodes when the "Auto-skip opening
@@ -665,7 +667,7 @@ fun PlayerScreen(
                         },
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = playerChoice == "exo" ? Color.Blue else Color.Black.copy(alpha = 0.65f),
+                            containerColor = if (playerChoice == "exo") Color.Blue else Color.Black.copy(alpha = 0.65f),
                             contentColor = Color.White
                         )
                     ) {
@@ -681,7 +683,7 @@ fun PlayerScreen(
                         },
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = playerChoice == "vlc" ? Color.Red else Color.Black.copy(alpha = 0.65f),
+                            containerColor = if (playerChoice == "vlc") Color.Red else Color.Black.copy(alpha = 0.65f),
                             contentColor = Color.White
                         )
                     ) {
@@ -697,7 +699,7 @@ fun PlayerScreen(
                         },
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = playerChoice == "auto" ? Color.Green else Color.Black.copy(alpha = 0.65f),
+                            containerColor = if (playerChoice == "auto") Color.Green else Color.Black.copy(alpha = 0.65f),
                             contentColor = Color.White
                         )
                     ) {
