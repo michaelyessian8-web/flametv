@@ -795,6 +795,7 @@ fun PlayerScreen(
         }
 
         // ---- Persistent bottom control bar: play/pause + current time ----
+        // Added ci: trigger rebuild
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
