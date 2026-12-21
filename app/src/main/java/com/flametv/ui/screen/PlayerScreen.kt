@@ -270,9 +270,6 @@ fun PlayerScreen(
     // release it and fall back to VLC after ~10s of no progress.
     var exoStuckTicks by remember { mutableIntStateOf(0) }
     var autoRetryCount by remember { mutableIntStateOf(0) }
-    // User-requested on-demand conversion: triggers conversion to H.264/AAC copy
-    // in the same folder (using server-tools/convert_incompatible_videos.sh)
-    var convertRequested by remember(item.id) { mutableStateOf(false) }
     // User-selected player preference: "auto" tries ExoPlayer first then VLC,
     // "exo" forces ExoPlayer only, "vlc" forces VLC only.
     var playerChoice by remember(item.id) { mutableStateOf("auto") }
@@ -358,8 +355,8 @@ fun PlayerScreen(
         var lastError: String? = null
 
         // 1) Try ExoPlayer (Media3) first - hardware decode, best Range/seek
-        //    Skip entirely if user chose VLC only.
-        if (playerChoice != "vlc") {
+        //    Skip entirely if user chose VLC only or external player only.
+        if (playerChoice != "vlc" && playerChoice != "ext") {
             try {
                 val s = ExoPlayerSession(context, vlcTextureView)
                 s.onPositionChanged = { currentMs, _ ->
@@ -384,8 +381,8 @@ fun PlayerScreen(
         }
 
         // 2) ExoPlayer failed to prepare -> try LibVLC (software/every-codec fallback)
-        //    Skip if user chose ExoPlayer only ("exo").
-        if (exoAttempt == null && playerChoice != "exo") {
+        //    Skip if user chose ExoPlayer only ("exo") or external player only ("ext").
+        if (exoAttempt == null && playerChoice != "exo" && playerChoice != "ext") {
             try {
                 val s = VlcPlaybackSession(context, vlcTextureView, allowTenBitHw = tenBit)
                 s.onPositionChanged = { currentMs, _ ->
@@ -527,7 +524,6 @@ fun PlayerScreen(
     val containerFocus = remember { FocusRequester() }
     val nextFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
-    val convertFocus = remember { FocusRequester() }
     val externalFocus = remember { FocusRequester() }
 
     // Show the Up Next card as the closing credits start (last ~2 min),
@@ -731,6 +727,22 @@ fun PlayerScreen(
 
                     Spacer(Modifier.height(4.dp))
 
+                    Button(
+                        onClick = {
+                            playerChoice = "ext"
+                            showPlayerMenu = false
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.Black.copy(alpha = 0.65f),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("External", fontSize = 12.sp)
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
                     // External players (Kodi, VLC app, etc.) - opens the URL
                     // in the best installed external player instead.
                     val externalPlayers = ExternalPlayerDetector.availablePlayers(context)
@@ -812,6 +824,39 @@ fun PlayerScreen(
                     color = Color.White, fontSize = 12.sp,
                     modifier = Modifier.width(50.dp)
                 )
+                Spacer(Modifier.width(8.dp))
+                // Rewind -10s (button) and fast-forward +10s
+                Button(
+                    onClick = {
+                        val cur = exoSession?.getCurrentPosition() ?: vlcSession?.getCurrentPosition() ?: 0L
+                        exoSession?.seekTo((cur - 10_000).coerceAtLeast(0))
+                        vlcSession?.seekTo((cur - 10_000).coerceAtLeast(0))
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF444444),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.focusRequester(containerFocus)
+                ) {
+                    Text("⏪ -10s", fontSize = 14.sp)
+                }
+                Button(
+                    onClick = {
+                        val cur = exoSession?.getCurrentPosition() ?: vlcSession?.getCurrentPosition() ?: 0L
+                        val dur = exoSession?.getDuration() ?: vlcSession?.getDuration() ?: cur
+                        exoSession?.seekTo((cur + 10_000).coerceAtMost(dur))
+                        vlcSession?.seekTo((cur + 10_000).coerceAtMost(dur))
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF444444),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.focusRequester(containerFocus)
+                ) {
+                    Text("⏩ +10s", fontSize = 14.sp)
+                }
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = {
@@ -915,27 +960,13 @@ fun PlayerScreen(
                         }
                     ) { Text("↺  Retry", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
 
-                    // Player choice button - opens the ExoPlayer/VLC/Auto menu
+                    // Player choice button - opens the ExoPlayer/VLC/Auto/External menu
                     Button(
                         onClick = { showPlayerMenu = true },
                         shape = RoundedCornerShape(8),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3F51B5), contentColor = Color.White),
                         modifier = Modifier.focusRequester(externalFocus).tvActivate { showPlayerMenu = true }
                     ) { Text("🎮  Player", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
-
-                    // 🔧 Convert & play compatible copy
-                    Button(
-                        onClick = {
-                            playbackError = ""
-                            convertRequested = true
-                        },
-                        shape = RoundedCornerShape(8),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2196F3), contentColor = Color.White),
-                        modifier = Modifier.focusRequester(convertFocus).tvActivate {
-                            playbackError = ""
-                            convertRequested = true
-                        }
-                    ) { Text("🔧  Convert & play H.264", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
 
                     // VLC fallback button - forces the in-app VLC player now
                     if (vlcSession != null || exoSession == null) {
