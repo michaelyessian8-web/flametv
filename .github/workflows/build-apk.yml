@@ -47,7 +47,8 @@ jobs:
       # (setup-android@v3 is broken: it tries to install the removed 'tools' package).
       - name: Install SDK packages (platform 34)
         run: |
-          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$ANDROID_HOME"
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDKMANAGER" ]; then
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
@@ -56,6 +57,7 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
+          echo "local.properties: $(cat local.properties)"
 
       - name: Set up Gradle 8.14.4
         uses: gradle/actions/setup-gradle@v4
