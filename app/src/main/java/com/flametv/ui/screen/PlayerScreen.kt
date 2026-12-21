@@ -355,8 +355,8 @@ fun PlayerScreen(
         var lastError: String? = null
 
         // 1) Try ExoPlayer (Media3) first - hardware decode, best Range/seek
-        //    Skip entirely if user chose VLC only or external player only.
-        if (playerChoice != "vlc" && playerChoice != "ext") {
+        //    Runs for "auto" or "exo"; skipped for "vlc" or "ext".
+        if (playerChoice == "auto" || playerChoice == "exo") {
             try {
                 val s = ExoPlayerSession(context, vlcTextureView)
                 s.onPositionChanged = { currentMs, _ ->
@@ -381,8 +381,8 @@ fun PlayerScreen(
         }
 
         // 2) ExoPlayer failed to prepare -> try LibVLC (software/every-codec fallback)
-        //    Skip if user chose ExoPlayer only ("exo") or external player only ("ext").
-        if (exoAttempt == null && playerChoice != "exo" && playerChoice != "ext") {
+        //    Runs for "auto" or "vlc"; skipped for "exo" or "ext".
+        if (exoAttempt == null && (playerChoice == "auto" || playerChoice == "vlc")) {
             try {
                 val s = VlcPlaybackSession(context, vlcTextureView, allowTenBitHw = tenBit)
                 s.onPositionChanged = { currentMs, _ ->
