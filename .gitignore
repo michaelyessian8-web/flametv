@@ -1,38 +1,38 @@
+
+*.aab
 # Android / Gradle (builds happen in GitHub Actions, never locally)
-.gradle/
-build/
+*.apk
 app/build/
-local.properties
+!app/src/main/res/drawable/*.xml
+*.avi
+build/
+captures/
+.cxx/
+docker/library/
+.DS_Store
+.env
+.env.*
+.env.local
+.externalNativeBuild/
+flametv-release.p12
+.gradle/
 .idea/
 *.iml
-captures/
-.externalNativeBuild/
-.cxx/
-*.apk
-*.aab
-!app/src/main/res/drawable/*.xml
-
-# Misc
-.DS_Store
-Thumbs.db
-*.log
-
-# Virtual drive libraries - never commit videos (see docker/ and README)
-docker/library/
-library/
-videos/
-*.mkv
-*.mp4
-*.avi
-*.mov
-*.webm
-*.m4v
-
-# Stable signing keystore (decoded from GitHub secrets in CI; never commit)
-flametv-release.p12
 *.jks
 *.keystore
-
-# Python bytecode
-__pycache__/
+library/
+local.properties
+*.log
+*.m4v
+# Misc
+*.mkv
+*.mov
+*.mp4
 *.pyc
+__pycache__/
+# Python bytecode
+# Stable signing keystore (decoded from GitHub secrets in CI; never commit)
+Thumbs.db
+videos/
+# Virtual drive libraries - never commit videos (see docker/ and README)
+*.webm

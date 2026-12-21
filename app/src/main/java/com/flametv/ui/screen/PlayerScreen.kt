@@ -85,13 +85,22 @@ private object ActiveVlcPlayerRegistry {
     @Volatile private var current: Any? = null
     @Volatile private var owner: Any? = null
 
+    private fun releaseSession(session: Any?) {
+        when (session) {
+            is ExoPlayerSession -> session.release()
+            is VlcPlaybackSession -> session.release()
+        }
+    }
+
     @Synchronized
     fun claim(session: Any?, token: Any) {
         val prev = current
-        if (prev != null && prev !== session && owner !== token) {
-            current = session
-            owner = token
+        if (prev === session && owner === token) return
+        if (prev != null && prev !== session) {
+            releaseSession(prev)
         }
+        current = session
+        owner = token
     }
 
     @Synchronized
