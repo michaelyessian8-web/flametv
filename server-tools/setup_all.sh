@@ -438,7 +438,7 @@ except Exception:
 print(("  OK  " if ts_ok else "  FAIL") + " TorrServer /echo on 127.0.0.1:8090")
 if not ts_ok: failures.append("torrserver")
 
-for name in ("media_server", "auto_sync_torrents", "download_requests"):
+for name in ("media_server_p2p", "media_server_loopback", "auto_sync_torrents", "download_requests"):
     try:
         with open(f"{home}/{name}.pid") as fh:
             pid = int(fh.read().strip())

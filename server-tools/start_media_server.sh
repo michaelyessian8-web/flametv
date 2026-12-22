@@ -31,7 +31,23 @@ else
 fi
 
 # P2P instance on Wi-Fi Direct access point (192.168.49.1) - TV connects here.
-P2P_IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^192\.168\.49\.[0-9]+$' | head -1)
+# The P2P interface is typically named p2p-p2p0-3; its address comes from
+# the kernel Wi-Fi Direct stack (the same address used by the phone's hotspot
+# link). Detect it via ip addr show; fall back to hostname -I if needed.
+P2P_IP=$(ip -4 addr show 2>/dev/null | grep -B0 'inet 192\.168\.49\.' | grep -oE '192\.168\.49\.[0-9]+' | head -1)
+if [ -z "$P2P_IP" ]; then
+    # Fallback: parse all inet addresses for the p2p prefix
+    P2P_IP=$(ip -4 addr show 2>/dev/null | grep -E 'inet 192\.168\.49\.[0-9]+' | grep -oE '192\.168\.49\.[0-9]+' | head -1)
+fi
+if [ -z "$P2P_IP" ]; then
+    for ifname in $(ls /sys/class/net/ 2>/dev/null | grep '^p2p' | grep -v p2p0); do
+        ip -4 addr show "$ifname" 2>/dev/null | grep -oE '192\.168\.49\.[0-9]+' | head -1 | sed "s/^/$P2P_IP/"
+    done
+fi
+# Also try the specific interface names seen in practice
+for ifname in $(ls /sys/class/net/ 2>/dev/null | grep '^p2p'); do
+    [ -n "$(ip -4 addr show "$ifname" 2>/dev/null | grep -oE '192\.168\.49\.[0-9]+')" ] && P2P_IP=$(ip -4 addr show "$ifname" 2>/dev/null | grep -oE '192\.168\.49\.[0-9]+' | head -1) && break
+done
 if [ -n "$P2P_IP" ]; then
     if [ -f "$PID_P2P" ] && kill -0 "$(cat "$PID_P2P" 2>/dev/null)" 2>/dev/null; then
         echo "p2p media server already running (pid $(cat "$PID_P2P"))"
