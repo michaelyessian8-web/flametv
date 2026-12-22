@@ -59,8 +59,14 @@ def is_private_kept(ip):
         n = [int(p) for p in parts]
     except ValueError:
         return False
-    if n[0] == 192 and n[1] == 168:
+    # Only P2P (192.168.49.x) and loopback (127.x.x.x) — never home LAN
+    if n[0] == 127:
         return True
+    if n[0] == 192 and n[1] == 168 and n[2] == 49:
+        return True
+    # All other 192.168.x.x are home LAN: skip them
+    if n[0] == 192 and n[1] == 168:
+        return False
     if n[0] == 172 and 16 <= n[1] <= 31:
         return True
     return False
@@ -164,10 +170,6 @@ def main():
             desired = set()
             for iface, ips in current_ips().items():
                 for ip in ips:
-                    # Never bind LAN addresses (192.168.254.x, 192.168.12.x,
-                    # or any 192.168.x.x that isn't Wi-Fi Direct 49.x).
-                    if ip.startswith("192.168.") and not ip.startswith("192.168.49."):
-                        continue
                     if ip == lan:
                         continue  # owned by flametv-media
                     if is_private_kept(ip):
