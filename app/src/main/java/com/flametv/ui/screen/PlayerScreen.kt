@@ -10,6 +10,7 @@ import java.util.Locale
 import java.net.URLDecoder
 import android.net.Uri
 import android.view.TextureView
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -46,8 +47,15 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -290,6 +298,23 @@ fun PlayerScreen(
     var showAudioMenu by remember { mutableStateOf(false) }
     // Whether the player-choice dropdown is open.
     var showPlayerMenu by remember { mutableStateOf(false) }
+    // Bottom control bar: hidden by default; a touch-down anywhere or any
+    // D-pad/key press (pokeControls) shows it, then it auto-hides after
+    // 3s without another interaction.
+    var controlsVisible by remember(item.id) { mutableStateOf(false) }
+    var controlsTick by remember(item.id) { mutableLongStateOf(0L) }
+
+    fun pokeControls() {
+        controlsVisible = true
+        controlsTick++
+    }
+
+    LaunchedEffect(controlsVisible, controlsTick) {
+        if (controlsVisible) {
+            kotlinx.coroutines.delay(3_000)
+            controlsVisible = false
+        }
+    }
 
     // Keep the screen awake while the player is open; restore the
     // system brightness override when leaving.
@@ -445,16 +470,36 @@ fun PlayerScreen(
         }
     }
 
-    // Release ExoPlayer/VLC session when screen is disposed
+    // Release the captured ExoPlayer/VLC sessions when this effect is
+    // disposed (backing out of the player, Up Next navigation, session
+    // switch): capture the instances as plain vals so disposal releases
+    // exactly those players - never a newer session. Session.release()
+    // is idempotent, so the explicit releases in the recreate path above
+    // are harmless. Also pause both sessions on ON_STOP (Home/recents or
+    // handing off to an external player) so audio never plays behind
+    // another app.
     DisposableEffect(exoSession, vlcSession) {
-        onDispose {
-            exoSession?.let {
-                ActiveVlcPlayerRegistry.release(it, instanceToken)
-                exoSession = null
+        val exo = exoSession
+        val vlc = vlcSession
+        val lifecycle = (activity as? ComponentActivity)?.lifecycle
+        val observer = object : LifecycleEventObserver {
+            override fun onStateChanged(source: androidx.lifecycle.LifecycleOwner, event: Lifecycle.Event) {
+                if (event == Lifecycle.Event.ON_STOP) {
+                    exo?.pause()
+                    vlc?.pause()
+                }
             }
-            vlcSession?.let {
+        }
+        lifecycle?.addObserver(observer)
+        onDispose {
+            lifecycle?.removeObserver(observer)
+            exo?.let {
                 ActiveVlcPlayerRegistry.release(it, instanceToken)
-                vlcSession = null
+                it.release()
+            }
+            vlc?.let {
+                ActiveVlcPlayerRegistry.release(it, instanceToken)
+                it.release()
             }
         }
     }
@@ -559,7 +604,18 @@ fun PlayerScreen(
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .focusRequester(containerFocus)
+            // Any touch-down shows the control bar. Initial pass runs
+            // before children and consumes nothing, so buttons still work.
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.any { it.changedToDown() }) pokeControls()
+                    }
+                }
+            }
             .onKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown) pokeControls()
                 // While the error panel is up, let key events go to
                 // focused button instead of seeking underneath.
                 if (playbackError.isNotBlank()) {
@@ -815,7 +871,9 @@ fun PlayerScreen(
             }
         }
 
-        // ---- Persistent bottom control bar: play/pause + current time ----
+        // ---- Bottom control bar: play/pause + current time. Hidden
+        // unless touched/D-pad (pokeControls); auto-hides after 3s idle.
+        if (controlsVisible && playbackError.isBlank()) {
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
@@ -837,6 +895,7 @@ fun PlayerScreen(
                 // Rewind -10s (button) and fast-forward +10s
                 Button(
                     onClick = {
+                        pokeControls()
                         val cur = exoSession?.getCurrentPosition() ?: vlcSession?.getCurrentPosition() ?: 0L
                         exoSession?.seekTo((cur - 10_000).coerceAtLeast(0))
                         vlcSession?.seekTo((cur - 10_000).coerceAtLeast(0))
@@ -852,6 +911,7 @@ fun PlayerScreen(
                 }
                 Button(
                     onClick = {
+                        pokeControls()
                         val cur = exoSession?.getCurrentPosition() ?: vlcSession?.getCurrentPosition() ?: 0L
                         val dur = exoSession?.getDuration() ?: vlcSession?.getDuration() ?: cur
                         exoSession?.seekTo((cur + 10_000).coerceAtMost(dur))
@@ -869,6 +929,7 @@ fun PlayerScreen(
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = {
+                        pokeControls()
                         when {
                             exoSession?.isPlaying() == true -> exoSession?.pause()
                             vlcSession?.isPlaying() == true -> vlcSession?.pause()
@@ -896,6 +957,7 @@ fun PlayerScreen(
                     color = Color.Gray, fontSize = 12.sp
                 )
             }
+        }
         }
 
         if (playbackError.isNotBlank()) {
