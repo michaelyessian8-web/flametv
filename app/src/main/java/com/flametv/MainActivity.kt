@@ -356,13 +356,13 @@ private fun FlameTvApp() {
                 )
             }
         }
-        if (!isPlayer && !largeScreen) {
-            BottomNavBar(
-                currentRoute = currentRoute,
-                destinations = destinations,
-                onSelect = onSelectDest
-            )
-        }
+    }
+    if (!isPlayer && !largeScreen) {
+        BottomNavBar(
+            currentRoute = currentRoute,
+            destinations = destinations,
+            onSelect = onSelectDest
+        )
     }
 
     // Automatic app update: downloaded in the background; only the final
