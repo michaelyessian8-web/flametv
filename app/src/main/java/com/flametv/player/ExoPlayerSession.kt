@@ -76,8 +76,8 @@ class ExoPlayerSession(
     /** Configure ExoPlayer DefaultLoadControl for streaming optimization. */
     private fun configureLoadControl(player: ExoPlayer) {
         val loadControl = DefaultLoadControl.Builder()
-            .setMinimumBufferMs(15_000)    // 15s minimum buffer before playback starts
-            .setMaximumBufferMs(30_000)    // 30s absolute max buffer
+            .setMinBufferMs(15_000)    // 15s minimum buffer before playback starts
+            .setMaxBufferMs(30_000)    // 30s absolute max buffer
             .setBufferForPlaybackMs(2_500) // 2.5s extra when resuming from background
             .build()
         player.setLoadControl(loadControl)
