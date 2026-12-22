@@ -422,6 +422,7 @@ private fun FlameTvApp() {
                 }
             )
         }
+    }
 }
 
 @Composable
@@ -514,5 +515,4 @@ private fun RailItem(glyph: String, label: String, selected: Boolean, onClick: (
             modifier = Modifier.fillMaxWidth().padding(top = if (compact) 2.dp else 4.dp, start = 4.dp, end = 4.dp)
         )
     }
-}
 }
