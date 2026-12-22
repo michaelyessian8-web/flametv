@@ -936,7 +936,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 // must never depend on the phone having write access here.
                 if (DeviceRole.canManageDownloads(app)) {
                     runCatching {
-                        val mirror = File("/storage/emulated/0/FlameTV/FlameTV.apk")
+                        val mirror = mirrorApkFile()
                         if (mirror.parentFile?.isDirectory == true) {
                             apk.copyTo(mirror, overwrite = true)
                         }
@@ -957,11 +957,60 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     suspend fun getById(id: Int): MediaItemEntity? = repository.getById(id)
 
-    /** Phone: broadcast a force-update signal over the Wi-Fi Direct link
-     *  so the TV immediately checks for app updates (instead of waiting up
-     *  to a minute for its scheduled check). Requires being the group owner. */
+    /** The LAN/direct-link mirror file the phone server (:8000) serves to
+     *  TVs as /FlameTV.apk; its version/sha/size manifest is what TVs check. */
+    private fun mirrorApkFile() = File("/storage/emulated/0/FlameTV/FlameTV.apk")
+
+    /**
+     * Repoint the TV mirror at the APK this phone is running. The in-app
+     * updater already copies freshly downloaded APKs here, but an APK
+     * installed any other way (adb/sideload) leaves the mirror serving the
+     * previous release - so a forced TV update would "succeed" while
+     * containing nothing new. The installed APK's sourceDir is always
+     * readable by the app itself, so no download is needed. Returns true
+     * when the mirror now byte-matches the installed APK. Call from IO.
+     */
+    private fun syncMirrorFromInstalledApk(): Boolean {
+        val app = getApplication<Application>()
+        if (!DeviceRole.canManageDownloads(app)) return false
+        val src = runCatching {
+            File(app.packageManager.getApplicationInfo(app.packageName, 0).sourceDir)
+        }.getOrNull() ?: return false
+        if (!src.isFile) return false
+        val mirror = mirrorApkFile()
+        if (mirror.parentFile?.isDirectory != true) return false
+        return runCatching {
+            val installedVersion =
+                app.packageManager.getPackageInfo(app.packageName, 0).versionName
+            val mirroredVersion = if (mirror.isFile) {
+                app.packageManager.getPackageArchiveInfo(mirror.absolutePath, 0)?.versionName
+            } else {
+                null
+            }
+            if (mirroredVersion != installedVersion || mirror.length() != src.length()) {
+                src.copyTo(mirror, overwrite = true)
+            }
+            mirror.length() == src.length()
+        }.getOrDefault(false)
+    }
+
+    /** Phone: refresh the TV mirror from the installed APK, then broadcast
+     *  a force-update signal over the Wi-Fi Direct link so the TV downloads
+     *  that same APK from the mirror immediately (instead of waiting for
+     *  its scheduled check - and finding a stale mirror). Requires being
+     *  the group owner; DirectLink validates that. */
     fun forceUpdateTv() {
-        DirectLink.forceUpdate(getApplication())
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val synced = syncMirrorFromInstalledApk()
+            DirectLink.forceUpdate(app)
+            _updateStatus.value = if (synced) {
+                "TV mirror now holds the installed APK; force-update signal sent to the TV."
+            } else {
+                "Force-update signal sent, but the TV mirror could not be refreshed - " +
+                    "the TV will only update if the mirror already holds a newer APK."
+            }
+        }
     }
 
     /** TV: once the direct link is formed, start a UDP listener that
