@@ -44,6 +44,8 @@ import coil.compose.AsyncImage
 import com.flametv.automation.DeviceRole
 import com.flametv.automation.DownloadRequest
 import com.flametv.automation.DownloadRequests
+import com.flametv.data.database.MediaItemEntity
+import com.flametv.data.network.StreamStatus
 import com.flametv.data.network.TmdbItem
 import com.flametv.ui.DiscoverRow
 import com.flametv.ui.LibraryViewModel
@@ -72,7 +74,11 @@ import com.flametv.ui.theme.TextSecondary
 @Composable
 fun DiscoverScreen(
     viewModel: LibraryViewModel,
-    onOpenStream: () -> Unit = {}
+    onOpenStream: () -> Unit = {},
+    /** Play a title that is already in the library (movie). */
+    onPlayLibrary: (MediaItemEntity) -> Unit = {},
+    /** Open the library detail page (a TV show's episodes). */
+    onOpenLibraryDetails: (MediaItemEntity) -> Unit = {}
 ) {
     val context = LocalContext.current
     val canRequest = remember(context) { DeviceRole.canManageDownloads(context) }
@@ -93,6 +99,9 @@ fun DiscoverScreen(
     var magnetTitle by remember { mutableStateOf("") }
     var magnetLink by remember { mutableStateOf("") }
     var queuePath by remember { mutableStateOf("FlameTV/.requests") }
+    // Poster tap opens this title's TMDB detail page (Play / Download /
+    // Stream) instead of acting immediately.
+    var selected by remember { mutableStateOf<Pair<TmdbItem, String>?>(null) }
 
     LaunchedEffect(Unit) {
         queuePath = runCatching {
@@ -127,6 +136,47 @@ fun DiscoverScreen(
     val pagePad = pagePadding()
     val cardWidth = if (isCompactWidth()) 132.dp else 148.dp
 
+    // TMDB detail page for the poster that was picked. Play is enabled only
+    // when the title is in the library; Download queues a permanent copy
+    // (phone only); Stream plays instantly through the host's TorrServer.
+    selected?.let { (item, mediaType) ->
+        val key = DownloadRequest.keyFor(mediaType, item.id)
+        val inLibrary = when (mediaType) {
+            "tv" -> item.id in libraryIds
+            else -> item.id in libraryIds ||
+                normalizedTitle(item.displayTitle) in libraryTitles
+        }
+        val libraryEntity = remember(library, item.id, item.displayTitle) {
+            library.firstOrNull { it.tmdbId == item.id }
+                ?: library.firstOrNull {
+                    normalizedTitle(it.title) == normalizedTitle(item.displayTitle)
+                }
+        }
+        TmdbDetailView(
+            item = item,
+            mediaType = mediaType,
+            inLibrary = inLibrary,
+            canRequest = canRequest,
+            requestState = if (key in requested) {
+                requestStates[key] ?: "queued"
+            } else null,
+            stream = stream,
+            streamMessage = streamMessage,
+            onBack = { selected = null },
+            onPlay = {
+                val entity = libraryEntity
+                if (entity != null) {
+                    if (mediaType == "tv") onOpenLibraryDetails(entity)
+                    else onPlayLibrary(entity)
+                }
+            },
+            onDownload = { viewModel.requestTitle(item, mediaType) },
+            onStream = { viewModel.playNow(item, mediaType) },
+            onCancelStream = { viewModel.cancelStream() }
+        )
+        return
+    }
+
     LazyColumn(
         Modifier.fillMaxSize().background(BackgroundBlack),
         contentPadding = PaddingValues(bottom = 44.dp)
@@ -139,14 +189,16 @@ fun DiscoverScreen(
                 )
                 Text(
                     if (canRequest) {
-                        "Browse the full TMDB catalogue. Tap “⚡ Stream now” to watch a magnet " +
-                            "stream instantly - nothing is saved on this device or the TV, " +
-                            "the temporary copy deletes itself afterwards. Tap a poster " +
-                            "to queue a permanent download instead."
+                        "Browse the full TMDB catalogue. Tap a poster to open its " +
+                            "detail page: ▶ Play when it is in your library, ⬇ Download " +
+                            "to save a permanent copy, or ⚡ Stream to watch instantly " +
+                            "through the phone (nothing is saved, the temporary copy " +
+                            "deletes itself afterwards)."
                     } else {
-                        "Browse the full TMDB catalogue and tap “⚡ Stream now” (magnet) to " +
-                            "stream through the phone. Nothing is stored on this device. " +
-                            "Permanent downloads are queued from the phone app."
+                        "Browse the full TMDB catalogue. Tap a poster to open its " +
+                            "detail page: ▶ Play when it is in your library, or ⚡ Stream " +
+                            "to watch instantly through the phone. Nothing is stored " +
+                            "on this device; permanent downloads are queued from the phone."
                     },
                     color = TextSecondary, fontSize = 14.sp, lineHeight = 20.sp,
                     modifier = Modifier.padding(top = 8.dp)
@@ -263,79 +315,15 @@ fun DiscoverScreen(
             }
         }
 
-        // Play-now buffering state. The host is downloading sequentially; this
-        // panel shows how close the first playable buffer is and can cancel.
-        val activeStream = stream
-        if (activeStream != null && !activeStream.ready &&
-            activeStream.state != "stopped" && !activeStream.failed
-        ) {
-            item {
-                Column(
-                    Modifier.padding(start = pagePad, end = pagePad, top = 14.dp)
-                        .fillMaxWidth()
-                        .background(Color(0xFF1C1C22), RoundedCornerShape(10.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        "Preparing “${activeStream.title}”…",
-                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold
-                    )
-                    val fraction = activeStream.progress.coerceIn(0f, 1f)
-                    if (activeStream.progress > 0f) {
-                        LinearProgressIndicator(
-                            progress = { fraction },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
-                    Text(
-                        activeStream.detail.ifBlank { "Buffering…" },
-                        color = TextSecondary, fontSize = 12.sp, lineHeight = 18.sp
-                    )
-                    Text(
-                        activeStream.label.ifBlank {
-                            if (activeStream.kind == "library") {
-                                "Library file · saved on phone"
-                            } else {
-                                "Magnet stream · temporary — nothing saved"
-                            }
-                        },
-                        color = Color(0xFFFFCC80), fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (activeStream.freeBytes > 0 && activeStream.budgetBytes > 0) {
-                        Text(
-                            "Phone storage: %.1f GiB free \u00b7 a new stream may use up to %.1f GiB".format(
-                                activeStream.freeBytes / 1073741824.0,
-                                activeStream.budgetBytes / 1073741824.0
-                            ),
-                            color = TextSecondary, fontSize = 12.sp, lineHeight = 18.sp
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { viewModel.cancelStream() },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF3A3A44), contentColor = Color.White
-                            ),
-                            modifier = Modifier.tvActivate { viewModel.cancelStream() }
-                        ) { Text("Cancel", fontSize = 12.sp) }
-                    }
-                }
-            }
+        // Stream buffering state (shared with the detail page below).
+        item {
+            StreamBufferingPanel(
+                stream = stream,
+                streamMessage = streamMessage,
+                onCancelStream = { viewModel.cancelStream() },
+                modifier = Modifier.padding(start = pagePad, end = pagePad, top = 14.dp)
+            )
         }
-        if (streamMessage.isNotBlank()) {
-            item {
-                Text(
-                    streamMessage,
-                    color = Color(0xFFFF8A80), fontSize = 13.sp, lineHeight = 19.sp,
-                    modifier = Modifier.padding(start = pagePad, end = pagePad, top = 12.dp)
-                )
-            }
-        }
-
         if (searchHits.isNotEmpty()) {
             item { SectionTitle("TMDB Search Results") }
             item {
@@ -363,9 +351,7 @@ fun DiscoverScreen(
                             requestState = if (key in requested) {
                                 requestStates[key] ?: "queued"
                             } else null,
-                            canRequest = canRequest,
-                            onRequest = { viewModel.requestTitle(item, mediaType) },
-                            onPlay = { viewModel.playNow(item, mediaType) }
+                            onOpen = { selected = item to mediaType }
                         )
                     }
                 }
@@ -389,9 +375,7 @@ fun DiscoverScreen(
                             requestState = if (key in requested) {
                                 requestStates[key] ?: "queued"
                             } else null,
-                            canRequest = canRequest,
-                            onRequest = { viewModel.requestTitle(item, row.mediaType) },
-                            onPlay = { viewModel.playNow(item, row.mediaType) }
+                            onOpen = { selected = item to row.mediaType }
                         )
                     }
                 }
@@ -443,17 +427,13 @@ private fun TmdbRequestCard(
     width: androidx.compose.ui.unit.Dp,
     inLibrary: Boolean,
     requestState: String?,
-    canRequest: Boolean,
-    onRequest: () -> Unit,
-    onPlay: () -> Unit
+    onOpen: () -> Unit
 ) {
-    // Poster tap queues a permanent download on the phone, but on a TV (which
-    // cannot manage downloads) the same tap means "play now".
-    val actionable = canRequest && !inLibrary && requestState == null
+    // Poster tap opens the TMDB detail page (Play / Download / Stream).
     Column(Modifier.width(width)) {
         TvFocusCard(
             modifier = Modifier.height(width * 1.5f).fillMaxWidth(),
-            onClick = { if (canRequest) { if (actionable) onRequest() } else onPlay() }
+            onClick = onOpen
         ) { _ ->
             Box(Modifier.fillMaxSize()) {
                 val image = item.posterUrl()
@@ -517,9 +497,8 @@ private fun TmdbRequestCard(
         )
         val hint = when {
             inLibrary -> "Already in library"
-            !canRequest -> "⚡ Stream now (magnet)"
             requestState != null -> requestStateLabel(requestState)
-            else -> "＋ Tap to request"
+            else -> "Tap for details"
         }
         Text(
             hint,
@@ -527,20 +506,239 @@ private fun TmdbRequestCard(
             fontSize = 11.sp, maxLines = 1,
             modifier = Modifier.padding(start = 2.dp, top = 2.dp)
         )
-        // Explicit stream action on every card so it is reachable with a
-        // remote: the TV never stores the video, the phone streams it.
-        Button(
-            onClick = onPlay,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = FlameRed, contentColor = Color.White
-            ),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            modifier = Modifier
-                .padding(top = 6.dp, start = 2.dp)
-                .height(32.dp)
-                .tvActivate { onPlay() }
-        ) {
-            Text("⚡ Stream now", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/**
+ * TMDB detail page opened by tapping a poster. Three actions:
+ *  - ▶ Play: only when the title is already in the library (a TV show opens
+ *    its library episode list). Disabled otherwise.
+ *  - ⬇ Download: queue a permanent download (phone only; disabled on TV,
+ *    when already in the library, or already queued).
+ *  - ⚡ Stream: watch instantly through the phone host's TorrServer; the
+ *    temporary copy deletes itself when playback ends.
+ */
+@Composable
+private fun TmdbDetailView(
+    item: TmdbItem,
+    mediaType: String,
+    inLibrary: Boolean,
+    canRequest: Boolean,
+    requestState: String?,
+    stream: StreamStatus?,
+    streamMessage: String,
+    onBack: () -> Unit,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit,
+    onStream: () -> Unit,
+    onCancelStream: () -> Unit
+) {
+    val pagePad = pagePadding()
+    val overviewEndPad = if (isCompactWidth()) pagePad else 200.dp
+    val textFraction = if (isCompactWidth()) 0.95f else 0.65f
+    val backdrop = item.backdropUrl().ifBlank { item.posterUrl() }
+
+    LazyColumn(
+        Modifier.fillMaxSize().background(BackgroundBlack),
+        contentPadding = PaddingValues(bottom = 48.dp)
+    ) {
+        item {
+            Box(Modifier.fillMaxWidth().height(400.dp)) {
+                if (backdrop.isNotBlank()) {
+                    AsyncImage(
+                        backdrop, null, Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.linearGradient(listOf(SurfaceLight, SurfaceDark))
+                        )
+                    )
+                }
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.85f),
+                                Color.Black.copy(alpha = 0.3f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                )
+                Column(
+                    Modifier.align(Alignment.BottomStart)
+                        .padding(start = pagePad, bottom = 30.dp)
+                        .fillMaxWidth(textFraction)
+                ) {
+                    Text(
+                        item.displayTitle, color = Color.White, fontSize = 40.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val meta = buildString {
+                        val year = (item.releaseDate ?: item.firstAirDate)?.take(4)
+                        if (!year.isNullOrBlank()) append("$year  ")
+                        if (item.voteAverage > 0f) append("★ %.1f  ".format(item.voteAverage))
+                        append(if (mediaType == "tv") "TV Series" else "Movie")
+                    }
+                    Text(meta, color = TextSecondary, fontSize = 15.sp, modifier = Modifier.padding(top = 8.dp))
+                    Row(
+                        Modifier.padding(top = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Button(
+                            onClick = onBack, shape = RoundedCornerShape(6),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF6D6D6E).copy(alpha = 0.7f),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.height(48.dp).tvActivate { onBack() }
+                        ) { Text("←  Back", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                        Button(
+                            onClick = onPlay, enabled = inLibrary,
+                            shape = RoundedCornerShape(6),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White, contentColor = Color.Black,
+                                disabledContainerColor = Color(0xFF3A3A44),
+                                disabledContentColor = Color(0xFF9E9EA7)
+                            ),
+                            modifier = Modifier.height(48.dp).tvActivate { if (inLibrary) onPlay() }
+                        ) {
+                            Text(
+                                if (inLibrary) "▶  Play" else "▶  Play · not in library",
+                                fontSize = 16.sp, fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Button(
+                            onClick = onDownload,
+                            enabled = canRequest && !inLibrary && requestState == null,
+                            shape = RoundedCornerShape(6),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF2A2A32), contentColor = Color.White,
+                                disabledContainerColor = Color(0xFF3A3A44),
+                                disabledContentColor = Color(0xFF9E9EA7)
+                            ),
+                            modifier = Modifier.height(48.dp)
+                                .tvActivate {
+                                    if (canRequest && !inLibrary && requestState == null) onDownload()
+                                }
+                        ) {
+                            Text(
+                                when {
+                                    inLibrary -> "⬇  Download · in library"
+                                    !canRequest -> "⬇  Download · phone only"
+                                    requestState != null -> "⬇  ${requestStateLabel(requestState)}"
+                                    else -> "⬇  Download"
+                                },
+                                fontSize = 16.sp, fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Button(
+                            onClick = onStream, shape = RoundedCornerShape(6),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = FlameRed, contentColor = Color.White
+                            ),
+                            modifier = Modifier.height(48.dp).tvActivate { onStream() }
+                        ) {
+                            Text("⚡  Stream", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            StreamBufferingPanel(
+                stream = stream,
+                streamMessage = streamMessage,
+                onCancelStream = onCancelStream,
+                modifier = Modifier.padding(start = pagePad, end = overviewEndPad, top = 14.dp)
+            )
+        }
+        item {
+            Text(
+                item.overview.ifBlank { "No synopsis available for this title." },
+                color = Color(0xFFE5E5E5), fontSize = 16.sp, lineHeight = 24.sp,
+                modifier = Modifier.padding(start = pagePad, end = overviewEndPad, top = 24.dp)
+            )
+        }
+    }
+}
+
+/** Buffering/cancel panel shown while a TorrServer stream prepares. */
+@Composable
+private fun StreamBufferingPanel(
+    stream: StreamStatus?,
+    streamMessage: String,
+    onCancelStream: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val active = stream
+    val showPanel = active != null && !active.ready &&
+        active.state != "stopped" && !active.failed
+    if (!showPanel && streamMessage.isBlank()) return
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (showPanel && active != null) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(Color(0xFF1C1C22), RoundedCornerShape(10.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Preparing “${active.title}”…",
+                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold
+                )
+                val fraction = active.progress.coerceIn(0f, 1f)
+                if (active.progress > 0f) {
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                Text(
+                    active.detail.ifBlank { "Buffering…" },
+                    color = TextSecondary, fontSize = 12.sp, lineHeight = 18.sp
+                )
+                Text(
+                    active.label.ifBlank {
+                        if (active.kind == "library") {
+                            "Library file · saved on phone"
+                        } else {
+                            "TorrServer stream · temporary — nothing saved"
+                        }
+                    },
+                    color = Color(0xFFFFCC80), fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (active.freeBytes > 0 && active.budgetBytes > 0) {
+                    Text(
+                        "Phone storage: %.1f GiB free \u00b7 a new stream may use up to %.1f GiB".format(
+                            active.freeBytes / 1073741824.0,
+                            active.budgetBytes / 1073741824.0
+                        ),
+                        color = TextSecondary, fontSize = 12.sp, lineHeight = 18.sp
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = onCancelStream,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF3A3A44), contentColor = Color.White
+                        ),
+                        modifier = Modifier.tvActivate { onCancelStream() }
+                    ) { Text("Cancel", fontSize = 12.sp) }
+                }
+            }
+        }
+        if (streamMessage.isNotBlank()) {
+            Text(
+                streamMessage,
+                color = Color(0xFFFF8A80), fontSize = 13.sp, lineHeight = 19.sp
+            )
         }
     }
 }

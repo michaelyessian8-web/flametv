@@ -212,13 +212,17 @@ private fun FlameTvApp() {
                 }
             }
             composable("discover") {
-                // "Play now" works from both the phone and the TV (the host
-                // does the downloading); only permanent queueing is phone-only.
+                // Poster tap opens a TMDB detail page (Play from library /
+                // Download / Stream). Stream works from phone and TV alike
+                // (the host streams via TorrServer); only permanent
+                // Download queueing is phone-only.
                 DiscoverScreen(
                     viewModel = viewModel,
                     onOpenStream = {
                         navController.navigate("stream") { launchSingleTop = true }
-                    }
+                    },
+                    onPlayLibrary = { play(it) },
+                    onOpenLibraryDetails = ::openDetails
                 )
             }
             composable("settings") {

@@ -7,30 +7,47 @@ the work; the TV only receives an HTTP stream, so it stores nothing.
 
 How it works
 ------------
+Streaming is handled by TorrServer (a local Torrent-to-HTTP engine bound to
+127.0.0.1:8090 only, proxied through serve_library.py's authenticated :8000).
+TorrServer prioritises the pieces the player actually reads, so playback
+starts after the first pieces land instead of waiting for a sequential
+frontier. (The previous Transmission-based sequential-download engine was
+removed: filling a file strictly in order is far too slow to stream.)
+
 1. ``start(request)`` resolves a magnet exactly like the download-request
    worker does (user-pasted magnet / configured API source / RSS feed), adds
-   it to Transmission *inside its own temporary folder* with sequential
-   download enabled, and keeps only the largest video file wanted.
-2. ``status(id)`` reports progress. A stream becomes playable when the
-   contiguous downloaded prefix is either the whole file (fast swarm: waits
-   so seeking is perfect) or at least a healthy buffer (slow swarm: start
-   watching while it keeps downloading).
-3. ``available(id)`` / ``file_for(id)`` let ``serve_library.py`` stream the
-   growing file with Range support, pausing at the downloaded frontier.
-4. ``stop(id)`` removes the torrent *and deletes its temporary data*.
+   it to TorrServer inside its own temporary folder, and keeps only the
+   largest/best video file wanted.
+2. ``status(id)`` reports TorrServer's torrent state (metadata, peers,
+   readiness). A stream is playable as soon as the file list is known:
+   TorrServer's /stream endpoint holds the response open and feeds pieces
+   as they arrive, prioritising whatever range the player asks for.
+3. ``stream_target(id)`` tells ``serve_library.py`` where to proxy to;
+   it forwards Range requests to TorrServer so seeking stays instant.
+4. ``stop(id)`` drops the torrent *and deletes its temporary data*.
    ``gc()`` does the same for abandoned sessions (no reads for 30 minutes,
    or older than 6 hours), so storage never slowly fills up.
 
-Only loopback Transmission RPC is used; this module opens no ports itself.
-It is imported by ``serve_library.py`` (no extra daemon needed).
+Kill switch: set ``"torrserver_enabled": false`` in
+~/flametv-automation.json (or env FLAMETV_TORRSERVER=0) to disable streaming
+outright. When TorrServer is unreachable the status payload says so plainly
+- there is deliberately no silent fallback to the old slow path.
+
+Library (external) streams attach by torrent hash: a magnet is built from
+the hash and TorrServer streams its own temporary copy; the library file
+and its Transmission torrent are never modified or deleted.
+
+Only loopback TorrServer/Transmission RPC is used; this module opens no
+ports itself. It is imported by ``serve_library.py`` (no extra daemon).
 """
-import base64
 import json
 import os
 import shutil
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 
 import download_requests as dr
 
@@ -40,16 +57,12 @@ if not os.path.isdir(HOME):
 
 ROOT = os.environ.get("FLAMETV_STREAM_DIR") or os.path.join(HOME, "flametv-streams")
 
+TORRSERVER_URL = (
+    os.environ.get("FLAMETV_TORRSERVER_URL") or "http://127.0.0.1:8090"
+).rstrip("/")
+
 IDLE_SECONDS = 30 * 60          # no byte served -> delete the temporary copy
 MAX_LIFETIME = 6 * 60 * 60      # hard cap even if something keeps polling
-# Start watching after this much contiguous data at most...
-BUFFER_BYTES = 96 * 1024 * 1024
-# Playback may start much earlier than the comfy buffer: the HTTP layer
-# holds the response open at the download frontier and resumes as pieces
-# land, so a magnet stream starts after this much contiguous data.
-MIN_READY_BYTES = 32 * 1024 * 1024
-# ...but if the whole file is this close, finish it first (perfect seeking).
-FAST_FINISH_SECONDS = 180
 
 VIDEO_EXT = (
     ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".ts", ".m2ts",
@@ -58,6 +71,7 @@ VIDEO_EXT = (
 
 _lock = threading.RLock()
 _feed_cache = {}
+_rate_cache = {}  # sid -> (timestamp, bytes_written)
 
 
 # --------------------------------------------------------------------------
@@ -110,6 +124,13 @@ def _cfg():
     return cfg
 
 
+def _torrserver_enabled(cfg=None):
+    if os.environ.get("FLAMETV_TORRSERVER") == "0":
+        return False
+    cfg = cfg or _cfg()
+    return cfg.get("torrserver_enabled", True) is not False
+
+
 def _transmission(cfg=None):
     cfg = cfg or _cfg()
     return dr.Transmission(
@@ -120,6 +141,7 @@ def _transmission(cfg=None):
 
 
 def _sid():
+    import base64
     return base64.urlsafe_b64encode(os.urandom(9)).decode("ascii").rstrip("=")
 
 
@@ -145,6 +167,8 @@ def _fmt(size):
 # The reserve (5% of the disk, clamped to 2-10 GiB) keeps room for the OS,
 # permanent downloads and other apps. Library (external) streams are
 # exempt: their files already occupy space that "free" no longer counts.
+# TorrServer's own cache lives inside these same per-session folders, so
+# the budget bounds it too; stop()/gc() delete the folders.
 # --------------------------------------------------------------------------
 
 def _disk_space(path=None):
@@ -297,24 +321,83 @@ def _find_link(request, cfg):
 
 
 # --------------------------------------------------------------------------
-# Torrent + file helpers
+# TorrServer client (the ONLY place that knows TorrServer's HTTP API)
+#
+# Verified against TorrServer MatriX.152 (see setup_all.sh step 4b):
+#   POST /torrents {"action":"add","link":<magnet|url>,"title":...,
+#                   "save_path":<dir>}
+#       -> {"hash","stat","stat_string","torrent_size",
+#           "file_stats":[{"id","path","length"}]}   (file_stats may be
+#           absent until metadata arrives)
+#   POST /torrents {"action":"list"}
+#       -> [{"hash","stat","stat_string","torrent_size","total_peers",
+#            "pending_peers","active_peers","connected_seeders",
+#            "bytes_written","bytes_read","file_stats":[...]}]
+#   POST /torrents {"action":"drop","hash":<hash>}   -> empty 200
+#   GET  /stream/<name>?link=<hash>&index=<file_id>&play
+#       -> file bytes with Range support (206); the response is held open
+#          until the requested pieces arrive.
 # --------------------------------------------------------------------------
 
-_FIELDS = [
-    "id", "hashString", "name", "status", "error", "errorString",
-    "percentDone", "metadataPercentComplete", "rateDownload", "eta",
-    "totalSize", "sizeWhenDone", "leftUntilDone", "downloadDir",
-    "pieces", "pieceSize", "pieceCount", "files", "fileStats",
-    "sequentialDownload", "sequential_download", "isFinished",
-]
-
-
-def _torrent(trans, torrent_hash):
-    response = trans._post(
-        {"method": "torrent-get", "arguments": {"fields": _FIELDS, "ids": [torrent_hash]}}
+def _ts_call(payload, timeout=15):
+    """POST one TorrServer /torrents action; returns parsed JSON or raises."""
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        TORRSERVER_URL + "/torrents",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
     )
-    torrents = (response.get("arguments") or {}).get("torrents") or []
-    return torrents[0] if torrents else None
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+    if not raw:
+        return {}
+    value = json.loads(raw.decode("utf-8", "replace"))
+    if isinstance(value, dict) and value.get("error"):
+        raise RuntimeError(str(value["error"]))
+    return value
+
+
+def _ts_add(link, title, save_path):
+    return _ts_call({
+        "action": "add",
+        "link": link,
+        "title": title or "",
+        "save_path": save_path,
+    })
+
+
+def _ts_list():
+    value = _ts_call({"action": "list"})
+    return value if isinstance(value, list) else []
+
+
+def _ts_entry(torrent_hash):
+    """Current TorrServer list entry for a hash, or None."""
+    if not torrent_hash:
+        return None
+    want = str(torrent_hash).lower()
+    for entry in _ts_list():
+        if str(entry.get("hash") or "").lower() == want:
+            return entry
+    return None
+
+
+def _ts_drop(torrent_hash):
+    try:
+        _ts_call({"action": "drop", "hash": torrent_hash}, timeout=10)
+    except Exception:  # noqa: BLE001 - dropping is best-effort cleanup
+        pass
+
+
+def _ts_available():
+    """True when TorrServer answers on loopback."""
+    try:
+        req = urllib.request.Request(TORRSERVER_URL + "/echo", method="GET")
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            return resp.status == 200
+    except Exception:  # noqa: BLE001
+        return False
 
 
 _ENGLISH_TOKENS = {"eng", "english"}
@@ -324,138 +407,70 @@ _NON_ENGLISH_TOKENS = {
 }
 
 
-def _pick_file(torrent):
-    """Best video file: English-tagged first, then untagged, then largest.
+def _rank_file(name, length):
+    tokens = set(dr.normalize(name or "").split())
+    if "sample" in tokens:
+        return None  # never stream a sample clip
+    is_video = (name or "").lower().endswith(VIDEO_EXT)
+    if tokens & _ENGLISH_TOKENS:
+        lang_rank = 2
+    elif tokens & _NON_ENGLISH_TOKENS:
+        lang_rank = 0
+    else:
+        lang_rank = 1
+    return (1 if is_video else 0, lang_rank if is_video else 0, int(length or 0))
 
-    Returns (index, relname, size). Sample clips and non-English-only
-    files are demoted so a pack streams the right episode/file.
+
+def _pick_ts_file(entry):
+    """Best (file_id, path, size) from a TorrServer entry's file_stats.
+
+    Same ranking the old Transmission picker used: playable video first,
+    English-tagged before untagged before non-English-only, largest wins.
     """
-    files = torrent.get("files") or []
-    best = (-1, None, 0)
+    best = (-1, "", 0)
     best_rank = None
-    for index, entry in enumerate(files):
-        name = entry.get("name") or ""
-        length = int(entry.get("length") or 0)
-        if length <= 0:
+    for f in entry.get("file_stats") or []:
+        if int(f.get("length") or 0) <= 0:
             continue
-        tokens = set(dr.normalize(name).split())
-        if "sample" in tokens:
+        rank = _rank_file(f.get("path") or "", f.get("length") or 0)
+        if rank is None:
             continue
-        is_video = name.lower().endswith(VIDEO_EXT)
-        if tokens & _ENGLISH_TOKENS:
-            lang_rank = 2
-        elif tokens & _NON_ENGLISH_TOKENS:
-            lang_rank = 0
-        else:
-            lang_rank = 1
-        # Prefer video; among videos prefer ENG-tagged, then untagged,
-        # then non-English-only; size breaks ties.
-        rank = (1 if is_video else 0, lang_rank if is_video else 0, length)
         if best_rank is None or rank > best_rank:
-            best = (index, name, length)
+            best = (int(f.get("id") or 0), f.get("path") or "", int(f.get("length") or 0))
             best_rank = rank
-    if best[0] < 0:
-        return -1, "", 0
-    return best[0], best[1], best[2]
+    return best
 
 
-def _session_dirs(trans):
-    """Transmission's incomplete-dir setup (partial files live there)."""
+def _magnet_for_hash(torrent_hash):
+    magnet = "magnet:?xt=urn:btih:" + str(torrent_hash).strip().lower()
     try:
-        args = trans.session_get().get("arguments") or {}
+        return dr.with_default_trackers(magnet)
     except Exception:  # noqa: BLE001
-        return {"incompleteDir": "", "renamePartial": True}
-    return {
-        "incompleteDir": str(args.get("incomplete-dir") or "")
-        if args.get("incomplete-dir-enabled")
-        else "",
-        "renamePartial": bool(args.get("rename-partial-files", True)),
-    }
+        return magnet
 
 
-def _resolve_path(state):
-    """Where the chosen file actually is right now.
-
-    While a download is in flight Transmission keeps it in the session
-    incomplete directory (``<incomplete-dir>/<file>.part``, or
-    ``<download-dir>/<file>.part`` when that feature is off) and renames /
-    moves it only when complete, so the path changes mid-stream.
-    """
-    rel = state.get("rel") or ""
-    if not rel:
-        return state.get("file") or ""
-    roots = [state.get("fileRoot") or state.get("dir") or ""]
-    if state.get("incompleteDir"):
-        roots.append(state["incompleteDir"])
-    suffix = ".part" if state.get("renamePartial", True) else ""
-    candidates = []
-    for root in roots:
-        if not root:
-            continue
-        candidates.append(os.path.join(root, rel))
-        if suffix:
-            candidates.append(os.path.join(root, rel) + suffix)
-    for candidate in candidates:
+def _prepare_link(link):
+    """Magnets gain default trackers; .torrent URLs pass through unchanged."""
+    link = (link or "").strip()
+    if link.lower().startswith("magnet:"):
         try:
-            if os.path.isfile(candidate):
-                return candidate
-        except OSError:
-            continue
-    return candidates[0] if candidates else ""
+            return dr.with_default_trackers(link)
+        except Exception:  # noqa: BLE001
+            return link
+    return link
 
 
-def _available_bytes(torrent, file_index, file_size):
-    """Contiguous downloaded prefix of the chosen file, from the bitfield.
+# --------------------------------------------------------------------------
+# Status payload (contract shared with /stream/start and /stream/status)
+# --------------------------------------------------------------------------
 
-    Sequential download fills from the start, so this is the amount the
-    player can safely read. Falls back to per-file bytesCompleted when the
-    bitfield is unavailable.
-    """
-    files = torrent.get("files") or []
-    stats = torrent.get("fileStats") or []
-    if file_index < 0 or file_index >= len(files):
-        return 0
-    offset = sum(int(f.get("length") or 0) for f in files[:file_index])
-    piece_size = int(torrent.get("pieceSize") or 0)
-    raw = torrent.get("pieces") or ""
-    if not piece_size or not raw:
-        done = int((stats[file_index] or {}).get("bytesCompleted") or 0) \
-            if file_index < len(stats) else 0
-        return max(0, min(file_size, done))
-    try:
-        bits = base64.b64decode(raw)
-    except Exception:  # noqa: BLE001
-        return 0
-    total_pieces = int(torrent.get("pieceCount") or len(bits) * 8)
-    first = offset // piece_size
-    last = (offset + max(1, file_size) - 1) // piece_size
-    complete = 0
-    for piece in range(first, min(last, total_pieces - 1) + 1):
-        byte = piece // 8
-        if byte >= len(bits):
-            break
-        if (bits[byte] >> (7 - (piece % 8))) & 1:
-            complete += 1
-        else:
-            break
-    end = first * piece_size + complete * piece_size - offset
-    return max(0, min(file_size, end))
-
-
-def _describe(state, torrent=None, error=""):
-    """Public status payload shared by /stream/start and /stream/status."""
-    # Two clearly-labelled stream types:
-    #  - "magnet": temporary torrent stream. Pieces download into a temp
-    #    folder on the host and everything is deleted when playback stops;
-    #    nothing is saved to the library or storage.
-    #  - "library": streams an already-downloaded/saved library file (or
-    #    attaches to its in-progress download) in place; never deleted.
+def _describe(state, entry, error=""):
     external = bool(state.get("external"))
     kind = "library" if external else "magnet"
     label = (
-        "Library file \u00b7 saved on phone"
+        "Library title \u00b7 TorrServer stream (phone library file untouched)"
         if external
-        else "Magnet stream \u00b7 temporary (auto-deletes, nothing saved)"
+        else "TorrServer stream \u00b7 temporary (auto-deletes, nothing saved)"
     )
     budget, free, reserve = _stream_budget(exclude_id=state.get("id"))
     payload = {
@@ -483,182 +498,117 @@ def _describe(state, torrent=None, error=""):
         payload["state"] = "error"
         payload["detail"] = error
         return payload
-    if torrent is None:
-        payload["state"] = state.get("state", "downloading")
-        if payload["state"] not in ("stopped", "error"):
-            payload["state"] = "error"
-            payload["detail"] = "torrent is no longer in Transmission"
-        return payload
-    if (torrent.get("error") or 0) not in (0, None):
+    if entry is None:
         payload["state"] = "error"
-        payload["detail"] = torrent.get("errorString") or "Transmission error"
+        payload["detail"] = "torrent is no longer in TorrServer"
         return payload
-    if float(torrent.get("metadataPercentComplete") or 0) < 1.0:
+    stat_string = str(entry.get("stat_string") or "")
+    peers = int(entry.get("total_peers") or 0)
+    seeders = int(entry.get("connected_seeders") or 0)
+    if int(state.get("fileId", -1)) < 0 or not state.get("rel"):
         payload["state"] = "metadata"
-        payload["detail"] = "Finding torrent metadata…"
-        return payload
-    file_index = int(state.get("fileIndex", -1))
-    if file_index < 0:
-        payload["state"] = "downloading"
-        payload["detail"] = "Choosing the video file…"
-        return payload
-    size = int(state.get("size") or 0)
-    done = _available_bytes(torrent, file_index, size)
-    rate = int(torrent.get("rateDownload") or 0)
-    remain = max(0, size - done)
-    eta = int(remain / rate) if rate > 0 else -1
-    progress = (done / size) if size > 0 else 0.0
-    # Playable when the file is essentially whole, OR as soon as a usable
-    # contiguous prefix exists: sequential download fills in order and the
-    # HTTP layer holds the connection open at the frontier, resuming as
-    # pieces arrive - so watching starts now instead of waiting for a
-    # large buffer (previously 96 MiB, which could stall forever when one
-    # early piece was missing from the swarm).
-    complete = size > 0 and done >= size - (4 * 1024 * 1024)
-    startable = size > 0 and done >= min(size, MIN_READY_BYTES)
-    ready = complete or startable
-    if ready:
-        payload["state"] = "ready"
-        payload["detail"] = "Ready to stream" + (
-            "" if complete else " (downloads ahead as you watch)"
+        payload["detail"] = (
+            "Finding torrent metadata\u2026"
+            if peers == 0
+            else "Finding torrent metadata\u2026 (%d peers)" % peers
         )
-        payload["path"] = "/stream/%s/%s" % (
-            state["id"],
-            urllib.parse.quote(
-                os.path.basename(state.get("rel") or state.get("file") or "video")
-            ),
-        )
-    else:
-        payload["state"] = "buffering"
-        if rate > 0:
-            payload["detail"] = (
-                "Buffering %d%% · %s/s · %s left"
-                % (
-                    int(progress * 100),
-                    _fmt(rate),
-                    ("%dm %02ds" % (eta // 60, eta % 60)) if eta >= 0 else "—",
-                )
-            )
-        else:
-            payload["detail"] = "Waiting for peers… (%d%% downloaded)" % int(progress * 100)
-    payload["downloaded"] = done
-    payload["percent"] = round(float(torrent.get("percentDone") or 0), 4)
+        if stat_string and "add" not in stat_string.lower():
+            payload["detail"] += " \u00b7 " + stat_string
+        return payload
+    size = int(state.get("size") or entry.get("torrent_size") or 0)
+    written = int(entry.get("bytes_written") or 0)
+    rate = _rate_for(state.get("id"), written)
+    progress = 0.0
+    if size > 0 and written > 0:
+        progress = max(0.0, min(1.0, written / float(size)))
+    # Playable as soon as the file is chosen: TorrServer holds the stream
+    # response open and prioritises the pieces being read, so the player
+    # (and its own buffering spinner) takes over from here.
+    payload["state"] = "ready"
+    payload["detail"] = "Ready to stream via TorrServer"
+    payload["path"] = "/stream/%s/%s" % (
+        state["id"],
+        urllib.parse.quote(os.path.basename(state.get("rel") or "video")),
+    )
+    payload["downloaded"] = min(size, written) if size else written
     payload["progress"] = round(progress, 4)
+    payload["percent"] = round(progress, 4)
     payload["rate"] = rate
-    payload["eta"] = eta
-    payload["ready"] = ready
+    payload["ready"] = True
     payload["speed"] = _fmt(rate) + "/s" if rate > 0 else ""
     return payload
 
 
-def _refresh_file_choice(state, torrent, trans):
-    """Lock in the video file and stop downloading the other files."""
-    file_index, rel, file_size = _pick_file(torrent)
-    if file_index < 0:
+def _rate_for(sid, written):
+    now = time.time()
+    prev = _rate_cache.get(sid)
+    _rate_cache[sid] = (now, written)
+    if not prev or now - prev[0] < 0.5 or written <= prev[1]:
+        return 0
+    return int((written - prev[1]) / (now - prev[0]))
+
+
+def _error_payload(title, detail, free=0, budget=0, kind="magnet"):
+    return {
+        "ok": True, "id": "", "title": title, "state": "error",
+        "detail": detail, "path": "", "size": 0, "downloaded": 0,
+        "progress": 0.0, "percent": 0.0, "rate": 0, "eta": -1,
+        "ready": False, "speed": "", "kind": kind,
+        "label": "TorrServer stream \u00b7 temporary (auto-deletes, nothing saved)",
+        "freeBytes": free, "budgetBytes": budget,
+    }
+
+
+def _refresh_file_choice(state, entry):
+    """Lock in the chosen video file once TorrServer knows the file list."""
+    if int(state.get("fileId", -1)) >= 0 and state.get("rel"):
         return state
-    dirs = _session_dirs(trans)
-    state["fileIndex"] = file_index
+    file_id, rel, size = _pick_ts_file(entry)
+    if file_id < 0:
+        return state
+    state["fileId"] = file_id
     state["rel"] = rel
-    state["incompleteDir"] = dirs["incompleteDir"]
-    state["renamePartial"] = dirs["renamePartial"]
-    state["size"] = file_size
-    state["file"] = _resolve_path(state)
-    if state.get("external"):
-        # An already-existing (library) torrent: never change its file
-        # selection and never delete it later.
-        _save(state)
-        return state
-    others = [
-        i for i in range(len(torrent.get("files") or [])) if i != file_index
-    ]
-    try:
-        if others:
-            trans._post({
-                "method": "torrent-set",
-                "arguments": {"ids": [state["hash"]], "files-unwanted": others},
-            })
-    except Exception:  # noqa: BLE001 - optional storage optimisation
-        pass
+    state["size"] = size
     _save(state)
     return state
+
+
+def _entry_for(state):
+    """TorrServer list entry for this state, or raises."""
+    return _ts_entry(state.get("hash") or "")
 
 
 # --------------------------------------------------------------------------
 # Public API
 # --------------------------------------------------------------------------
 
-def _add_arguments(link, download_dir):
-    """torrent-add arguments; fetch .torrent URLs here, not in Transmission.
-
-    Transmission's own URL fetcher fails on some HTTPS hosts ("No Response")
-    and would also bypass the VPN bind in odd ways; Python's stack works and
-    hands over the metainfo directly instead.
-    """
-    arguments = {"download-dir": download_dir, "paused": False}
-    clean = link.lower().split("?", 1)[0]
-    if link.startswith(("http://", "https://")) and (
-        clean.endswith(".torrent") or "torrent" in clean
-    ):
-        try:
-            payload = dr.fetch_bytes(link)
-            if payload[:1] == b"d":  # bencoded metainfo
-                arguments["metainfo"] = base64.b64encode(payload).decode("ascii")
-                return arguments
-        except Exception:  # noqa: BLE001 - let Transmission try the URL
-            pass
-    arguments["filename"] = dr.with_default_trackers(link)
-    return arguments
+# Transmission fields for library_torrents() (permanent downloads only;
+# streaming itself no longer uses Transmission at all).
+_TR_FIELDS = [
+    "id", "hashString", "name", "status", "error", "errorString",
+    "percentDone", "totalSize", "downloadDir", "files",
+]
 
 
-def _start_existing(request, cfg, trans, existing):
-    """Stream a torrent already in Transmission (a library title).
-
-    Used for incomplete library downloads: attaches to the existing
-    download in place (external - never removed/deleted on stop).
-    """
-    torrent_hash = existing.get("hashString") or str(request.get("hash") or "")
-    title = str(request.get("title") or existing.get("name") or "Untitled").strip()
-    try:
-        trans._post({
-            "method": "torrent-set",
-            "arguments": {
-                "ids": [torrent_hash],
-                "sequential_download": True,
-                "sequentialDownload": True,
-            },
-        })
-    except Exception:  # noqa: BLE001 - sequential is a nicety, not required
-        pass
-    dirs = _session_dirs(trans)
-    download_dir = existing.get("downloadDir") or ""
-    state = {
-        "id": _sid(),
-        "hash": torrent_hash,
-        "title": title,
-        "tmdbId": request.get("tmdbId"),
-        "mediaType": str(request.get("mediaType") or "movie"),
-        "year": request.get("year"),
-        "season": request.get("season"),
-        "episode": request.get("episode"),
-        "dir": download_dir,
-        "fileRoot": download_dir,
-        "external": True,
-        "incompleteDir": dirs["incompleteDir"],
-        "renamePartial": dirs["renamePartial"],
-        "file": "",
-        "rel": "",
-        "fileIndex": -1,
-        "size": 0,
-        "created": time.time(),
-        "lastAccess": time.time(),
-        "state": "downloading",
-        "detail": "streaming existing library download",
-    }
-    _save(state)
-    torrent = _torrent(trans, torrent_hash) or existing
-    if torrent:
-        state = _refresh_file_choice(state, torrent, trans)
-    return _describe(state, _safe_torrent(cfg, state))
+def _pick_tr_file(torrent):
+    """Best video file in a Transmission torrent: (index, relname, size)."""
+    files = torrent.get("files") or []
+    best = (-1, None, 0)
+    best_rank = None
+    for index, entry in enumerate(files):
+        name = entry.get("name") or ""
+        length = int(entry.get("length") or 0)
+        if length <= 0:
+            continue
+        rank = _rank_file(name, length)
+        if rank is None:
+            continue
+        if best_rank is None or rank > best_rank:
+            best = (index, name, length)
+            best_rank = rank
+    if best[0] < 0:
+        return -1, "", 0
+    return best[0], best[1], best[2]
 
 
 def library_torrents():
@@ -667,6 +617,10 @@ def library_torrents():
     Complete titles also arrive via the folder crawl; in-progress entries
     carry their hash so the app can show them as selectable streamable
     titles and attach playback to the existing download.
+
+    Torrents whose data lives in the stream temp folder are NOT library
+    titles (they are ephemeral Play-now streams) and are skipped, so a
+    stopped stream can never linger in the library as a ghost.
     """
     with _lock:
         cfg = _cfg()
@@ -674,13 +628,17 @@ def library_torrents():
         try:
             response = trans._post({
                 "method": "torrent-get",
-                "arguments": {"fields": list(_FIELDS)},
+                "arguments": {"fields": list(_TR_FIELDS)},
             })
         except Exception as error:  # noqa: BLE001
             return {"ok": False, "torrents": [], "detail": str(error)}
+        root_real = os.path.realpath(ROOT)
         out = []
         for tr in (response.get("arguments") or {}).get("torrents") or []:
-            index, rel, size = _pick_file(tr)
+            download_dir = os.path.realpath(tr.get("downloadDir") or "")
+            if download_dir == root_real or download_dir.startswith(root_real + os.sep):
+                continue  # temporary stream copy, never a library title
+            index, rel, size = _pick_tr_file(tr)
             if index < 0:
                 continue
             tokens = set(dr.normalize(rel or tr.get("name") or "").split())
@@ -700,24 +658,91 @@ def library_torrents():
         return {"ok": True, "torrents": out}
 
 
+def _start_stream(request, cfg, link, detail, external=False):
+    """Add the resolved link to TorrServer and return its status payload."""
+    title = str(request.get("title") or "Untitled").strip()
+    sid = _sid()
+    save_path = os.path.join(ROOT, sid, "data")
+    os.makedirs(save_path, exist_ok=True)
+    budget, free, _reserve = _stream_budget()
+    try:
+        added = _ts_add(_prepare_link(link), title, save_path)
+    except Exception as error:  # noqa: BLE001 - report to the app plainly
+        shutil.rmtree(os.path.join(ROOT, sid), ignore_errors=True)
+        return _error_payload(
+            title,
+            "TorrServer unavailable at 127.0.0.1:8090 (%s). Install/start "
+            "it with setup_all.sh, or disable streaming with "
+            "\"torrserver_enabled\": false in ~/flametv-automation.json."
+            % error,
+            free, budget,
+            kind="library" if external else "magnet",
+        )
+    torrent_hash = str(added.get("hash") or "").lower()
+    if not torrent_hash:
+        shutil.rmtree(os.path.join(ROOT, sid), ignore_errors=True)
+        return _error_payload(
+            title, "TorrServer did not return a torrent hash",
+            free, budget, kind="library" if external else "magnet",
+        )
+    state = {
+        "id": sid,
+        "hash": torrent_hash,
+        "title": title,
+        "tmdbId": request.get("tmdbId"),
+        "mediaType": str(request.get("mediaType") or "movie"),
+        "year": request.get("year"),
+        "season": request.get("season"),
+        "episode": request.get("episode"),
+        "dir": os.path.join(ROOT, sid),
+        "savePath": save_path,
+        "external": external,
+        "rel": "",
+        "fileId": -1,
+        "size": 0,
+        "created": time.time(),
+        "lastAccess": time.time(),
+        "state": "downloading",
+        "detail": detail,
+    }
+    _save(state)
+    try:
+        entry = _ts_entry(torrent_hash)
+    except Exception:  # noqa: BLE001
+        entry = None
+    if entry:
+        state = _refresh_file_choice(state, entry)
+    if not external and int(state.get("size") or 0) > 0:
+        over = _space_detail(int(state["size"]), exclude_id=sid)
+        if over:
+            stop(sid)
+            payload = _error_payload(title, over, free, budget)
+            payload["size"] = int(state.get("size") or 0)
+            return payload
+    return _describe(state, entry)
+
+
 def start(request):
     """Resolve + add a streaming torrent. Returns a status payload."""
     with _lock:
         cfg = _cfg()
-        _budget, _free, _reserve = _stream_budget()
         title = str(request.get("title") or "Untitled").strip()
-        media_type = str(request.get("mediaType") or "movie")
-        # Library title already downloading/present on the host: attach to
-        # that exact torrent instead of resolving a new source.
+        if not _torrserver_enabled(cfg):
+            return _error_payload(
+                title,
+                "Streaming is disabled (\"torrserver_enabled\": false in "
+                "~/flametv-automation.json).",
+            )
+        budget, free, _reserve = _stream_budget()
+        # Library title already downloading/present on the host: stream it
+        # by hash (TorrServer fetches its own temporary copy; the library
+        # torrent/file are never touched).
         wanted_hash = str(request.get("hash") or "").strip()
         if wanted_hash:
-            trans = _transmission(cfg)
-            try:
-                existing = _torrent(trans, wanted_hash)
-            except Exception:  # noqa: BLE001
-                existing = None
-            if existing:
-                return _start_existing(request, cfg, trans, existing)
+            return _start_stream(
+                request, cfg, _magnet_for_hash(wanted_hash),
+                "streaming existing library download", external=True,
+            )
         # Reuse an in-flight stream of the same title instead of duplicating.
         for state in _all_states():
             if (
@@ -725,130 +750,24 @@ def start(request):
                 and state.get("tmdbId") == request.get("tmdbId")
                 and state.get("state") not in ("stopped", "error")
             ):
-                torrent = _safe_torrent(cfg, state)
-                if (
-                    torrent
-                    and int(state.get("fileIndex", -1)) < 0
-                    and float(torrent.get("metadataPercentComplete") or 0) >= 1.0
-                ):
-                    trans = _transmission(cfg)
-                    state = _refresh_file_choice(state, torrent, trans)
-                return _describe(state, torrent)
+                try:
+                    entry = _entry_for(state)
+                except Exception:  # noqa: BLE001
+                    entry = None
+                if entry and int(state.get("fileId", -1)) < 0:
+                    state = _refresh_file_choice(state, entry)
+                return _describe(state, entry)
         link, detail, found = _find_link(request, cfg)
         if not found or not link:
             return {
                 "ok": True, "id": "", "title": title, "state": "no-source",
                 "detail": detail, "path": "", "size": 0, "downloaded": 0,
-                "progress": 0.0, "rate": 0, "eta": -1, "ready": False,
-                "speed": "", "kind": "magnet", "freeBytes": _free,
-                "budgetBytes": _budget,
+                "progress": 0.0, "percent": 0.0, "rate": 0, "eta": -1,
+                "ready": False, "speed": "", "kind": "magnet",
+                "label": "TorrServer stream \u00b7 temporary (auto-deletes, nothing saved)",
+                "freeBytes": free, "budgetBytes": budget,
             }
-        sid = _sid()
-        download_dir = os.path.join(ROOT, sid)
-        os.makedirs(download_dir, exist_ok=True)
-        trans = _transmission(cfg)
-        try:
-            response = trans._post({
-                "method": "torrent-add",
-                "arguments": _add_arguments(link, download_dir),
-            })
-        except Exception as error:  # noqa: BLE001 - report to the app
-            shutil.rmtree(download_dir, ignore_errors=True)
-            return {
-                "ok": True, "id": "", "title": title, "state": "error",
-                "detail": "could not start torrent: %s" % error,
-                "path": "", "size": 0, "downloaded": 0, "progress": 0.0,
-                "rate": 0, "eta": -1, "ready": False, "speed": "",
-                "kind": "magnet", "freeBytes": _free, "budgetBytes": _budget,
-            }
-        arguments = response.get("arguments") or {}
-        info = arguments.get("torrent-added") or arguments.get("torrent-duplicate") or {}
-        torrent_hash = info.get("hashString")
-        if not torrent_hash:
-            shutil.rmtree(download_dir, ignore_errors=True)
-            return {
-                "ok": True, "id": "", "title": title, "state": "error",
-                "detail": "Transmission did not return a torrent hash",
-                "path": "", "size": 0, "downloaded": 0, "progress": 0.0,
-                "rate": 0, "eta": -1, "ready": False, "speed": "",
-                "kind": "magnet", "freeBytes": _free, "budgetBytes": _budget,
-            }
-        external = "torrent-duplicate" in arguments
-        file_root = download_dir
-        if external:
-            # Already present in Transmission (probably the permanent
-            # library copy). Stream it in place and NEVER remove/delete it.
-            existing = _torrent(trans, torrent_hash) or {}
-            file_root = existing.get("downloadDir") or download_dir
-            shutil.rmtree(download_dir, ignore_errors=True)
-        else:
-            try:
-                trans._post({
-                    "method": "torrent-set",
-                    "arguments": {
-                        "ids": [torrent_hash],
-                        # Transmission 4 names this snake_case; older
-                        # builds used camelCase. Send both, harmless
-                        # when one is unknown.
-                        "sequential_download": True,
-                        "sequentialDownload": True,
-                        "downloadLimit": 0,
-                        "downloadLimited": False,
-                    },
-                })
-            except Exception:  # noqa: BLE001 - sequential is a nicety, not required
-                pass
-        dirs = _session_dirs(trans)
-        state = {
-            "id": sid,
-            "hash": torrent_hash,
-            "title": title,
-            "tmdbId": request.get("tmdbId"),
-            "mediaType": media_type,
-            "year": request.get("year"),
-            "season": request.get("season"),
-            "episode": request.get("episode"),
-            "dir": download_dir,
-            "fileRoot": file_root,
-            "external": external,
-            "incompleteDir": dirs["incompleteDir"],
-            "renamePartial": dirs["renamePartial"],
-            "file": "",
-            "rel": "",
-            "fileIndex": -1,
-            "size": 0,
-            "created": time.time(),
-            "lastAccess": time.time(),
-            "state": "downloading",
-            "detail": detail,
-        }
-        _save(state)
-        torrent = _torrent(trans, torrent_hash)
-        if torrent:
-            state = _refresh_file_choice(state, torrent, trans)
-        if not external:
-            over_detail = _space_detail(
-                int(state.get("size") or 0), exclude_id=sid
-            )
-            if over_detail:
-                stop(sid)
-                return {
-                    "ok": True, "id": "", "title": title, "state": "error",
-                    "detail": over_detail, "path": "",
-                    "size": int(state.get("size") or 0), "downloaded": 0,
-                    "progress": 0.0, "rate": 0, "eta": -1, "ready": False,
-                    "speed": "", "kind": "magnet",
-                    "label": "Magnet stream \u00b7 temporary (auto-deletes, nothing saved)",
-                    "freeBytes": _free, "budgetBytes": _budget,
-                }
-        return _describe(state, _safe_torrent(cfg, state))
-
-
-def _safe_torrent(cfg, state):
-    try:
-        return _torrent(_transmission(cfg), state.get("hash") or "")
-    except Exception:  # noqa: BLE001
-        return None
+        return _start_stream(request, cfg, link, detail)
 
 
 def status(sid, touch=False):
@@ -859,27 +778,30 @@ def status(sid, touch=False):
             return {
                 "ok": False, "id": sid, "state": "stopped",
                 "detail": "unknown or expired stream", "path": "",
-                "size": 0, "downloaded": 0, "progress": 0.0, "rate": 0,
-                "eta": -1, "ready": False, "speed": "",
+                "size": 0, "downloaded": 0, "progress": 0.0,
+                "percent": 0.0, "rate": 0, "eta": -1, "ready": False,
+                "speed": "",
             }
         if touch:
             state["lastAccess"] = time.time()
             _save(state)
         cfg = _cfg()
-        trans = _transmission(cfg)
+        if not _torrserver_enabled(cfg):
+            return _describe(state, None, "streaming is disabled on the phone host")
         try:
-            torrent = _torrent(trans, state.get("hash") or "")
+            entry = _entry_for(state)
         except Exception as error:  # noqa: BLE001
-            return _describe(state, None, "Transmission RPC failed: %s" % error)
-        if not torrent:
+            return _describe(
+                state, None,
+                "TorrServer unavailable at 127.0.0.1:8090 (%s)" % error,
+            )
+        if not entry:
             payload = _describe(state, None)
             payload["state"] = "stopped"
             payload["detail"] = "stream ended"
             return payload
-        if int(state.get("fileIndex", -1)) < 0 and float(
-            torrent.get("metadataPercentComplete") or 0
-        ) >= 1.0:
-            state = _refresh_file_choice(state, torrent, trans)
+        if int(state.get("fileId", -1)) < 0:
+            state = _refresh_file_choice(state, entry)
         if not state.get("external"):
             size = int(state.get("size") or 0)
             free, total = _disk_space()
@@ -889,36 +811,50 @@ def status(sid, touch=False):
                     detail = "Stopped to protect phone storage: " + detail
                     stop(sid)
                     return _describe(state, None, detail)
-        return _describe(state, torrent)
+        return _describe(state, entry)
 
 
-def file_info(sid, touch=False):
-    """(path, logical_size, available, filename) for the HTTP handler."""
+def stream_target(sid, touch=False):
+    """Upstream TorrServer target for the HTTP proxy, or None if not ready.
+
+    Returns {"hash", "fileId", "rel", "size", "name"} once the video file
+    has been chosen. ``serve_library.py`` proxies Range requests to
+    ``GET /stream/<name>?link=<hash>&index=<fileId>&play``.
+    """
     with _lock:
         state = _load(sid)
-        if not state or state.get("fileIndex", -1) < 0:
+        if not state:
             return None
         if touch:
             state["lastAccess"] = time.time()
             _save(state)
-        try:
-            torrent = _torrent(_transmission(), state.get("hash") or "")
-        except Exception:  # noqa: BLE001
-            torrent = None
-        available = int(state.get("size") or 0)
-        if torrent:
-            available = _available_bytes(
-                torrent, int(state["fileIndex"]), int(state.get("size") or 0)
-            )
-        elif state.get("state") == "stopped":
+        if int(state.get("fileId", -1)) < 0 or not state.get("rel"):
+            try:
+                entry = _entry_for(state)
+            except Exception:  # noqa: BLE001
+                entry = None
+            if entry:
+                state = _refresh_file_choice(state, entry)
+        if int(state.get("fileId", -1)) < 0 or not state.get("rel"):
             return None
-        path = _resolve_path(state)
-        return (
-            path,
-            int(state.get("size") or 0),
-            int(available),
-            state.get("rel") or os.path.basename(path),
-        )
+        return {
+            "hash": state.get("hash") or "",
+            "fileId": int(state["fileId"]),
+            "rel": state["rel"],
+            "size": int(state.get("size") or 0),
+            "name": os.path.basename(state["rel"]),
+        }
+
+
+def local_cache_file(sid):
+    """Downloaded cache copy of the chosen file, when TorrServer has one
+    on disk (used only for the ?tr=1 transcode path)."""
+    state = _load(sid)
+    if not state or not state.get("rel"):
+        return ""
+    root = state.get("savePath") or os.path.join(ROOT, sid, "data")
+    candidate = os.path.join(root, state["rel"])
+    return candidate if os.path.isfile(candidate) else ""
 
 
 def is_allowed_path(path):
@@ -946,23 +882,20 @@ def is_allowed_path(path):
 
 
 def stop(sid):
-    """Remove the torrent and delete its temporary files immediately."""
+    """Drop the TorrServer torrent and delete its temporary files now.
+
+    For library (external) streams only the TorrServer copy is dropped;
+    the library file and its Transmission torrent are never touched.
+    """
     with _lock:
         state = _load(sid)
+        _rate_cache.pop(sid, None)
         if not state:
             return {"ok": True, "removed": False, "detail": "already gone"}
-        if not state.get("external"):
-            try:
-                _transmission()._post({
-                    "method": "torrent-remove",
-                    "arguments": {
-                        "ids": [state.get("hash") or ""],
-                        "delete-local-data": True,
-                    },
-                })
-            except Exception:  # noqa: BLE001 - still clean the folder below
-                pass
-            shutil.rmtree(state.get("dir") or "", ignore_errors=True)
+        if state.get("hash"):
+            _ts_drop(state["hash"])
+        shutil.rmtree(state.get("dir") or os.path.join(ROOT, sid),
+                      ignore_errors=True)
         try:
             os.remove(_state_path(sid))
         except OSError:
@@ -983,10 +916,25 @@ def gc():
                 removed.append(state["id"])
             except Exception:  # noqa: BLE001
                 pass
+    # Orphan sweep: session folders left behind by a crash (no state file).
+    try:
+        live = {s.get("id") for s in _all_states()}
+        for name in os.listdir(ROOT):
+            path = os.path.join(ROOT, name)
+            if not os.path.isdir(path) or name in live:
+                continue
+            try:
+                if now - os.path.getmtime(path) > IDLE_SECONDS:
+                    shutil.rmtree(path, ignore_errors=True)
+                    removed.append(name)
+            except OSError:
+                pass
+    except OSError:
+        pass
     # Storage backstop: if free space has fallen into the safety reserve
-    # (e.g. a stream pre-allocated a huge file), evict the largest
-    # temporary streams first until the reserve is restored. Library
-    # files are never touched.
+    # (e.g. a stream cached a huge file), evict the largest temporary
+    # streams first until the reserve is restored. Library files are
+    # never touched.
     try:
         free, total = _disk_space()
         reserve = _reserve_bytes(total)

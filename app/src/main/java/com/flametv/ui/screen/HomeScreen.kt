@@ -81,7 +81,9 @@ fun HomeScreen(
                     horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp)
                 ) {
                     items(continueWatching, key = { "cw-${it.id}" }) { item ->
-                        MediaCard(item = item, onClick = { onPlay(item) })
+                        // Poster tap opens the detail page (like every other
+                        // row); the hero Play button stays the direct-play path.
+                        MediaCard(item = item, onClick = { onOpenDetails(item) })
                     }
                 }
             }

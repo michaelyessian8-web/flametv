@@ -1057,43 +1057,66 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _copy_growing_file(self, handle, sid, start, size, available):
-        """Stream a file that is still downloading, pausing at the frontier.
+    def _proxy_torrserver_stream(self, target, sid):
+        """Proxy one stream request to TorrServer on loopback.
 
-        ExoPlayer's first progressive request has no Range header, so this
-        keeps the response open and writes bytes as they arrive. A stall
-        longer than the client read timeout simply ends the response; the
-        player reconnects with a fresh Range request.
+        TorrServer (127.0.0.1:8090, never LAN-facing) serves the file with
+        full Range support and holds the response open until the requested
+        pieces arrive, prioritising whatever the player is reading - this
+        replaces the old sequential-download frontier serving entirely.
+        Status/headers pass through; the body streams chunk by chunk.
         """
-        handle.seek(start)
-        pos = start
-        stalled = 0.0
-        while pos < size:
-            if pos >= available:
-                info = _streams.file_info(sid, touch=True)
-                if info:
-                    available = info[2]
-                if pos >= available:
-                    if available >= size:
-                        break
-                    time.sleep(0.25)
-                    stalled += 0.25
-                    if stalled >= 20.0:
-                        break
-                    continue
-            to_read = min(256 * 1024, available - pos)
-            try:
-                chunk = handle.read(to_read)
-            except OSError:
-                break
-            if not chunk:
-                break
-            try:
+        ts_url = os.environ.get("FLAMETV_TORRSERVER_URL") or "http://127.0.0.1:8090"
+        hostport = ts_url.split("://", 1)[-1].rstrip("/")
+        ts_host, _, ts_port = hostport.partition(":")
+        try:
+            ts_port = int(ts_port or 8090)
+        except ValueError:
+            ts_port = 8090
+        upstream_path = "/stream/%s?link=%s&index=%s&play" % (
+            urllib.parse.quote(target["name"]),
+            urllib.parse.quote(str(target["hash"])),
+            target["fileId"],
+        )
+        headers = {}
+        range_header = self.headers.get("Range", "")
+        if range_header:
+            headers["Range"] = range_header
+        conn = http.client.HTTPConnection(ts_host, ts_port, timeout=120)
+        try:
+            conn.request(self.command, upstream_path, headers=headers)
+            resp = conn.getresponse()
+        except (OSError, http.client.HTTPException):
+            self._stream_not_ready()
+            conn.close()
+            return
+        self.send_response(resp.status)
+        for name in ("Content-Type", "Content-Length", "Content-Range",
+                     "Accept-Ranges", "Etag", "Last-Modified"):
+            value = resp.getheader(name)
+            if value is not None:
+                self.send_header(name, value)
+        self.send_header("Cache-Control", "no-store")
+        if resp.getheader("Content-Length") is None:
+            # Chunked/close-delimited upstream: mirror that downstream.
+            self.send_header("Connection", "close")
+            self.close_connection = True
+        self.end_headers()
+        if self.command == "HEAD":
+            conn.close()
+            return
+        try:
+            while True:
+                chunk = resp.read(256 * 1024)
+                if not chunk:
+                    break
                 self.wfile.write(chunk)
-            except (BrokenPipeError, ConnectionResetError, OSError):
-                break
-            pos += len(chunk)
-            stalled = 0.0
+        except (BrokenPipeError, ConnectionResetError, OSError,
+                http.client.HTTPException):
+            pass
+        finally:
+            conn.close()
+            _streams.status(sid, touch=True)
 
     def _serve_stream(self):
         raw = unquote(self.path.split("?", 1)[0])
@@ -1102,116 +1125,18 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             self.send_error(404)
             return
         sid = parts[2]
-        info = _streams.file_info(sid, touch=True)
-        if not info:
+        target = _streams.stream_target(sid, touch=True)
+        if not target:
             self.send_error(404, "stream is not ready")
             return
-        path, size, available, rel = info
-        if (
-            not path
-            or not _streams.is_allowed_path(path)
-            or size <= 0
-        ):
-            self.send_error(404, "stream file missing")
-            return
-        if not os.path.isfile(path):
-            # Metadata is ready but Transmission has not created the file
-            # yet (or is mid-move from the incomplete folder).
-            self._stream_not_ready()
-            return
         if (self._query_params().get("tr") or [""])[0] == "1":
-            # Device cannot decode the source: transcode the stream file
-            # in place (same file the direct path above would serve).
-            self._serve_transcode(forced_path=path)
-            return
-
-        range_header = self.headers.get("Range", "")
-        start, end, partial = 0, size - 1, False
-        if range_header.startswith("bytes="):
-            spec = range_header[len("bytes="):].split(",", 1)[0].strip()
-            a, _, b = spec.partition("-")
-            try:
-                if a == "":
-                    n = int(b)
-                    if 1 <= n <= size:
-                        start, partial = size - n, True
-                else:
-                    start = int(a)
-                    if b:
-                        end = int(b)
-                    partial = True
-            except ValueError:
-                partial = False
-        if partial and (start < 0 or start >= size or end < start):
-            self.send_response(416)
-            self.send_header("Content-Range", f"bytes */{size}")
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
-        end = min(end, size - 1)
-        if start >= available:
-            # Give the downloader a short chance to catch up (seek just past
-            # the buffer). Beyond that, ask the player to retry later.
-            deadline = time.time() + 15.0
-            while time.time() < deadline:
-                time.sleep(0.4)
-                fresh = _streams.file_info(sid, touch=True)
-                if fresh:
-                    available = fresh[2]
-                if available > start:
-                    break
-            if start >= available:
-                self._stream_not_ready()
+            # Device cannot decode the source: transcode the TorrServer
+            # cache copy in place when it exists on disk.
+            cache_file = _streams.local_cache_file(sid)
+            if cache_file and _streams.is_allowed_path(cache_file):
+                self._serve_transcode(forced_path=cache_file)
                 return
-
-        mime = self.guess_type(rel or path)
-        try:
-            handle = open(path, "rb")
-        except OSError:
-            self.send_error(404, "stream file missing")
-            return
-
-        if partial:
-            end = min(end, available - 1)
-            self._range_remaining = end - start + 1
-            self.send_response(206)
-            self.send_header("Content-Type", mime)
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-            self.send_header("Content-Length", str(end - start + 1))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            if self.command == "HEAD":
-                handle.close()
-                return
-            handle.seek(start)
-            try:
-                self.copyfile(handle, self.wfile)
-            finally:
-                handle.close()
-            return
-
-        # No Range: ExoPlayer's initial progressive request. Stream live,
-        # including bytes downloaded after the response starts.
-        self._range_remaining = None
-        # The growing loop may end early at the download frontier with
-        # fewer bytes than Content-Length promises, so this response is
-        # always close-delimited under HTTP/1.1 keep-alive.
-        self.close_connection = True
-        self.send_response(200)
-        self.send_header("Content-Type", mime)
-        self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Content-Length", str(size))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Connection", "close")
-        self.end_headers()
-        if self.command == "HEAD":
-            handle.close()
-            return
-        try:
-            self._copy_growing_file(handle, sid, 0, size, available)
-        finally:
-            handle.close()
+        self._proxy_torrserver_stream(target, sid)
 
     def _privacy_status(self):
         path = os.path.join(

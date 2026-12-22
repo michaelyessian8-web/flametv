@@ -534,9 +534,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     // ---- Play now (stream & auto-evict) ----------------------------------
 
     /**
-     * Starts an instant stream from the phone/Termux host. The host downloads
-     * the torrent sequentially into a temporary folder and serves the growing
-     * file over HTTP; this device (phone *or* TV) only plays the stream and
+     * Starts an instant stream from the phone/Termux host. The host streams
+     * the torrent through TorrServer (prioritising the pieces being read)
+     * over HTTP; this device (phone *or* TV) only plays the stream and
      * stores nothing. [endStream] deletes the host's temporary copy.
      */
     fun playNow(item: TmdbItem, mediaType: String) {

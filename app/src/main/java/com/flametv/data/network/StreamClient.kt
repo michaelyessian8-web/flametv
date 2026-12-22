@@ -15,10 +15,11 @@ import java.util.concurrent.TimeUnit
 /**
  * "Play now" client for the phone/Termux host's streaming sessions.
  *
- * The TV never downloads anything: the host resolves a torrent, downloads
- * it sequentially into a temporary folder, and serves the growing file over
- * plain HTTP with Range support. When playback ends the host deletes both
- * the torrent and the temporary data ([stop]).
+ * The TV never downloads anything: the host resolves a torrent and streams
+ * it through TorrServer (loopback on the phone, proxied over the host's
+ * authenticated :8000 with Range support), prioritising the pieces being
+ * read. When playback ends the host drops the torrent and deletes the
+ * temporary data ([stop]).
  */
 data class StreamStatus(
     val id: String = "",
@@ -29,7 +30,7 @@ data class StreamStatus(
     val size: Long = 0L,
     val downloaded: Long = 0L,
     val progress: Float = 0f,
-    /** Whole-torrent progress, so a non-sequential gap is still visible. */
+    /** Whole-torrent downloaded fraction (best effort from the host). */
     val percent: Float = 0f,
     val rate: Long = 0L,
     val eta: Int = -1,
