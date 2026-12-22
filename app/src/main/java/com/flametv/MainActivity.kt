@@ -515,3 +515,4 @@ private fun RailItem(glyph: String, label: String, selected: Boolean, onClick: (
         )
     }
 }
+}

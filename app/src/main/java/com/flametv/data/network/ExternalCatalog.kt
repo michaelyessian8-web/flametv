@@ -137,7 +137,7 @@ object ExternalCatalog {
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .post(okhttp3.RequestBody.create(
-                okhttp3.MediaType.parse("application/json; charset=utf-8"), body.toString()
+                okhttp3.MediaType.Companion.get("application/json; charset=utf-8"), body.toString()
             ))
             .build()
         return client.newCall(request).execute().use { response ->
@@ -240,7 +240,7 @@ object ExternalCatalog {
                 // so playback just needs the identifier; we store it as the url path.
                 items.add(
                     TmdbItem(
-                        id = 1_800_000_000 + (identifier.hashCode() coerceAtLeast 0),
+                        id = 1_800_000_000 + identifier.hashCode().coerceAtLeast(0),
                         mediaType = mediaType.ifBlank { "movie" },
                         title = title,
                         overview = desc,

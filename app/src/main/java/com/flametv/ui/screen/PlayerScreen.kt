@@ -323,35 +323,6 @@ fun PlayerScreen(
         generateSequence(context) { (it as? ContextWrapper)?.baseContext }
             .filterIsInstance<Activity>().firstOrNull()
     }
-    
-    // Observe remote-control commands from the phone (sent via UDP).
-    // collectAsState() starts/stops collection with the composition lifecycle;
-    // LaunchedEffect reacts to each new value.
-    val remoteCtl by viewModel.remoteCtl.collectAsState()
-    LaunchedEffect(remoteCtl) {
-        val ctl = remoteCtl ?: return@LaunchedEffect
-        when (ctl.op) {
-            "play", "pause" -> {
-                val s = exoSession ?: vlcSession
-                if (s?.isPlaying() == true) {
-                    s?.pause()
-                } else {
-                    s?.play()
-                }
-            }
-            "seek" -> {
-                val currentPos = exoSession?.getCurrentPosition()
-                    ?: vlcSession?.getCurrentPosition() ?: 0L
-                val targetPos = ctl.ms.coerceAtLeast(0L)
-                exoSession?.seekTo(targetPos)
-                vlcSession?.seekTo(targetPos)
-            }
-            "stop" -> {
-                exoSession?.pause()
-                vlcSession?.pause()
-            }
-        }
-    }
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
@@ -390,6 +361,35 @@ fun PlayerScreen(
     var exoSession by remember(item.id) { mutableStateOf<ExoPlayerSession?>(null) }
     val instanceToken = remember { Any() }
     var audioOptions by remember(item.id) { mutableStateOf<List<AudioTrackOption>>(emptyList()) }
+
+    // Observe remote-control commands from the phone (sent via UDP).
+    // collectAsState() starts/stops collection with the composition lifecycle;
+    // LaunchedEffect reacts to each new value.
+    val remoteCtl by viewModel.remoteCtl.collectAsState()
+    LaunchedEffect(remoteCtl) {
+        val ctl = remoteCtl ?: return@LaunchedEffect
+        when (ctl.op) {
+            "play", "pause" -> {
+                val s = exoSession ?: vlcSession
+                if (s?.isPlaying() == true) {
+                    s?.pause()
+                } else {
+                    s?.play()
+                }
+            }
+            "seek" -> {
+                val currentPos = exoSession?.getCurrentPosition()
+                    ?: vlcSession?.getCurrentPosition() ?: 0L
+                val targetPos = ctl.ms.coerceAtLeast(0L)
+                exoSession?.seekTo(targetPos)
+                vlcSession?.seekTo(targetPos)
+            }
+            "stop" -> {
+                exoSession?.pause()
+                vlcSession?.pause()
+            }
+        }
+    }
 
     // Stream URL: offline-first on the phone, falls back to server URL on TVs.
     val streamUrl = remember(item.url, item.fileName) {
