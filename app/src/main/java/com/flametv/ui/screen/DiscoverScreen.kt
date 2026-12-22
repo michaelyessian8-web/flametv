@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import com.flametv.server.DirectLink
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -179,6 +180,17 @@ fun DiscoverScreen(
             },
             onDownload = { viewModel.requestTitle(item, mediaType) },
             onStream = { viewModel.searchStreamCandidates(item, mediaType) },
+            onCast = {
+                val entity = libraryEntity
+                if (entity != null) {
+                    val castUrl = entity.url
+                    val title = entity.title
+                    DirectLink.sendCast(
+                        context.applicationContext,
+                        """{"cmd":"cast","url":"$castUrl","title":"$title","pos":0}"""
+                    )
+                }
+            },
             onPickCandidate = { viewModel.pickStreamCandidate(item, mediaType, it) },
             onDismissCandidates = { viewModel.dismissStreamCandidates() },
             onCancelStream = { viewModel.cancelStream() }
@@ -542,6 +554,7 @@ private fun TmdbDetailView(
     onPlay: () -> Unit,
     onDownload: () -> Unit,
     onStream: () -> Unit,
+    onCast: () -> Unit,
     onPickCandidate: (com.flametv.data.network.StreamCandidate) -> Unit,
     onDismissCandidates: () -> Unit,
     onCancelStream: () -> Unit
@@ -656,6 +669,16 @@ private fun TmdbDetailView(
                             modifier = Modifier.height(48.dp).tvActivate { onStream() }
                         ) {
                             Text("⚡  Stream", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = onCast, shape = RoundedCornerShape(6),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF2A2A32), contentColor = Color.White
+                            ),
+                            modifier = Modifier.height(48.dp).tvActivate { onCast() }
+                        ) {
+                            Text("📺 Cast", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

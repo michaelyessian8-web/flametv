@@ -67,8 +67,6 @@ def is_private_kept(ip):
     # All other 192.168.x.x are home LAN: skip them
     if n[0] == 192 and n[1] == 168:
         return False
-    if n[0] == 172 and 16 <= n[1] <= 31:
-        return True
     return False
 
 

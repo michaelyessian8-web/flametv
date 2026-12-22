@@ -69,6 +69,8 @@ import com.flametv.server.MediaServerService
 import com.flametv.update.UpdateChecker
 import com.flametv.ui.theme.TextSecondary
 import com.flametv.ui.tvClickable
+import kotlinx.coroutines.delay
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -113,6 +115,31 @@ private fun FlameTvApp() {
     val updateStatus by viewModel.updateStatus.collectAsState()
     val updateNeedsReinstall by viewModel.updateNeedsReinstall.collectAsState()
     var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
+
+    // Cast: the phone sends a "cast" command over the direct link (UDP);
+    // the TV starts playing the cast URL. "ctl" ops drive the active
+    // session (handled inside PlayerScreen). One-way only: the TV
+    // shows its own position on-screen.
+    val castCmd by viewModel.castCommand.collectAsState()
+    LaunchedEffect(castCmd) {
+        val cmd = castCmd ?: return@LaunchedEffect
+        try {
+            val json = JSONObject(cmd)
+            if (json.optString("cmd") == "cast") {
+                val url = json.optString("url")
+                if (url.isNotBlank()) {
+                    val title = json.optString("title", "Cast")
+                    val pos = json.optLong("pos", 0L)
+                    navController.navigate(
+                        "cast-player/${java.net.URLEncoder.encode(url, "UTF-8")}" +
+                            "?title=${java.net.URLEncoder.encode(title, "UTF-8")}&pos=$pos"
+                    ) { launchSingleTop = true }
+                }
+            }
+        } catch (e: Exception) {
+            // malformed cast - ignore
+        }
+    }
 
     // Start this device's built-in media server (best-effort on TVs, where it
     // serves an empty folder and does not advertise) and run zero-setup
@@ -295,7 +322,39 @@ private fun FlameTvApp() {
                     )
                 }
             }
-        }
+            // Cast from phone: play a URL received over the direct link.
+            // Route: cast-player/{encodedUrl}?title={title}&pos={posMs}
+            composable(
+                route = "cast-player/{encodedUrl}?title={title}&pos={pos}",
+                arguments = listOf(
+                    navArgument("encodedUrl") { type = NavType.StringType },
+                    navArgument("title") { type = NavType.StringType },
+                    navArgument("pos") { type = NavType.LongType }
+                )
+            ) { entry ->
+                val url = java.net.URLDecoder.decode(
+                    entry.arguments?.getString("encodedUrl") ?: "", "UTF-8"
+                )
+                val title = java.net.URLDecoder.decode(
+                    entry.arguments?.getString("title") ?: "Cast", "UTF-8"
+                )
+                val pos = entry.arguments?.getLong("pos") ?: 0L
+                val castItem = MediaItemEntity(
+                    url = url,
+                    fileName = title,
+                    title = title,
+                    isTv = false,
+                    incomplete = false
+                )
+                PlayerScreen(
+                    viewModel = viewModel,
+                    itemId = 0,
+                    itemOverride = castItem,
+                    onExit = { navController.popBackStack() },
+                    startFromBeginning = pos == 0L,
+                    onPlayNext = {}
+                )
+            }
         }
         if (!isPlayer && !largeScreen) {
             BottomNavBar(

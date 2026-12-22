@@ -661,4 +661,29 @@ object DirectLink {
         }
     }
 
+    /** Phone: send a cast command (play on TV) or remote control (ctl) over UDP. */
+    fun sendCast(context: Context, payload: String) {
+        ensureInit(context)
+        val app = appContext ?: context.applicationContext
+        if (!hasPermission(context)) {
+            _state.update { it.copy(message = "Allow the nearby-devices permission first.") }
+            return
+        }
+        val st = _state.value
+        if (!st.isGroupOwner) {
+            _state.update { it.copy(message = "Only the phone (group owner) can cast.") }
+            return
+        }
+        try {
+            val socket = DatagramSocket()
+            val broadcastAddr = InetAddress.getByName("255.255.255.255")
+            val sendAddr = InetSocketAddress(broadcastAddr, UDP_PORT)
+            val msg = payload.toByteArray(StandardCharsets.UTF_8)
+            socket.send(DatagramPacket(msg, msg.size, sendAddr))
+            socket.close()
+        } catch (e: Exception) {
+            _state.update { it.copy(message = "Cast failed: ${e.message}") }
+        }
+    }
+
 }

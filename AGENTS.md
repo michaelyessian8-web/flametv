@@ -1,8 +1,8 @@
 # FlameTV — agent notes
 
 Android TV/phone app (Kotlin + Compose for TV, Media3/ExoPlayer, Room) that
-streams from a LAN folder served by the phone. No video bytes are stored on
-the TV. Full product/security description: `README.md` (verify against code;
+streams from a folder served by the phone. No video bytes are stored on the
+TV. Full product/security description: `README.md` (verify against code;
 code wins on conflict).
 
 ## Build: CI only, no tests
@@ -28,36 +28,35 @@ code wins on conflict).
 
 ## Architecture (single module `:app`, one APK for phone + TV)
 
-- Entry: `MainActivity.kt` (sole activity, `LEANBACK_LAUNCHER`) →
-  Compose nav rail. `FlameTVApplication.kt` sets Coil's hard 30 MB disk
-  cache — don't raise it; poster cache must stay tiny on the TV box.
+- Entry: `MainActivity.kt` (sole activity, `LEANBACK_LAUNCHER`) → Compose nav
+  rail. `FlameTVApplication.kt` sets Coil's hard 30 MB disk cache — don't
+  raise it; poster cache must stay tiny on the TV box.
 - Role gate: `automation/DeviceRole.isTelevision()` (uiMode/leanback).
   Same APK on both; TVs stream only — permanent-download queue writes are
   phone-only (`canManageDownloads`). Discover/Play-now *is* allowed on TV
   (streams through the phone, stores nothing).
-- `data/repository/MediaRepository.kt` sync: crawl folder listings
-  (`data/network/VirtualFolderCrawler.kt`, Jsoup — depends on the servers'
-  relative-href listing format) → `TorrentFilenameParser` (title/year/SxxExx
-  *and* container MIME) → Room upsert preserving progress → TMDB enrich.
-  Parser changes affect grouping *and* playback demuxing.
 - Player is all of `ui/screen/PlayerScreen.kt` (~1100 lines): single-active
   `ActivePlayerRegistry` (claiming releases the previous ExoPlayer),
   explicit per-file MIME via `mimeTypeForFile` (servers may send
   `application/octet-stream`), resume-seek on `STATE_READY` only (seeking
   before READY gets dropped), auto-retry ≤2/burst, progress saved every 10s.
+- Data sync: `MediaRepository.kt` crawl folder listings
+  (`data/network/VirtualFolderCrawler.kt`, Jsoup) →
+  `TorrentFilenameParser` (title/year/SxxExx *and* container MIME) → Room
+  upsert preserving progress → TMDB enrich. Parser changes affect grouping
+  *and* playback demuxing.
 
 ## Ports — the #1 confusion
 
 - **`:8000` canonical cross-device server**: Termux `server-tools/serve_library.py`
   (Range 206/416 + `os.sendfile`, `/download`, Play-now `/stream/*`,
-  `?tr=1` ffmpeg transcode, and HTTP proxy CONNECT/absolute-URI for TV
-  internet — all on the same port). Includes incomplete titles.
+  `?tr=1` ffmpeg transcode, and HTTP proxy CONNECT/absolute-URI for internet
+  — all on the same port). Includes incomplete titles.
 - **`:8100` embedded APK server** (`server/EmbeddedHttpServer.kt` +
   `MediaServerService`, mDNS `_flametv._tcp.`): finished files only, no
   transcode/stream. Same-device loopback fallback + `/download` bootstrap.
-- `server/FlameServer.kt` is the source of truth: prewired bases
-  `192.168.49.1:8000` (Wi-Fi Direct), `192.168.254.211:8000` (home LAN),
-  `127.0.0.1:8000`; `normalize()` rewrites non-loopback `:8100`→`:8000`,
+- `server/FlameServer.kt` is the source of truth: prewired bases for
+  direct-link and loopback; `normalize()` rewrites non-loopback `:8100`→`:8000`,
   loopback `:8100` stays. Changing the phone's IP means editing these
   hardcoded constants, not just discovery.
 - Playback transcode (`?tr=1&w=<width>&start=<ms>`): live, **no seek**
@@ -93,10 +92,10 @@ code wins on conflict).
 
 ## Security invariants — don't weaken
 
-- Never bind `0.0.0.0`: servers bind loopback + specific LAN/Wi-Fi-Direct
-  IPs only. Never port-forward. Dot-prefixed path segments (`.requests/`)
-  must stay 404/hidden in listings.
-- Cleartext HTTP is allowed only because LAN streaming needs it
+- Never bind `0.0.0.0`: servers bind loopback + specific private IPs only.
+  Never port-forward. Dot-prefixed path segments (`.requests/`) must stay
+  404/hidden in listings.
+- Cleartext HTTP is allowed only because private host streaming needs it
   (`network_security_config.xml`, system trust anchors only). Code must
   refuse plain HTTP to public hosts and send credentials only over HTTPS
   or to private/loopback hosts (`data/network/PrivateHosts.kt`, used by

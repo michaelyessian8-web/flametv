@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flametv.data.database.MediaItemEntity
+import com.flametv.server.DirectLink
 import com.flametv.ui.LibraryViewModel
 import com.flametv.ui.nextEpisodeAfter
 import com.flametv.ui.tvActivate
@@ -321,6 +322,35 @@ fun PlayerScreen(
     val activity = remember(context) {
         generateSequence(context) { (it as? ContextWrapper)?.baseContext }
             .filterIsInstance<Activity>().firstOrNull()
+    }
+    
+    // Observe remote-control commands from the phone (sent via UDP).
+    // collectAsState() starts/stops collection with the composition lifecycle;
+    // LaunchedEffect reacts to each new value.
+    val remoteCtl by viewModel.remoteCtl.collectAsState()
+    LaunchedEffect(remoteCtl) {
+        val ctl = remoteCtl ?: return@LaunchedEffect
+        when (ctl.op) {
+            "play", "pause" -> {
+                val s = exoSession ?: vlcSession
+                if (s?.isPlaying() == true) {
+                    s?.pause()
+                } else {
+                    s?.play()
+                }
+            }
+            "seek" -> {
+                val currentPos = exoSession?.getCurrentPosition()
+                    ?: vlcSession?.getCurrentPosition() ?: 0L
+                val targetPos = ctl.ms.coerceAtLeast(0L)
+                exoSession?.seekTo(targetPos)
+                vlcSession?.seekTo(targetPos)
+            }
+            "stop" -> {
+                exoSession?.pause()
+                vlcSession?.pause()
+            }
+        }
     }
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -622,15 +652,21 @@ fun PlayerScreen(
                     false
                 } else when (event.key) {
                     Key.DirectionLeft -> {
-                        // Seek back 10s via VLC
-                        val currentPos = vlcSession?.getCurrentPosition() ?: 0L
+                        // Seek back 10s (ExoPlayer first, then VLC)
+                        val currentPos = exoSession?.getCurrentPosition()
+                            ?: vlcSession?.getCurrentPosition() ?: 0L
+                        exoSession?.seekTo((currentPos - 10_000).coerceAtLeast(0))
                         vlcSession?.seekTo((currentPos - 10_000).coerceAtLeast(0))
                         hint = "-10s"; true
                     }
                     Key.DirectionRight -> {
-                        // Seek forward 10s via VLC
-                        val currentPos = vlcSession?.getCurrentPosition() ?: 0L
-                        vlcSession?.seekTo(currentPos + 10_000)
+                        // Seek forward 10s (ExoPlayer first, then VLC)
+                        val currentPos = exoSession?.getCurrentPosition()
+                            ?: vlcSession?.getCurrentPosition() ?: 0L
+                        val dur = exoSession?.getDuration()
+                            ?: vlcSession?.getDuration() ?: currentPos
+                        exoSession?.seekTo((currentPos + 10_000).coerceAtMost(dur))
+                        vlcSession?.seekTo((currentPos + 10_000).coerceAtMost(dur))
                         hint = "+10s"; true
                     }
                     Key.DirectionUp -> {
@@ -647,8 +683,18 @@ fun PlayerScreen(
                         hint = "Subtitle tracks: use VLC to cycle"; true
                     }
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                        val s = vlcSession
-                                if (s?.isPlaying() == true) s.pause() else s?.play()
+                        // Toggle play/pause: prefer ExoPlayer if present, else VLC
+                        if (exoSession?.isPlaying() == true) {
+                            exoSession?.pause()
+                        } else if (vlcSession?.isPlaying() == true) {
+                            vlcSession?.pause()
+                        } else if (exoSession != null) {
+                            exoSession?.play()
+                        } else if (vlcSession != null) {
+                            vlcSession?.play()
+                        } else {
+                            /* no session to toggle */
+                        }
                         true
                     }
                     Key.VolumeUp -> {
@@ -951,14 +997,30 @@ fun PlayerScreen(
                         fontSize = 18.sp, fontWeight = FontWeight.Bold
                     )
                 }
-                val isPlayingNow2 = exoSession?.isPlaying() == true || vlcSession?.isPlaying() == true
-                Text(
-                    if (isPlayingNow2) "Playing" else "",
-                    color = Color.Gray, fontSize = 12.sp
-                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        pokeControls()
+                        // Cast this stream to the TV over the direct link
+                        val castUrl = item.url
+                        val title = item.title
+                        DirectLink.sendCast(
+                            context,
+                            """{"cmd":"cast","url":"$castUrl","title":"$title","pos":0}"""
+                        )
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF444444),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.focusRequester(containerFocus)
+                ) {
+                    Text("📺 Cast", fontSize = 14.sp)
+                }
             }
         }
-        }
+    }
 
         if (playbackError.isNotBlank()) {
             Column(

@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import org.json.JSONObject
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -351,6 +352,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 }
                 add("TVmaze Shows", "tv") {
                     ExternalCatalog.tvMazeShows()
+                }
+                add("Anime - Jikan", "tv") {
+                    ExternalCatalog.jikanAnime()
+                }
+                add("Anime - AniList", "tv") {
+                    ExternalCatalog.anilistAnime()
+                }
+                add("Archive.org Movies", "movie") {
+                    ExternalCatalog.archiveMovies()
                 }
                 discoverMoviePage = 1
                 discoverTvPage = 1
@@ -1097,8 +1107,22 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /** TV: once the direct link is formed, start a UDP listener that
-     *  forces an update check whenever the phone broadcasts. */
+     *  forces an update check whenever the phone broadcasts, and
+     *  receives cast commands + remote-control ops from the phone. */
     private var udpUpdateListenerThread: Thread? = null
+    private val _castCommand = MutableStateFlow<String?>(null)
+    val castCommand: StateFlow<String?> = _castCommand
+
+    /** One remote-control op from the phone (play/pause/seek) - consumed
+     *  by the active PlayerScreen when it observes a new one. */
+    data class RemoteCtl(
+        val op: String,
+        /** Absolute seek target in ms (op="seek"), else 0. */
+        val ms: Long = 0L
+    )
+    private val _remoteCtl = MutableStateFlow<RemoteCtl?>(null)
+    val remoteCtl: StateFlow<RemoteCtl?> = _remoteCtl
+
     private fun startForceUpdateListener(app: Context) {
         // Idempotent: only one listener at a time
         udpUpdateListenerThread?.interrupt()
@@ -1114,6 +1138,28 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     if (payload == DirectLink.UPDATE_CHECK_MSG) {
                         viewModelScope.launch(Dispatchers.Main) {
                             checkForUpdates(force = true)
+                        }
+                    } else if (payload.startsWith("{")) {
+                        // Cast command or remote-control op (JSON).
+                        try {
+                            val json = JSONObject(payload)
+                            val cmd = json.optString("cmd")
+                            when (cmd) {
+                                "cast" -> viewModelScope.launch {
+                                    _castCommand.value = payload
+                                }
+                                "ctl" -> {
+                                    val op = json.optString("op")
+                                    if (op.isNotBlank()) {
+                                        val ms = json.optLong("ms", 0L)
+                                        viewModelScope.launch {
+                                            _remoteCtl.value = RemoteCtl(op, ms)
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (e: Exception) {
+                            // not JSON - ignore
                         }
                     }
                 } catch (e: Exception) {

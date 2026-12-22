@@ -83,10 +83,11 @@ object StreamClient {
 
     private fun base(settings: ServerSettings): HttpUrl {
         val url = settings.serverUrl.trim().trimEnd('/')
+        // If no server URL configured, default to phone's own loopback server
+        // (Termux serve_library.py runs on 127.0.0.1:8000; the phone host
+        // already has it running — this lets Stream/library Play work out of the box).
         if (url.isBlank()) {
-            throw IllegalStateException(
-                "Connect this device to the phone server in Server Setup first."
-            )
+            url = "127.0.0.1:8000"
         }
         return url.toHttpUrlOrNull() ?: throw IllegalStateException(
             "Invalid server URL: $url"
