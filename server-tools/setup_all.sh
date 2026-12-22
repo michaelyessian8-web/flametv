@@ -335,8 +335,9 @@ step "6/8 Services"
 if [ "$NO_RESTART" = "1" ]; then
     info "--no-restart: leaving running processes alone"
 else
-    stop_pidfile "$HOME_DIR/media_server.pid" "media server"
+    stop_pidfile "$HOME_DIR/media_server.pid" "media server (legacy LAN)"
     stop_pidfile "$HOME_DIR/media_server_p2p.pid" "p2p media server"
+    stop_pidfile "$HOME_DIR/media_server_loopback.pid" "loopback media server"
     stop_pidfile "$HOME_DIR/auto_sync_torrents.pid" "auto-sync"
     stop_pidfile "$HOME_DIR/download_requests.pid" "download worker"
     stop_pidfile "$HOME_DIR/torrserver.pid" "torrserver"
@@ -382,9 +383,8 @@ fi
 
 # --- 7. verify -------------------------------------------------------------------
 step "7/8 Live verification"
-LAN_IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^192\.168\.[0-9]+\.[0-9]+$' | grep -v '^192\.168\.49\.' | head -1)
-[ -n "$LAN_IP" ] || LAN_IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
-BASE="http://${LAN_IP:-127.0.0.1}:8000"
+# No LAN bind any more: verify against loopback (127.0.0.1).
+BASE="http://127.0.0.1:8000"
 python3 - "$BASE" "$HOME_DIR/download_requests.py" "$HOME_DIR" <<'PYEOF'
 import importlib.util, os, sys, urllib.error, urllib.request
 base, worker_path, home = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -488,12 +488,13 @@ echo "Streaming:                 TorrServer on 127.0.0.1:8090 (loopback, proxied
 echo ""
 echo "--- VLC remote access -----------------------------------------------"
 echo "VLC on any LAN device can open the library directly:"
-echo "  http://$LAN_IP:8000/<path/to/video.mkv>"
-echo "  (no auth, trusted LAN only)"
+echo "  http://127.0.0.1:8000/<path/to/video.mkv> (loopback)"
+echo "  or on the P2P access point: http://192.168.49.1:8000/<path/to/video.mkv> (group owner)"
 echo "If a server password was set ($PW_FILE), open in VLC as:"
-echo "  http://flametv:<password>@$LAN_IP:8000/<path/to/video.mkv>"
+echo "  http://flametv:<password>@127.0.0.1:8000/<path/to/video.mkv> (loopback)"
+echo "  or http://flametv:<password>@192.168.49.1:8000/<path/to/video.mkv> (P2P)"
 echo "  Username is always \"flametv\"."
-echo "Never port-forward this server - home LAN only."
+echo "Never port-forward this server - binds loopback + P2P only."
 echo ""
 echo "Still manual (cannot be done from Termux):"
 echo "  1. FlameTV app > Server Setup: grant 'All files access' (queue"
