@@ -164,6 +164,10 @@ def main():
             desired = set()
             for iface, ips in current_ips().items():
                 for ip in ips:
+                    # Never bind LAN addresses (192.168.254.x, 192.168.12.x,
+                    # or any 192.168.x.x that isn't Wi-Fi Direct 49.x).
+                    if ip.startswith("192.168.") and not ip.startswith("192.168.49."):
+                        continue
                     if ip == lan:
                         continue  # owned by flametv-media
                     if is_private_kept(ip):
