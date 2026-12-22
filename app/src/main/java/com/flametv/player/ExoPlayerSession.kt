@@ -101,7 +101,6 @@ class ExoPlayerSession(
             throw e
         }
     }
-    }
 
     /** Start/resume playback. */
     fun play() {
