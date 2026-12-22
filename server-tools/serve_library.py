@@ -1180,7 +1180,9 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             )
             return
         payload = self._read_json_body()
-        if clean == "/stream/start":
+        if clean == "/stream/candidates":
+            self._send_json(_streams.search_candidates(payload))
+        elif clean == "/stream/start":
             self._send_json(_streams.start(payload))
         elif clean == "/stream/stop":
             self._send_json(_streams.stop(str(payload.get("id") or "")))

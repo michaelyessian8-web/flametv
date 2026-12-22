@@ -107,7 +107,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val _streamMessage = MutableStateFlow("")
     val streamMessage: StateFlow<String> = _streamMessage
 
+    // Stream candidate picker: null = hidden, empty+!loading = nothing found.
+    private val _streamCandidates = MutableStateFlow<List<com.flametv.data.network.StreamCandidate>?>(null)
+    val streamCandidates: StateFlow<List<com.flametv.data.network.StreamCandidate>?> = _streamCandidates
+
+    private val _streamCandidatesLoading = MutableStateFlow(false)
+    val streamCandidatesLoading: StateFlow<Boolean> = _streamCandidatesLoading
+
     private var streamJob: Job? = null
+    private var candidateJob: Job? = null
 
     // ---- Full-catalog Discover pagination --------------------------------
     private val _discoverMoreAvailable = MutableStateFlow(false)
@@ -557,6 +565,75 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
+     * Stream via host candidate search: asks the host for every matching
+     * source (ranked). One candidate auto-starts; several open the picker
+     * ([streamCandidates]); none reports the host's reason. A host without
+     * /stream/candidates (pre-1.6.7 server) falls back to direct [playNow].
+     */
+    fun searchStreamCandidates(item: TmdbItem, mediaType: String) {
+        val title = item.displayTitle
+        if (title.isBlank() || item.id == 0) return
+        val year = (item.releaseDate ?: item.firstAirDate)?.take(4)?.toIntOrNull()
+        _streamMessage.value = ""
+        _streamCandidates.value = null
+        _streamCandidatesLoading.value = true
+        candidateJob?.cancel()
+        candidateJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val settings = preferences.settings.first()
+                val (found, detail) = StreamClient.candidates(
+                    settings = settings,
+                    title = title,
+                    tmdbId = item.id,
+                    mediaType = mediaType,
+                    year = year
+                )
+                _streamCandidatesLoading.value = false
+                when {
+                    found.isEmpty() -> _streamMessage.value =
+                        detail.ifBlank { "No streamable source found for \u201c$title\u201d." }
+                    found.size == 1 && !found[0].overBudget ->
+                        beginStream(
+                            title = title, tmdbId = item.id, mediaType = mediaType,
+                            year = year, season = null, episode = null, hash = null,
+                            posterUrl = item.posterUrl(), overview = item.overview,
+                            magnet = found[0].magnet.ifBlank { null },
+                            torrentUrl = found[0].torrentUrl.ifBlank { null }
+                        )
+                    else -> _streamCandidates.value = found
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _streamCandidatesLoading.value = false
+                // Older host without the candidates endpoint: stream direct.
+                playNow(item, mediaType)
+            }
+        }
+    }
+
+    /** User picked a candidate in the Stream picker: start it on the host. */
+    fun pickStreamCandidate(item: TmdbItem, mediaType: String, candidate: com.flametv.data.network.StreamCandidate) {
+        dismissStreamCandidates()
+        val title = item.displayTitle
+        if (title.isBlank() || item.id == 0) return
+        val year = (item.releaseDate ?: item.firstAirDate)?.take(4)?.toIntOrNull()
+        beginStream(
+            title = title, tmdbId = item.id, mediaType = mediaType, year = year,
+            season = null, episode = null, hash = null,
+            posterUrl = item.posterUrl(), overview = item.overview,
+            magnet = candidate.magnet.ifBlank { null },
+            torrentUrl = candidate.torrentUrl.ifBlank { null }
+        )
+    }
+
+    fun dismissStreamCandidates() {
+        candidateJob?.cancel()
+        _streamCandidates.value = null
+        _streamCandidatesLoading.value = false
+    }
+
+    /**
      * Streams an in-progress library download in place: the host attaches
      * to the existing torrent (by hash) instead of fetching a second copy.
      * Used for incomplete titles shown in the library.
@@ -586,9 +663,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         episode: Int?,
         hash: String?,
         posterUrl: String,
-        overview: String
+        overview: String,
+        magnet: String? = null,
+        torrentUrl: String? = null
     ) {
         _streamMessage.value = ""
+        _streamCandidates.value = null
+        _streamCandidatesLoading.value = false
         _streamPlayback.value = null
         _streamStatus.value = StreamStatus(
             title = title,
@@ -608,7 +689,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     year = year,
                     season = season,
                     episode = episode,
-                    hash = hash
+                    hash = hash,
+                    magnet = magnet,
+                    torrentUrl = torrentUrl
                 )
                 _streamStatus.value = status
                 while (isActive && status.id.isNotBlank() &&

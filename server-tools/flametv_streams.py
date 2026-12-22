@@ -320,6 +320,221 @@ def _find_link(request, cfg):
     ), False
 
 
+def _release_meta(title):
+    """(resolution, codec, release_type, language, audio) parsed from a name."""
+    hay = dr.normalize(title)
+    tokens = set(hay.split())
+    if "2160p" in tokens or "4k" in tokens:
+        resolution = "2160p"
+    elif "1080p" in tokens:
+        resolution = "1080p"
+    elif "720p" in tokens:
+        resolution = "720p"
+    elif "480p" in tokens:
+        resolution = "480p"
+    else:
+        resolution = ""
+    if tokens & {"x265", "h265", "hevc"}:
+        codec = "HEVC"
+    elif tokens & {"x264", "h264", "avc"}:
+        codec = "H.264"
+    elif "av1" in tokens:
+        codec = "AV1"
+    else:
+        codec = ""
+    if "bluray" in tokens or "blu ray" in hay:
+        release = "BluRay"
+    elif "remux" in tokens:
+        release = "REMUX"
+    elif "web dl" in hay or "webdl" in tokens:
+        release = "WEB-DL"
+    elif "webrip" in tokens:
+        release = "WEBRip"
+    elif "hdtv" in tokens:
+        release = "HDTV"
+    elif "dvdrip" in tokens:
+        release = "DVDRip"
+    else:
+        release = ""
+    if tokens & {"eng", "english"}:
+        language = "ENG"
+    elif "multi" in tokens:
+        language = "MULTI"
+    else:
+        language = ""
+        for tok in ("ita", "fre", "ger", "rus", "spa", "kor", "hin", "chi"):
+            if tok in tokens:
+                language = tok.upper()
+                break
+    audio = ""
+    for tok in ("ddp5", "dd5", "eac3", "ac3", "dts", "aac", "atmos"):
+        if tok in tokens:
+            audio = tok.upper()
+            break
+    return resolution, codec, release, language, audio
+
+
+def _candidate(entry_title, link, source, score, size, cap):
+    resolution, codec, release, language, audio = _release_meta(entry_title)
+    is_magnet = bool(link and link.lower().startswith("magnet:"))
+    return {
+        "title": entry_title or "",
+        "link": link or "",
+        "magnet": link if is_magnet else "",
+        "torrentUrl": "" if is_magnet else (link or ""),
+        "source": source,
+        "score": int(score),
+        "size": int(size) if isinstance(size, int) and size > 0 else 0,
+        "overBudget": bool(cap and isinstance(size, int) and size > cap),
+        "resolution": resolution,
+        "codec": codec,
+        "releaseType": release,
+        "language": language,
+        "audio": audio,
+    }
+
+
+def _collect_entries(request, cfg):
+    """All normalised entries from every configured source: [(label, entry)]."""
+    labelled = []
+    for source in cfg.get("json_api_sources") or []:
+        cache_key = ("api", source, dr.api_query_for(request).lower())
+        if cache_key not in _feed_cache:
+            try:
+                _feed_cache[cache_key] = dr.fetch_api_entries(source, request)
+            except Exception:  # noqa: BLE001 - one bad source must not stop the rest
+                _feed_cache[cache_key] = []
+        labelled.extend(("API", e) for e in _feed_cache[cache_key])
+    for feed in cfg.get("rss_feeds") or []:
+        if feed not in _feed_cache:
+            try:
+                _feed_cache[feed] = dr.parse_feed(dr.fetch_bytes(feed))
+            except Exception:  # noqa: BLE001
+                _feed_cache[feed] = []
+        labelled.extend(("RSS", e) for e in _feed_cache[feed])
+    return labelled
+
+
+def search_candidates(request):
+    """Ranked stream candidates across ALL configured sources.
+
+    Used by the detail page's Stream flow: the host searches every source
+    and returns the top candidates (best score first, same scoring and
+    show/season rules as the download worker's picker) so the user can
+    choose. Each candidate is directly playable via /stream/start by
+    passing its ``magnet`` (or ``torrentUrl``) back. Oversized candidates
+    are included with ``overBudget: true`` for the UI to flag.
+    """
+    with _lock:
+        cfg = _cfg()
+        title = str(request.get("title") or "Untitled").strip()
+        budget, free, _reserve = _stream_budget()
+        base = {
+            "ok": True, "title": title, "candidates": [], "detail": "",
+            "freeBytes": free, "budgetBytes": budget,
+        }
+        if not _torrserver_enabled(cfg):
+            base["detail"] = (
+                "Streaming is disabled (\"torrserver_enabled\": false in "
+                "~/flametv-automation.json)."
+            )
+            return base
+        wanted_norm = dr.normalize(title)
+        for excluded in cfg.get("excluded_titles") or []:
+            ex_norm = dr.normalize(excluded)
+            if ex_norm and (ex_norm in wanted_norm or wanted_norm in ex_norm):
+                base["detail"] = f"excluded by user configuration ({excluded})"
+                return base
+        # A supplied magnet / torrent URL is its own single candidate and
+        # skips the budget cap, exactly like _find_link.
+        if request.get("magnet"):
+            link = str(request["magnet"]).strip()
+            base["candidates"] = [
+                _candidate(title, link, "Magnet", 100, None, 0)
+            ]
+            return base
+        if request.get("torrentUrl"):
+            link = str(request["torrentUrl"]).strip()
+            base["candidates"] = [
+                _candidate(title, link, "Torrent URL", 100, None, 0)
+            ]
+            return base
+        if budget <= 0:
+            base["detail"] = (
+                "Not enough free space on the phone to start a stream. "
+                "Free up space or stop another stream first."
+            )
+            return base
+        cap = budget
+        cfg_cap = cfg.get("max_stream_bytes")
+        if cfg_cap:
+            cap = min(cap, int(cfg_cap))
+        min_score = cfg.get("min_score", 60)
+        scored = []
+        for label, entry in _collect_entries(request, cfg):
+            value = dr.score_entry(entry, request)
+            if value < min_score:
+                continue
+            link = (entry.get("magnets") or entry.get("torrents") or [""])[0]
+            if not link:
+                continue
+            if getattr(dr, "_is_multi_season_pack", lambda t: False)(entry.get("title", "")):
+                continue
+            # score_entry rejects camrip/hdcam-style tokens but a bare
+            # trailing "CAM" slips through; never offer CAM sources.
+            rel_tokens = set(dr.normalize(entry.get("title", "")).split()) - set(wanted_norm.split())
+            if "cam" in rel_tokens:
+                continue
+            scored.append((value, 1 if entry.get("magnets") else 0, label, entry, link))
+        # Whole-title TV requests: only the latest season of this show.
+        if (
+            (request.get("mediaType") or "").lower() == "tv"
+            and request.get("season") is None
+            and request.get("episode") is None
+            and scored
+        ):
+            wanted_tokens = dr.normalize(title).split()
+            looks = getattr(dr, "_looks_like_show_entry", None)
+            season_of = getattr(dr, "_season_of", None)
+            if looks and season_of:
+                show_like = [s for s in scored if looks(s[3].get("title", ""), wanted_tokens)]
+                known = [season_of(s[3].get("title", "")) for s in show_like]
+                known = [x for x in known if x is not None]
+                if known:
+                    latest = max(known)
+                    scored = [
+                        s for s in show_like
+                        if season_of(s[3].get("title", "")) == latest
+                    ]
+        scored.sort(key=lambda s: (s[0], s[1]), reverse=True)
+        seen = set()
+        candidates = []
+        for value, _is_magnet, label, entry, link in scored:
+            if link in seen:
+                continue
+            seen.add(link)
+            size = entry.get("size")
+            candidates.append(_candidate(
+                entry.get("title", ""), link, label, value,
+                size if isinstance(size, int) and size > 0 else 0, cap,
+            ))
+            if len(candidates) >= 20:
+                break
+        base["candidates"] = candidates
+        if not candidates:
+            if not (cfg.get("json_api_sources") or cfg.get("rss_feeds")):
+                base["detail"] = (
+                    "no torrent source configured; add rss_feeds or "
+                    "json_api_sources in ~/flametv-automation.json, or paste a magnet"
+                )
+            else:
+                base["detail"] = (
+                    "no non-CAM English source matched this title closely "
+                    "enough (yet) - waiting for a proper release"
+                )
+        return base
+
+
 # --------------------------------------------------------------------------
 # TorrServer client (the ONLY place that knows TorrServer's HTTP API)
 #
@@ -743,8 +958,10 @@ def start(request):
                 request, cfg, _magnet_for_hash(wanted_hash),
                 "streaming existing library download", external=True,
             )
-        # Reuse an in-flight stream of the same title instead of duplicating.
-        for state in _all_states():
+        # Reuse an in-flight stream of the same title instead of duplicating
+        # (unless the user explicitly picked a candidate magnet/URL).
+        explicit = bool(request.get("magnet") or request.get("torrentUrl"))
+        for state in [] if explicit else _all_states():
             if (
                 state.get("title") == title
                 and state.get("tmdbId") == request.get("tmdbId")

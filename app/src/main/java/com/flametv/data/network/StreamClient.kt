@@ -49,6 +49,26 @@ data class StreamStatus(
     val finished: Boolean get() = state == "stopped"
 }
 
+/** One ranked stream source returned by POST /stream/candidates. */
+data class StreamCandidate(
+    val title: String = "",
+    val magnet: String = "",
+    val torrentUrl: String = "",
+    val source: String = "",
+    val score: Int = 0,
+    val size: Long = 0,
+    val overBudget: Boolean = false,
+    val resolution: String = "",
+    val codec: String = "",
+    val releaseType: String = "",
+    val language: String = "",
+    val audio: String = ""
+) {
+    val metaLine: String get() = listOf(
+        source, resolution, codec, releaseType, language, audio
+    ).filter { it.isNotBlank() }.joinToString(" · ")
+}
+
 object StreamClient {
 
     private val JSON = "application/json; charset=utf-8".toMediaType()
@@ -129,6 +149,60 @@ object StreamClient {
             }
     }
 
+    /**
+     * Ask the host to search all configured sources for this title and
+     * return the ranked candidates (best first) plus the host's detail
+     * message. Throws on HTTP errors (e.g. an older host without
+     * /stream/candidates) so callers can fall back to a direct [start].
+     */
+    fun candidates(
+        settings: ServerSettings,
+        title: String,
+        tmdbId: Int,
+        mediaType: String,
+        year: Int?,
+        season: Int? = null,
+        episode: Int? = null
+    ): Pair<List<StreamCandidate>, String> {
+        val payload = JSONObject()
+            .put("title", title)
+            .put("tmdbId", tmdbId)
+            .put("mediaType", mediaType)
+        year?.let { payload.put("year", it) }
+        season?.let { payload.put("season", it) }
+        episode?.let { payload.put("episode", it) }
+        val url = base(settings).newBuilder()
+            .addPathSegment("stream").addPathSegment("candidates").build()
+        val raw = client.newBuilder().readTimeout(90, TimeUnit.SECONDS).build()
+            .newCall(request(settings, url, payload.toString()).build()).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Server ${response.code}: " + body.take(180))
+                }
+                body
+            }
+        val obj = JSONObject(raw)
+        val arr = obj.optJSONArray("candidates") ?: org.json.JSONArray()
+        val list = (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            StreamCandidate(
+                title = o.optString("title"),
+                magnet = o.optString("magnet"),
+                torrentUrl = o.optString("torrentUrl"),
+                source = o.optString("source"),
+                score = o.optInt("score"),
+                size = o.optLong("size"),
+                overBudget = o.optBoolean("overBudget"),
+                resolution = o.optString("resolution"),
+                codec = o.optString("codec"),
+                releaseType = o.optString("releaseType"),
+                language = o.optString("language"),
+                audio = o.optString("audio")
+            )
+        }
+        return list to obj.optString("detail")
+    }
+
     /** Ask the host to find and start streaming a TMDB title. */
     fun start(
         settings: ServerSettings,
@@ -140,6 +214,7 @@ object StreamClient {
         episode: Int? = null,
         /** User-pasted magnet / .torrent URL, when the caller has one. */
         magnet: String? = null,
+        torrentUrl: String? = null,
         /** Existing host torrent hash (incomplete library title): attaches
          *  playback to that download instead of resolving a new source. */
         hash: String? = null
@@ -152,6 +227,7 @@ object StreamClient {
         season?.let { payload.put("season", it) }
         episode?.let { payload.put("episode", it) }
         magnet?.takeIf { it.isNotBlank() }?.let { payload.put("magnet", it) }
+        torrentUrl?.takeIf { it.isNotBlank() }?.let { payload.put("torrentUrl", it) }
         hash?.takeIf { it.isNotBlank() }?.let { payload.put("hash", it) }
         val url = base(settings).newBuilder()
             .addPathSegment("stream").addPathSegment("start").build()

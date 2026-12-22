@@ -94,6 +94,8 @@ fun DiscoverScreen(
     val moreAvailable by viewModel.discoverMoreAvailable.collectAsState()
     val stream by viewModel.streamStatus.collectAsState()
     val streamMessage by viewModel.streamMessage.collectAsState()
+    val streamCandidates by viewModel.streamCandidates.collectAsState()
+    val streamCandidatesLoading by viewModel.streamCandidatesLoading.collectAsState()
 
     var query by remember { mutableStateOf("") }
     var magnetTitle by remember { mutableStateOf("") }
@@ -162,7 +164,12 @@ fun DiscoverScreen(
             } else null,
             stream = stream,
             streamMessage = streamMessage,
-            onBack = { selected = null },
+            candidates = streamCandidates,
+            candidatesLoading = streamCandidatesLoading,
+            onBack = {
+                viewModel.dismissStreamCandidates()
+                selected = null
+            },
             onPlay = {
                 val entity = libraryEntity
                 if (entity != null) {
@@ -171,7 +178,9 @@ fun DiscoverScreen(
                 }
             },
             onDownload = { viewModel.requestTitle(item, mediaType) },
-            onStream = { viewModel.playNow(item, mediaType) },
+            onStream = { viewModel.searchStreamCandidates(item, mediaType) },
+            onPickCandidate = { viewModel.pickStreamCandidate(item, mediaType, it) },
+            onDismissCandidates = { viewModel.dismissStreamCandidates() },
             onCancelStream = { viewModel.cancelStream() }
         )
         return
@@ -527,10 +536,14 @@ private fun TmdbDetailView(
     requestState: String?,
     stream: StreamStatus?,
     streamMessage: String,
+    candidates: List<com.flametv.data.network.StreamCandidate>?,
+    candidatesLoading: Boolean,
     onBack: () -> Unit,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
     onStream: () -> Unit,
+    onPickCandidate: (com.flametv.data.network.StreamCandidate) -> Unit,
+    onDismissCandidates: () -> Unit,
     onCancelStream: () -> Unit
 ) {
     val pagePad = pagePadding()
@@ -657,11 +670,104 @@ private fun TmdbDetailView(
             )
         }
         item {
+            CandidatePickerPanel(
+                candidates = candidates,
+                loading = candidatesLoading,
+                onPick = onPickCandidate,
+                onDismiss = onDismissCandidates,
+                modifier = Modifier.padding(start = pagePad, end = overviewEndPad, top = 14.dp)
+            )
+        }
+        item {
             Text(
                 item.overview.ifBlank { "No synopsis available for this title." },
                 color = Color(0xFFE5E5E5), fontSize = 16.sp, lineHeight = 24.sp,
                 modifier = Modifier.padding(start = pagePad, end = overviewEndPad, top = 24.dp)
             )
+        }
+    }
+}
+
+/** Ranked source picker shown when Stream finds multiple host candidates. */
+@Composable
+private fun CandidatePickerPanel(
+    candidates: List<com.flametv.data.network.StreamCandidate>?,
+    loading: Boolean,
+    onPick: (com.flametv.data.network.StreamCandidate) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (!loading && candidates == null) return
+    Column(
+        modifier.fillMaxWidth()
+            .background(Color(0xFF1C1C22), RoundedCornerShape(10.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            if (loading) "Searching sources…" else "Choose a stream source",
+            color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold
+        )
+        if (loading) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(
+                "Checking configured torrent hosts for the best match.",
+                color = TextSecondary, fontSize = 12.sp
+            )
+        } else {
+            val list = candidates.orEmpty()
+            Text(
+                "Top ${list.size} match${if (list.size == 1) "" else "es"} (best first). Pick one to stream.",
+                color = TextSecondary, fontSize = 12.sp
+            )
+            list.forEach { c ->
+                val sizeLabel = if (c.size > 0) {
+                    " · %.2f GiB".format(c.size / 1073741824.0)
+                } else ""
+                val disabled = c.overBudget
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(Color(0xFF2A2A32), RoundedCornerShape(8.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        c.title.ifBlank { "(unnamed source)" },
+                        color = if (disabled) Color(0xFF9E9EA7) else Color.White,
+                        fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        (c.metaLine.ifBlank { "source" }) + sizeLabel +
+                            if (disabled) " · too large for free space" else "",
+                        color = if (disabled) Color(0xFFFFAB91) else Color(0xFFFFCC80),
+                        fontSize = 11.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { if (!disabled) onPick(c) },
+                            enabled = !disabled,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = FlameRed, contentColor = Color.White,
+                                disabledContainerColor = Color(0xFF3A3A44),
+                                disabledContentColor = Color(0xFF9E9EA7)
+                            ),
+                            modifier = Modifier.height(36.dp).tvActivate { if (!disabled) onPick(c) }
+                        ) {
+                            Text(if (disabled) "Too large" else "Stream this", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF3A3A44), contentColor = Color.White
+                ),
+                modifier = Modifier.tvActivate { onDismiss() }
+            ) { Text("Close", fontSize = 12.sp) }
         }
     }
 }
