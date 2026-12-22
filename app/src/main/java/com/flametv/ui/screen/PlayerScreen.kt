@@ -1050,7 +1050,7 @@ private fun timeText(ms: Long): String {
     val total = ms.coerceAtLeast(0L)
     val mins = (total / 60_000).coerceAtLeast(0)
     val secs = ((total % 60_000) / 1_000).coerceAtLeast(0)
-    "${mins}:${secsString(secs)}"
+    return "${mins}:${secsString(secs)}"
 }
 
 private fun secsString(s: Long): String {
