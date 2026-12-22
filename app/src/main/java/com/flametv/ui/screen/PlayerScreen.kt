@@ -370,11 +370,16 @@ fun PlayerScreen(
         val ctl = remoteCtl ?: return@LaunchedEffect
         when (ctl.op) {
             "play", "pause" -> {
-                val s = exoSession ?: vlcSession
-                if (s?.isPlaying() == true) {
-                    s?.pause()
+                if (exoSession?.isPlaying() == true) {
+                    exoSession?.pause()
+                } else if (vlcSession?.isPlaying() == true) {
+                    vlcSession?.pause()
+                } else if (exoSession != null) {
+                    exoSession?.play()
+                } else if (vlcSession != null) {
+                    vlcSession?.play()
                 } else {
-                    s?.play()
+                    /* no session to toggle */
                 }
             }
             "seek" -> {

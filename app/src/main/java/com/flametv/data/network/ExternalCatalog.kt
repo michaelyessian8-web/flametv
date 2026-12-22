@@ -137,7 +137,7 @@ object ExternalCatalog {
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .post(okhttp3.RequestBody.create(
-                okhttp3.MediaType.Companion.get("application/json; charset=utf-8"), body.toString()
+                okhttp3.MediaType.get("application/json; charset=utf-8"), body.toString()
             ))
             .build()
         return client.newCall(request).execute().use { response ->
