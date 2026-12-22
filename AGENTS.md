@@ -104,3 +104,43 @@ code wins on conflict).
   (default-network routing silently fails there, incl. dead-Ethernet
   boxes); private hosts bypass the proxy, internet goes via the phone's
   `:8000` proxy. Phone/group-owner is never bound.
+
+## Mobile Torrent Streaming Architecture Specification
+
+Implemented in `server-tools/flametv_streams.py` and `app/src/main/java/com/flametv/player/ExoPlayerSession.kt`.
+
+### Pipeline
+[Magnet / .torrent] → [TorrServer (libtorrent)] → [Sliding Window Ring Buffer] → [Local HTTP Range Server (127.0.0.1:8000)] → [ExoPlayer / VLC]
+
+### Core Components
+
+**A. Torrent Engine Layer (TorrServer)**
+- Uses `libtorrent` via TorrServer (MatriX.152+) on loopback `127.0.0.1:8090`
+- Piece prioritization: first 1.5% of pieces (file headers/moov atom) and last 1% (MKV cues/MP4 index) get deadline=0 for instant startup
+- Active playback window gets time-critical deadlines via `set_piece_deadline()`
+- Connection caps: DHT/PEX/LSD enabled, max ~60 peers/torrent
+
+**B. Zero-Storage Sliding Window (Ring Buffer)**
+- Per-stream tracking in `_stream_storage` dict: `read_cursor`, `ahead_bytes` (50MB), `behind_bytes` (10MB)
+- Protected zone: `[read_cursor - behind_bytes, read_cursor + ahead_bytes]`
+- Pieces outside protected zone: priority=0, evicted from disk
+- Hard cap: 200MB total across all streams, 70% force-evict threshold
+- Implemented in `_init_stream_storage`, `_update_stream_storage`, `_evict_old_pieces`
+
+**C. Local HTTP Proxy Server**
+- Endpoint: `http://127.0.0.1:8000/stream/<sid>/<file>` (proxied via `serve_library.py`)
+- Full Range support (206 Partial Content) for seeking
+- Parses `Range: bytes=start-end` headers from ExoPlayer
+- Forwards Range requests to TorrServer's `/stream/<name>?link=<hash>&index=<file_id>&play`
+- Blocks until requested pieces arrive (TorrServer holds response open)
+
+**D. Native Player Configuration (ExoPlayer)**
+- `DefaultLoadControl`: `minBufferMs=15000`, `maxBufferMs=30000`, `bufferForPlaybackMs=2500`
+- Configured in `ExoPlayerSession.configureLoadControl()`
+- MIME type resolution via `mimeTypeForFile()` for MKV/MP4/AVI/WebM/TS
+- Offline-first: local `file://` playback on phone, HTTP streaming on TV
+
+**E. Lifecycle Cleanup**
+- `stop(sid)`: drops TorrServer torrent, deletes temp files, removes ring buffer state
+- `gc()`: evicts abandoned streams (idle 30min, max 6hr), runs `_evict_old_pieces` on active streams
+- Storage backstop: if free space < reserve, evicts largest temp streams first

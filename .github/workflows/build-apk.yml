@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write   # needed to attach the APK to a Release on tags
+  contents: read
 
 concurrency:
   group: build-${{ github.ref }}
@@ -23,6 +23,8 @@ jobs:
     name: Build release APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write   # needed to attach the APK to a Release on tags
 
     steps:
       - name: Checkout
@@ -30,11 +32,6 @@ jobs:
         with:
           # Don't leave the GITHUB_TOKEN in .git/config for later steps.
           persist-credentials: false
-
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -45,7 +42,7 @@ jobs:
 
       # GitHub ubuntu runners ship the Android SDK + cmdline-tools preinstalled
       # (setup-android@v3 is broken: it tries to install the removed 'tools' package).
-      - name: Install SDK packages (platform 34)
+      - name: Install SDK packages (platform 35)
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$ANDROID_HOME"
@@ -59,7 +56,7 @@ jobs:
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           echo "local.properties: $(cat local.properties)"
 
-      - name: Set up Gradle 8.14.4
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.4'

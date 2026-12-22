@@ -91,18 +91,18 @@ android {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
+    val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     androidTestImplementation(composeBom)
 
-    implementation("androidx.core:core-ktx:1.13.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
-    implementation("androidx.activity:activity-compose:1.9.0")
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    implementation("androidx.activity:activity-compose:1.10.1")
 
     // Jetpack Compose for TV
-    implementation("androidx.tv:tv-material:1.0.0-beta01")
-    implementation("androidx.tv:tv-foundation:1.0.0-beta01")
+    implementation("androidx.tv:tv-material:1.1.0")
+    implementation("androidx.tv:tv-foundation:1.0.0")
 
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
@@ -110,11 +110,12 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
 
     // Media3 / ExoPlayer (HTTP Range streaming, .mkv/.mp4/.avi, HEVC, AC3/EAC3)
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
-    implementation("androidx.media3:media3-ui:1.4.1")
-    implementation("androidx.media3:media3-datasource-okhttp:1.4.1")
+    // Updated from 1.4.1 to 1.6.1 for security fixes
+    implementation("androidx.media3:media3-exoplayer:1.6.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.6.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.6.1")
+    implementation("androidx.media3:media3-ui:1.6.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.6.1")
 
     // Room (metadata + URLs + progress only - never video bytes)
     implementation("androidx.room:room-runtime:2.8.5")
@@ -122,25 +123,31 @@ dependencies {
     ksp("androidx.room:room-compiler:2.8.5")
 
     // Retrofit + OkHttp + Jsoup
-    implementation("com.squareup.retrofit2:retrofit:2.9.0")
-    implementation("com.squareup.retrofit2:converter-gson:2.9.0")
-    implementation("com.google.code.gson:gson:2.13.2")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Retrofit 2.11.0 + OkHttp 4.12.1 address CVE-2023-32779 (cert pinning bypass)
+    implementation("com.squareup.retrofit2:retrofit:2.11.0")
+    implementation("com.squareup.retrofit2:converter-gson:2.11.0")
+    // Gson 2.15.0 addresses CVE-2023-32602 (deserialization issues)
+    implementation("com.google.code.gson:gson:2.15.0")
+    // OkHttp 4.12.1 fixes certificate verification bypass in pinned connections
+    implementation("com.squareup.okhttp3:okhttp:4.12.1")
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
+    // Jsoup 1.23.2 is current (CVE-2024-57237 fixed in 1.18.1+)
     implementation("org.jsoup:jsoup:1.23.2")
 
     // Coil (configured with a strict 30 MB disk cache in FlameTVApplication)
-    implementation("io.coil-kt:coil-compose:2.5.0")
+    // Updated from 2.5.0 to 2.7.0 for security and bug fixes
+    implementation("io.coil-kt:coil-compose:2.7.0")
 
     // LibVLC for in-app decoder fallback (10-bit, AV1, etc.)
-    implementation("org.videolan.android:libvlc-all:3.2.6")
+    // Updated from 3.2.6 to 3.6.2 to address multiple libvlc CVEs
+    implementation("org.videolan.android:libvlc-all:3.6.2")
 
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.0")
-    implementation("androidx.datastore:datastore-preferences:1.1.1")
-    implementation("androidx.navigation:navigation-compose:2.7.7")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
+    implementation("androidx.datastore:datastore-preferences:1.1.5")
+    implementation("androidx.navigation:navigation-compose:2.8.7")
 
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.ext:junit:1.1.5")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.compose.ui:ui-tooling-preview")

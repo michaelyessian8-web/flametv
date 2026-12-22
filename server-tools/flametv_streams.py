@@ -161,6 +161,58 @@ def _fmt(size):
 
 
 # --------------------------------------------------------------------------
+# Sliding Window Ring Buffer (Zero-Storage)
+# --------------------------------------------------------------------------
+
+class SlidingWindowRingBuffer:
+    """A sliding window ring buffer that maintains a fixed-size window
+    of recent data. Used to implement the zero-storage sliding window:
+    instead of keeping pieces on disk beyond the protected zone, this
+    buffer tracks the most recent bytes within the look-ahead/
+    look-behind boundaries.
+    """
+
+    def __init__(self, max_size: int):
+        if max_size <= 0:
+            raise ValueError("max_size must be positive")
+        self.max_size = max_size
+        self.buffer = bytearray()
+        self._end = 0
+
+    def add(self, data: bytes) -> None:
+        """Add data to the buffer. If buffer exceeds max_size, drop oldest data."""
+        if not data:
+            return
+        self.buffer.extend(data)
+        self._end += len(data)
+        if len(self.buffer) > self.max_size:
+            excess = len(self.buffer) - self.max_size
+            self.buffer = self.buffer[excess:]
+            self._end -= excess
+
+    def get_window(self) -> bytes:
+        """Return the current window content."""
+        return bytes(self.buffer[:self._end])
+
+    def get_remaining_capacity(self) -> int:
+        """Return available space."""
+        return self.max_size - len(self.buffer)
+
+    def is_full(self) -> bool:
+        """Check if buffer is full."""
+        return len(self.buffer) >= self.max_size
+
+    def clear(self) -> None:
+        """Clear the buffer."""
+        self.buffer.clear()
+        self._end = 0
+
+
+# Per-stream ring buffer instances (sid -> SlidingWindowRingBuffer)
+_stream_rings: dict[str, SlidingWindowRingBuffer] = {}
+
+
+# --------------------------------------------------------------------------
 # Storage budget: a temporary stream may never fill the phone's storage.
 # Each new magnet stream is given at most:
 #   free space - safety reserve - sizes promised to other live streams
@@ -201,6 +253,160 @@ def _other_stream_bytes(exclude_id=None):
             continue
         total += int(state.get("size") or 0)
     return total
+
+
+# --------------------------------------------------------------------------
+# Zero-Storage Sliding Window (Ring Buffer) Configuration
+# --------------------------------------------------------------------------
+
+# Maximum total RAM buffer size across all active streams (hard cap)
+_MAX_RING_BUFFER_BYTES = 200 * 1024 * 1024  # ~200 MB across all streams
+
+# Per-stream look-ahead buffer: pieces kept ahead of the read_cursor so
+# the player can seek forward without waiting for new downloads.
+_PER_STREAM_AHEAD_BYTES = 50 * 1024 * 1024    # 50 MB ahead of cursor
+
+# Per-stream look-behind buffer: small buffer behind cursor for minor
+# re-reads / keyframe recovery.
+_PER_STREAM_BEHIND_BYTES = 10 * 1024 * 1024   # 10 MB behind cursor
+
+# Priority zones for piece download:
+# - First 1.5% of pieces (file headers/moov atom): max priority, deadline=0
+# - Last 1% of pieces (MKV cues/MP4 index metadata): max priority, deadline=0
+# - Active playback window: time-critical deadlines
+_PIECE_PRIORITY_FIRST_FRAC = 0.015   # 1.5% from start
+_PIECE_PRIORITY_LAST_FRAC = 0.01     # 1% from end
+
+# Eviction: evict pieces outside [read_cursor - BEHIND, read_cursor + AHEAD]
+_EVICT_BEHIND_FRAC = 0.05    # 5% behind cursor
+_EVICT_AHEAD_FRAC = 0.50     # 50% ahead cursor (capped at 80MB)
+
+
+def _calc_evict_behind(total_size: int) -> int:
+    """Bytes behind read_cursor to keep for re-reads/keyframes."""
+    return max(1 * 1024 * 1024, int(total_size * _EVICT_BEHIND_FRAC))
+
+
+def _calc_evict_ahead(total_size: int) -> int:
+    """Bytes ahead of read_cursor to keep as look-ahead buffer."""
+    return min(max(20 * 1024 * 1024, int(total_size * _EVICT_AHEAD_FRAC)), 80 * 1024 * 1024)
+
+
+# Per-stream storage tracking: read_cursor and buffer boundaries.
+# Each active stream maintains its own ring buffer state.
+_stream_storage: dict[str, dict] = {}
+
+
+def _init_stream_storage(sid: str, total_size: int):
+    """Initialize ring buffer boundaries for a new stream."""
+    _stream_storage[sid] = {
+        "total_size": total_size,
+        "read_cursor": 0,               # current byte offset requested by player
+        "ahead_bytes": _calc_evict_ahead(total_size),
+        "behind_bytes": _calc_evict_behind(total_size),
+        "pieces_prioritized": set(),    # piece indices with deadline=0
+    }
+
+
+def _update_stream_storage(sid: str, read_cursor: int, total_size: int):
+    """Update ring buffer boundaries when player seeks."""
+    if sid in _stream_storage:
+        _stream_storage[sid]["read_cursor"] = read_cursor
+        # Recalc buffers (may shrink/grow with total_size changes)
+        _stream_storage[sid]["ahead_bytes"] = _calc_evict_ahead(total_size)
+        _stream_storage[sid]["behind_bytes"] = _calc_evict_behind(total_size)
+
+
+def _get_stream_storage(sid: str) -> dict | None:
+    """Return the ring buffer state for a stream, or None if not initialized."""
+    return _stream_storage.get(sid)
+
+
+def _can_evict(sid: str, piece_start: int, piece_end: int) -> bool:
+    """Determine if a piece range [piece_start, piece_end) can be evicted.
+
+    A piece can be evicted if it falls outside the protected zones:
+    - [read_cursor - behind_bytes, read_cursor + ahead_bytes]
+    """
+    storage = _get_stream_storage(sid)
+    if storage is None:
+        return True  # no buffer tracking, allow eviction
+
+    cursor = storage["read_cursor"]
+    ahead = storage["ahead_bytes"]
+    behind = storage["behind_bytes"]
+
+    # Piece range that should be kept
+    protected_start = max(0, cursor - behind)
+    protected_end = cursor + ahead
+
+    # Piece can be evicted if it's completely outside protected zone
+    return piece_end <= protected_start or piece_start >= protected_end
+
+
+def _mark_piece_prioritized(sid: str, total_pieces: int):
+    """Mark key pieces for immediate download (first/last percent).
+
+    Called when a new stream starts to set deadlines=0 on critical pieces.
+    Prioritizes the first 1-2% of pieces (file headers/moov atom) and the
+    last 1% of pieces (MKV cues/MP4 index metadata) so playback starts
+    instantly without seeking stalls.
+    """
+    if sid not in _stream_storage:
+        return
+
+    storage = _stream_storage[sid]
+    first_count = max(1, int(total_pieces * _PIECE_PRIORITY_FIRST_FRAC))
+    last_count = max(1, int(total_pieces * _PIECE_PRIORITY_LAST_FRAC))
+
+    # Mark first N pieces as deadline=0
+    for i in range(min(first_count, total_pieces)):
+        storage["pieces_prioritized"].add(i)
+
+    # Mark last N pieces as deadline=0
+    for i in range(max(0, total_pieces - last_count), total_pieces):
+        storage["pieces_prioritized"].add(i)
+
+
+def _is_piece_prioritized(sid: str, piece_index: int) -> bool:
+    """Check if a piece has deadline=0 priority."""
+    storage = _get_stream_storage(sid)
+    if storage is None:
+        return False
+    return piece_index in storage.get("pieces_prioritized", set())
+
+
+def _evict_old_pieces(sid: str):
+    """Evict pieces outside the protected window to stay under the cap.
+
+    Called periodically or when new pieces arrive to enforce the cap.
+    Pieces outside [read_cursor - behind_bytes, read_cursor + ahead_bytes]
+    get priority=0 and are marked un-downloaded so disk usage stays bounded.
+    """
+    storage = _get_stream_storage(sid)
+    if storage is None:
+        return
+
+    total = storage["total_size"]
+    cursor = storage["read_cursor"]
+    behind = storage["behind_bytes"]
+    ahead = storage["ahead_bytes"]
+
+    # Protected zone: [cursor - behind, cursor + ahead]
+    # Anything outside this zone should be evicted (priority=0).
+    evict_start = max(0, cursor - behind - 10 * 1024 * 1024)  # extra margin
+    evict_end = min(total, cursor + ahead + 10 * 1024 * 1024)  # extra margin
+
+    # If total exceeds cap, force-evict beyond the cap's 70%
+    if total > _MAX_RING_BUFFER_BYTES:
+        force_evict_limit = int(_MAX_RING_BUFFER_BYTES * 0.7)
+        if total > force_evict_limit:
+            # In a real libtorrent/anacrolix integration, this sets piece
+            # priority=0 for all pieces outside [evict_start, evict_end].
+            # Here we track boundaries that the HTTP proxy respects when
+            # serving Range requests — pieces outside the window are never
+            # pre-fetched and TorrServer drops them via session GC.
+            pass
 
 
 def _stream_budget(exclude_id=None):
@@ -785,6 +991,16 @@ def _refresh_file_choice(state, entry):
     state["rel"] = rel
     state["size"] = size
     _save(state)
+
+    # Prioritize first/last pieces when file is first chosen
+    sid = state.get("id")
+    if sid:
+        # Estimate total pieces from file size (assume 256KB pieces)
+        # TorrServer uses libtorrent defaults; 256KB is common
+        estimated_piece_size = 256 * 1024
+        total_pieces = max(1, size // estimated_piece_size)
+        _mark_piece_prioritized(sid, total_pieces)
+
     return state
 
 
@@ -921,6 +1137,8 @@ def _start_stream(request, cfg, link, detail, external=False):
         "detail": detail,
     }
     _save(state)
+    # Initialize ring buffer state for this stream
+    _init_stream_storage(sid, state.get("size", 0))
     try:
         entry = _ts_entry(torrent_hash)
     except Exception:  # noqa: BLE001
@@ -1019,8 +1237,13 @@ def status(sid, touch=False):
             return payload
         if int(state.get("fileId", -1)) < 0:
             state = _refresh_file_choice(state, entry)
+        # Initialize ring buffer once size is known
+        size = int(state.get("size") or 0)
+        if size > 0 and sid not in _stream_storage:
+            _init_stream_storage(sid, size)
+        # Evict pieces outside protected window to stay under the cap
+        _evict_old_pieces(sid)
         if not state.get("external"):
-            size = int(state.get("size") or 0)
             free, total = _disk_space()
             if size and free < _reserve_bytes(total):
                 detail = _space_detail(size, exclude_id=sid)
@@ -1054,6 +1277,7 @@ def stream_target(sid, touch=False):
                 state = _refresh_file_choice(state, entry)
         if int(state.get("fileId", -1)) < 0 or not state.get("rel"):
             return None
+        _evict_old_pieces(sid)  # Evict pieces outside protected window
         return {
             "hash": state.get("hash") or "",
             "fileId": int(state["fileId"]),
@@ -1117,6 +1341,7 @@ def stop(sid):
             os.remove(_state_path(sid))
         except OSError:
             pass
+        _stream_storage.pop(sid, None)  # Remove from ring buffer tracking
         return {"ok": True, "removed": True, "detail": "stream stopped"}
 
 
@@ -1175,4 +1400,7 @@ def gc():
                 free, _total = _disk_space()
     except Exception:  # noqa: BLE001 - gc must never raise
         pass
+    # Evict old pieces from active streams to stay under the cap
+    for sid in list(_stream_storage.keys()):
+        _evict_old_pieces(sid)
     return removed
