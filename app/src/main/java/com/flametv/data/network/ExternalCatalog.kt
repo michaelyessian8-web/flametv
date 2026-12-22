@@ -2,7 +2,7 @@ package com.flametv.data.network
 
 import com.flametv.server.AppNet
 import okhttp3.OkHttpClient
-import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody
 import org.json.JSONArray
@@ -137,7 +137,7 @@ object ExternalCatalog {
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .post(okhttp3.RequestBody.create(
-                okhttp3.MediaType.get("application/json; charset=utf-8"), body.toString()
+                "application/json; charset=utf-8".toMediaType(), body.toString()
             ))
             .build()
         return client.newCall(request).execute().use { response ->
