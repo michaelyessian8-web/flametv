@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
@@ -25,6 +26,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flametv.automation.DeviceRole
+import com.flametv.ui.tvActivate
+import com.flametv.ui.theme.BackgroundBlack
+import com.flametv.ui.theme.FlameRed
+import com.flametv.ui.theme.SurfaceDark
+import com.flametv.ui.theme.TextSecondary
 import com.flametv.ui.LibraryViewModel
 
 /**
