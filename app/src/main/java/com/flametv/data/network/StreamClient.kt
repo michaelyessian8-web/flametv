@@ -289,9 +289,10 @@ object StreamClient {
         mediaType: String,
         year: Int?,
         season: Int? = null,
-        episode: Int? = null
+        episode: Int? = null,
+        imdbId: String? = null
     ): ResolvedStream {
-        val json = resolveExternalRaw(settings, title, tmdbId, mediaType, year, season, episode)
+        val json = resolveExternalRaw(settings, title, tmdbId, mediaType, year, season, episode, imdbId)
         val streamUrl = json.optString("streamUrl")
         val magnet = json.optString("magnet")
         if (streamUrl.isBlank() && magnet.isBlank()) {
@@ -335,7 +336,8 @@ object StreamClient {
         mediaType: String,
         year: Int?,
         season: Int? = null,
-        episode: Int? = null
+        episode: Int? = null,
+        imdbId: String? = null
     ): JSONObject {
         val params = LinkedHashMap<String, String>()
         params["title"] = title
@@ -344,6 +346,7 @@ object StreamClient {
         year?.let { params["year"] = it.toString() }
         season?.let { params["season"] = it.toString() }
         episode?.let { params["episode"] = it.toString() }
+        imdbId?.takeIf { it.isNotBlank() }?.let { params["imdbId"] = it }
         val urlBuilder = base(settings).newBuilder()
             .addPathSegment("api").addPathSegment("resolve").build()
             .newBuilder()

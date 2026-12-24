@@ -43,6 +43,19 @@ interface TmdbApi {
         @Query("language") language: String = "en-US"
     ): TmdbItem
 
+    /** IMDb id lookup (for torrent-addon fallbacks that only accept tt ids). */
+    @GET("movie/{id}/external_ids")
+    suspend fun getMovieExternalIds(
+        @Query("api_key") apiKey: String,
+        @Path("id") id: Int
+    ): TmdbExternalIds
+
+    @GET("tv/{id}/external_ids")
+    suspend fun getTvExternalIds(
+        @Query("api_key") apiKey: String,
+        @Path("id") id: Int
+    ): TmdbExternalIds
+
     @GET("tv/{id}/season/{season_number}")
     suspend fun getSeason(
         @Query("api_key") apiKey: String,
@@ -108,6 +121,10 @@ interface TmdbApi {
         @Query("language") language: String = "en-US"
     ): TmdbSearchResponse
 }
+
+data class TmdbExternalIds(
+    @SerializedName("imdb_id") val imdbId: String? = null
+)
 
 data class TmdbSearchResponse(
     val page: Int = 1,

@@ -667,12 +667,25 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         candidateJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val settings = preferences.settings.first()
+                // IMDb id via TMDB external_ids (uses the baked-in/
+                // user TMDB key): enables the host's TorrentsDB +
+                // Torrentio magnet fallbacks when Orion is unavailable.
+                val imdbId = if (settings.tmdbApiKey.isNotBlank()) {
+                    runCatching {
+                        if (mediaType == "tv") {
+                            TmdbClient.api.getTvExternalIds(settings.tmdbApiKey, item.id).imdbId
+                        } else {
+                            TmdbClient.api.getMovieExternalIds(settings.tmdbApiKey, item.id).imdbId
+                        }
+                    }.getOrNull()
+                } else null
                 val resolved = StreamClient.resolveExternal(
                     settings = settings,
                     title = title,
                     tmdbId = item.id,
                     mediaType = mediaType,
-                    year = year
+                    year = year,
+                    imdbId = imdbId
                 )
                 // Magnet result (Orion torrent): stream it through the
                 // host's TorrServer flow instead of playing a direct URL.
