@@ -271,7 +271,10 @@ object StreamClient {
         val headers: Map<String, String>,
         val subtitles: List<Map<String, String>>,
         val provider: String = "",
-        val quality: String = ""
+        val quality: String = "",
+        /** Magnet link when the host resolved a torrent (Orion) instead
+         *  of a direct http(s) URL: play via the TorrServer stream flow. */
+        val magnet: String = ""
     )
 
     /**
@@ -290,7 +293,8 @@ object StreamClient {
     ): ResolvedStream {
         val json = resolveExternalRaw(settings, title, tmdbId, mediaType, year, season, episode)
         val streamUrl = json.optString("streamUrl")
-        if (streamUrl.isBlank()) {
+        val magnet = json.optString("magnet")
+        if (streamUrl.isBlank() && magnet.isBlank()) {
             val err = json.optString("error")
             if (err.isNotBlank()) {
                 throw IllegalStateException("resolve failed: $err")
@@ -320,7 +324,7 @@ object StreamClient {
         }
         val provider = json.optString("provider")
         val quality = json.optString("quality")
-        return ResolvedStream(streamUrl, headerMap, subs, provider, quality)
+        return ResolvedStream(streamUrl, headerMap, subs, provider, quality, magnet)
     }
 
     /** GET /api/resolve with JSON parsing (returns the raw body). */

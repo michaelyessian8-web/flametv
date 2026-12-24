@@ -674,6 +674,17 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     mediaType = mediaType,
                     year = year
                 )
+                // Magnet result (Orion torrent): stream it through the
+                // host's TorrServer flow instead of playing a direct URL.
+                if (resolved.magnet.isNotBlank()) {
+                    beginStream(
+                        title = title, tmdbId = item.id, mediaType = mediaType,
+                        year = year, season = null, episode = null, hash = null,
+                        posterUrl = item.posterUrl(), overview = item.overview,
+                        magnet = resolved.magnet
+                    )
+                    return@launch
+                }
                 _streamStatus.value = null
                 _streamPlayback.value = StreamPlayback(
                     sessionId = "",
