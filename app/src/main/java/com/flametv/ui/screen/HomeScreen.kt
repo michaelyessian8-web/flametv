@@ -64,7 +64,7 @@ fun HomeScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("Welcome to FlameTV", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            "Open “Server Setup” in the left rail, enter your free LAN server URL, then Sync.",
+                            "Wait for server discovery, then reopen Discover.",
                             color = Color(0xFFB3B3B3), fontSize = 16.sp,
                             modifier = Modifier.padding(top = 12.dp)
                         )

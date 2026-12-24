@@ -877,6 +877,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 val probes = buildList {
                     add(FlameServer.DIRECT_BASE)
                     add(FlameServer.LAN_BASE)
+                    add(FlameServer.LOOPBACK_BASE) // loopback probe: server may only bind 127.0.0.1:8000
                     if (!savedHost.isNullOrBlank() &&
                         savedHost != "127.0.0.1" && savedHost != "localhost"
                     ) {
