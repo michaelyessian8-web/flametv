@@ -63,7 +63,7 @@ object FlameServer {
     const val HOTSPOT_HOST = "172.29.243.225"
 
     /** Debian LAN library host (full folder + TorrServer Play Now). */
-    const val LIBRARY_HOST = "192.168.254.233"
+    const val LIBRARY_HOST = "192.168.12.209"
 
     const val DIRECT_BASE = "http://$DIRECT_HOST:$PORT"
     const val HOTSPOT_BASE = "http://$HOTSPOT_HOST:$PORT"
