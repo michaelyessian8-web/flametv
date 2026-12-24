@@ -4,9 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,11 +48,12 @@ fun AddTorrentScreen(viewModel: LibraryViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val canRequest = remember(context) { DeviceRole.canManageDownloads(context) }
 
+    val requested by viewModel.requestedKeys.collectAsState()
     val message by viewModel.requestMessage.collectAsState()
     var magnetTitle by remember { mutableStateOf("") }
     var magnetLink by remember { mutableStateOf("") }
 
-    Column(
+    LazyColumn(
         Modifier.fillMaxSize().background(BackgroundBlack),
         contentPadding = PaddingValues(bottom = 44.dp)
     ) {
@@ -90,7 +93,7 @@ fun AddTorrentScreen(viewModel: LibraryViewModel) {
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "${message.size} request(s) queued",
+                        "${requested.size} request(s) queued",
                         color = Color(0xFF8BC34A),
                         fontSize = 13.sp
                     )
@@ -102,7 +105,7 @@ fun AddTorrentScreen(viewModel: LibraryViewModel) {
                         onValueChange = { magnetTitle = it },
                         placeholder = { Text("Title (optional)", color = TextSecondary) },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.outlinedTextFieldColors(
+                        colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White,
                             focusedBorderColor = Color.White,
@@ -118,7 +121,7 @@ fun AddTorrentScreen(viewModel: LibraryViewModel) {
                         onValueChange = { magnetLink = it },
                         placeholder = { Text("magnet:?… or https://…/file.torrent", color = TextSecondary) },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.outlinedTextFieldColors(
+                        colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White,
                             focusedBorderColor = Color.White,
