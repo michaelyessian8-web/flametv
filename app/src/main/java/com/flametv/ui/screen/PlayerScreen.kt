@@ -445,7 +445,7 @@ fun PlayerScreen(
                         AudioTrackOption(index = idx, label = name, language = name, selected = false)
                     }
                 }
-                s.prepare(streamUrl, streamHeaders.isNotEmpty() ? streamHeaders : null)
+                s.prepare(streamUrl, if (streamHeaders.isNotEmpty()) streamHeaders else null)
                 s.play()
                 exoAttempt = s
             } catch (e: Exception) {

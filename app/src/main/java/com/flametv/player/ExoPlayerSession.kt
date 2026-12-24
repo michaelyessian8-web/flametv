@@ -11,16 +11,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.datasource.DefaultMediaSourceFactory
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.TransferListener
-import okhttp3.Request
-import okhttp3.RequestBody
-import androidx.media3.datasource.DataSpec
-import java.net.URI
-import java.util.concurrent.TimeUnit
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
 /**
  * ExoPlayer (Media3) wrapper for primary playback.
@@ -89,19 +83,16 @@ class ExoPlayerSession(
     fun prepare(mediaUrl: String, headers: Map<String, String>? = null, subtitles: List<Map<String, String>>? = null) {
         release()
         try {
-            // Build OkHttp data source factory with optional custom headers
-            val dataSourceFactory: DataSource.Factory = if (headers != null && headers.isNotEmpty()) {
-                DefaultHttpDataSource.Factory()
-                    .setAllowCrossProtocolRedirects(true)
-                    .setUserAgent("FlameTV/1.6.21 (Android; FlameTV)")
-                    .apply {
-                        headers.forEach { entry -> setHeader(entry.key, entry.value) }
-                    }
-            } else {
-                DefaultHttpDataSource.Factory()
-                    .setAllowCrossProtocolRedirects(true)
-                    .setUserAgent("FlameTV/1.6.21 (Android; FlameTV)")
+            // HttpDataSource with cross-protocol redirects + browser UA;
+            // custom request headers (Referer/Authorization/Cookie/UA from
+            // /api/resolve) go through setDefaultRequestProperties.
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setUserAgent("FlameTV/1.6.21 (Android; FlameTV)")
+            if (headers != null && headers.isNotEmpty()) {
+                httpFactory.setDefaultRequestProperties(headers)
             }
+            val dataSourceFactory: DataSource.Factory = httpFactory
             // Configure Media3 media source factory with the data source factory,
             // so that .m3u8 adaptive streams (HLS) select the correct demuxer.
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
@@ -195,12 +186,17 @@ class ExoPlayerSession(
     }
 
     /** Enumerate available audio and subtitle tracks and fire the callback. */
-    private fun enumerateTracks(): List<Pair<Tracks.Group, Int>> {
-        return exoPlayer?.currentTracks?.groups.orEmpty().flatMap { group ->
-            if (group.type != C.TRACK_TYPE_AUDIO) return@flatMap emptyList()
-            (0 until group.length)
-                .filter { group.isTrackSupported(it) }
-                .map { trackIndex -> group to trackIndex }
+    private fun enumerateTracks() {
+        try {
+            val audioNames = audioTrackEntries().mapIndexed { index, (group, trackIndex) ->
+                group.getTrackFormat(trackIndex).label
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Audio track ${index + 1}"
+            }
+            onTracksChanged?.invoke(audioNames, emptyList())
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to enumerate tracks", e)
+            onTracksChanged?.invoke(emptyList(), emptyList())
         }
     }
 

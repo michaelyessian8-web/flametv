@@ -340,11 +340,11 @@ object StreamClient {
         year?.let { params["year"] = it.toString() }
         season?.let { params["season"] = it.toString() }
         episode?.let { params["episode"] = it.toString() }
-        val url = base(settings).newBuilder()
+        val urlBuilder = base(settings).newBuilder()
             .addPathSegment("api").addPathSegment("resolve").build()
             .newBuilder()
-            .addQueryParameters(params)
-            .build()
+        params.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
+        val url = urlBuilder.build()
         val raw = client.newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
             .newCall(request(settings, url).build()).execute().use { response ->
                 val body = response.body?.string().orEmpty()
