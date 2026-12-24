@@ -186,7 +186,7 @@ class MediaServerService : Service() {
          * address - only trusted local radio links, never the internet.
          */
         fun pickBindAddresses(): List<InetAddress> {
-            val result = mutableListOf(InetAddress.getLoopbackAddress())
+            val result = mutableListOf(InetAddress.getByName("127.0.0.1"), InetAddress.getByName("::1"))
             try {
                 for (iface in NetworkInterface.getNetworkInterfaces().toList()) {
                     if (iface.isLoopback) continue
