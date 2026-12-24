@@ -110,7 +110,7 @@ object FlameServer {
         // Only rewrite :8100 → :8000 for non-private hosts (public/mobile).
         // Site-local addresses (LAN) keep :8100 so the embedded server can
         // serve TV streaming directly over the LAN without Termux involvement.
-        if (parsed.port == MediaServerService.PORT && !isLoopbackHost(parsed.host) && !isSiteLocalHost(parsed.host)) {
+        return if (parsed.port == MediaServerService.PORT && !isLoopbackHost(parsed.host) && !isSiteLocalHost(parsed.host)) {
             parsed.newBuilder().port(PORT).build().toString().trimEnd('/')
         } else {
             trimmed.trimEnd('/')
