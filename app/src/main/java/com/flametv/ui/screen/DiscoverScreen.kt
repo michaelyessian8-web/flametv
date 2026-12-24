@@ -42,6 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.Locale
 import coil.compose.AsyncImage
 import com.flametv.automation.DeviceRole
 import com.flametv.automation.DownloadRequest
@@ -84,6 +87,7 @@ fun DiscoverScreen(
 ) {
     val context = LocalContext.current
     val canRequest = remember(context) { DeviceRole.canManageDownloads(context) }
+    
 
     val rows by viewModel.discoverRows.collectAsState()
     val searchHits by viewModel.discoverSearchResults.collectAsState()
@@ -240,7 +244,7 @@ fun DiscoverScreen(
                         modifier = Modifier.height(52.dp)
                             .tvActivate { if (!loading) viewModel.searchTmdb(query) }
                     ) { Text("Search", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
-                }
+                                    }
                 if (loading) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
