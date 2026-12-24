@@ -202,17 +202,17 @@ class MediaServerService : Service() {
             return result.distinct()
         }
 
-        /** Site-local IPv4 addresses on this device as canonical :8000
-         *  probe URLs (http://<ip>:8000). Lets clients try the actual
-         *  bound LAN addresses directly instead of only hardcoded IPs. */
-        fun pickProbeBases(): List<String> {
+        /** Site-local IPv4 addresses on this device as probe URLs
+         *  (http://<ip>:<port>). Lets clients try the actual bound LAN
+         *  addresses directly instead of only hardcoded IPs. */
+        fun pickProbeBases(port: Int = PORT): List<String> {
             val result = mutableListOf<String>()
             try {
                 for (iface in NetworkInterface.getNetworkInterfaces().toList()) {
                     if (iface.isLoopback) continue
                     for (addr in iface.inetAddresses.toList()) {
                         if (addr is Inet4Address && addr.isSiteLocalAddress) {
-                            result.add("http://${addr.hostAddress}:$PORT")
+                            result.add("http://${addr.hostAddress}:$port")
                         }
                     }
                 }

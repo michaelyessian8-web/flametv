@@ -880,9 +880,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     add(FlameServer.LOOPBACK_BASE) // loopback probe: server may only bind 127.0.0.1:8000
                     // Site-local addresses the device actually sees:
                     // the server may be bound to any of them (e.g. a
-                    // Debian/Termux host on the same LAN).
-                    for (base in MediaServerService.pickProbeBases()) {
-                        add(base)
+                    // Debian/Termux host on the same LAN). Probe both
+                    // ports: :8000 (Termux server) and :8100 (embedded
+                    // server) so embedded streaming works without Termux.
+                    for (base in MediaServerService.pickProbeBases(FlameServer.PORT)) {
+                        add(base) // :8000 (Termux/Debian server)
+                    }
+                    for (base in MediaServerService.pickProbeBases(MediaServerService.PORT)) {
+                        add(base) // :8100 (embedded server)
                     }
                     if (!savedHost.isNullOrBlank() &&
                         savedHost != "127.0.0.1" && savedHost != "localhost"

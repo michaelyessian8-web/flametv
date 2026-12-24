@@ -83,9 +83,23 @@ object FlameServer {
         return h == "localhost" || h == "::1" || h.startsWith("127.")
     }
 
+    /** True when the host is a private/RFC1918 site-local address (LAN). */
+    private fun isSiteLocalHost(host: String): Boolean {
+        val h = host.trim().trim('[', ']').lowercase()
+        return h.startsWith("192.168.") || h.startsWith("172.16.") || h.startsWith("172.17.") ||
+               h.startsWith("172.18.") || h.startsWith("172.19.") || h.startsWith("172.20.") ||
+               h.startsWith("172.21.") || h.startsWith("172.22.") || h.startsWith("172.23.") ||
+               h.startsWith("172.24.") || h.startsWith("172.25.") || h.startsWith("172.26.") ||
+               h.startsWith("172.27.") || h.startsWith("172.28.") || h.startsWith("172.29.") ||
+               h.startsWith("172.30.") || h.startsWith("172.31.") || h == "10.0.0.0" ||
+               h == "10.255.255.255"
+    }
+
     /**
      * Canonical form of a server base URL: trimmed, no trailing slash, and
-     * a legacy cross-device :8100 port rewritten to :8000 (same host).
+     * a legacy cross-device :8100 port rewritten to :8000 (same host) only
+     * for public/mobile hosts. Site-local/LAN addresses keep the original port
+     * so the embedded server at :8100 is reachable from TV on the same LAN.
      * Blank/invalid URLs are returned trimmed but otherwise unchanged so
      * the existing validation/error paths still report them.
      */
@@ -93,7 +107,10 @@ object FlameServer {
         val trimmed = url.trim()
         if (trimmed.isBlank()) return trimmed
         val parsed = trimmed.toHttpUrlOrNull() ?: return trimmed.trimEnd('/')
-        return if (parsed.port == MediaServerService.PORT && !isLoopbackHost(parsed.host)) {
+        // Only rewrite :8100 → :8000 for non-private hosts (public/mobile).
+        // Site-local addresses (LAN) keep :8100 so the embedded server can
+        // serve TV streaming directly over the LAN without Termux involvement.
+        if (parsed.port == MediaServerService.PORT && !isLoopbackHost(parsed.host) && !isSiteLocalHost(parsed.host)) {
             parsed.newBuilder().port(PORT).build().toString().trimEnd('/')
         } else {
             trimmed.trimEnd('/')
