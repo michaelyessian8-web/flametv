@@ -108,6 +108,12 @@ fun DiscoverScreen(
     var selected by remember { mutableStateOf<Pair<TmdbItem, String>?>(null) }
 
 
+    // Load TMDB rows on entry (loadDiscover is otherwise never called:
+    // the page sat on "Nothing loaded yet" forever).
+    LaunchedEffect(Unit) {
+        viewModel.loadDiscover()
+    }
+
     // As soon as the host reports the stream ready, open the player. The
     // player talks to the same host, so this works identically on phone/TV.
     LaunchedEffect(stream?.ready, stream?.id, stream?.path) {
