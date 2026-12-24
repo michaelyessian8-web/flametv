@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -539,9 +540,13 @@ private fun TmdbDetailView(
                         append(if (mediaType == "tv") "TV Series" else "Movie")
                     }
                     Text(meta, color = TextSecondary, fontSize = 15.sp, modifier = Modifier.padding(top = 8.dp))
-                    Row(
+                    // FlowRow, not Row: Back/Play/Download/Stream/Cast
+                    // overflow a phone-width screen and pushed the
+                    // Stream button off-screen entirely.
+                    FlowRow(
                         Modifier.padding(top = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
                             onClick = onBack, shape = RoundedCornerShape(6),
