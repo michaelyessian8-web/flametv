@@ -186,7 +186,20 @@ class MediaServerService : Service() {
          * address - only trusted local radio links, never the internet.
          */
         fun pickBindAddresses(): List<InetAddress> {
-            return listOf(InetAddress.getLoopbackAddress())
+            val result = mutableListOf(InetAddress.getLoopbackAddress())
+            try {
+                for (iface in NetworkInterface.getNetworkInterfaces().toList()) {
+                    if (iface.isLoopback) continue
+                    for (addr in iface.inetAddresses.toList()) {
+                        if (addr is Inet4Address && addr.isSiteLocalAddress) {
+                            result.add(addr)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                // loopback only
+            }
+            return result.distinct()
         }
 
         fun pickRoot(): File {
