@@ -902,6 +902,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
      * Discovery is throttled to once per 5 minutes so a dead server
      * doesn't spam mDNS from the every-minute refresh.
      */
+    /** True when [url]'s host is this device itself (loopback or one of
+     *  its own site-local addresses, incl. the Wi-Fi Direct host address
+     *  192.168.49.1 while hosting). */
+    private fun isSelfServerUrl(url: String): Boolean {
+        val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return false
+        return host in MediaServerService.ownIpv4Hosts()
+    }
+
     fun autoSetupAndSync() {
         if (_isSyncing.value) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -919,14 +927,23 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     } catch (e: Exception) {
                         e.message ?: "sync error"
                     }
-                    if (savedFailure == null) return@launch
-                    _syncStatus.value = "Saved server not responding - rediscovering…"
+                    if (savedFailure == null && !isSelfServerUrl(saved.serverUrl)) return@launch
+                    // Saved sync worked but points at THIS device (its own
+                    // Termux/embedded folder, e.g. loopback or the Wi-Fi
+                    // Direct 192.168.49.1 address): still check mDNS for a
+                    // LAN library host with the full folder, and switch
+                    // to it when one answers (below).
+                    _syncStatus.value = if (savedFailure == null) {
+                        "Syncing from this device - checking for LAN library server…"
+                    } else {
+                        "Saved server not responding - rediscovering…"
+                    }
                 }
                 val now = System.currentTimeMillis()
                 if (now - lastDiscoveryAt >= 5 * 60_000L) {
                     lastDiscoveryAt = now
                     val found = ServiceDiscovery.discover(getApplication())
-                    if (found != null) {
+                    if (found != null && !isSelfServerUrl(found.url)) {
                         // Canonical prewired port: discovery advertises the
                         // host's embedded server (:8100); clients always use
                         // the unified :8000 server on that same host.
