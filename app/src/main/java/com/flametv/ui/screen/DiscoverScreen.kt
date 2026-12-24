@@ -51,7 +51,9 @@ import com.flametv.automation.DownloadRequest
 import com.flametv.automation.DownloadRequests
 import com.flametv.data.database.MediaItemEntity
 import com.flametv.data.network.StreamStatus
+import com.flametv.data.network.TmdbEpisode
 import com.flametv.data.network.TmdbItem
+import com.flametv.data.network.TmdbSeason
 import com.flametv.ui.DiscoverRow
 import com.flametv.ui.LibraryViewModel
 import com.flametv.ui.component.SectionTitle
@@ -102,6 +104,9 @@ fun DiscoverScreen(
     val streamMessage by viewModel.streamMessage.collectAsState()
     val streamCandidates by viewModel.streamCandidates.collectAsState()
     val streamCandidatesLoading by viewModel.streamCandidatesLoading.collectAsState()
+    val tvSeasons by viewModel.discoverTvSeasons.collectAsState()
+    val tvEpisodes by viewModel.discoverTvEpisodes.collectAsState()
+    val tvEpisodesLoading by viewModel.discoverTvEpisodesLoading.collectAsState()
 
     var query by remember { mutableStateOf("") }
     // Poster tap opens this title's TMDB detail page (Play / Download /
@@ -150,6 +155,11 @@ fun DiscoverScreen(
                     normalizedTitle(it.title) == normalizedTitle(item.displayTitle)
                 }
         }
+        if (mediaType == "tv") {
+            LaunchedEffect(item.id) {
+                viewModel.loadDiscoverTvSeasons(item)
+            }
+        }
         TmdbDetailView(
             item = item,
             mediaType = mediaType,
@@ -162,6 +172,15 @@ fun DiscoverScreen(
             streamMessage = streamMessage,
             candidates = streamCandidates,
             candidatesLoading = streamCandidatesLoading,
+            seasons = if (mediaType == "tv") tvSeasons else emptyList(),
+            episodes = if (mediaType == "tv") tvEpisodes else emptyList(),
+            episodesLoading = if (mediaType == "tv") tvEpisodesLoading else false,
+            onSeasonSelected = { s ->
+                if (mediaType == "tv") viewModel.loadDiscoverTvEpisodes(item, s)
+            },
+            onStreamEpisode = { ep ->
+                viewModel.resolveAndStreamInternet(item, mediaType, ep.seasonNumber, ep.episodeNumber)
+            },
             onBack = {
                 viewModel.dismissStreamCandidates()
                 selected = null
@@ -480,6 +499,11 @@ private fun TmdbDetailView(
     streamMessage: String,
     candidates: List<com.flametv.data.network.StreamCandidate>?,
     candidatesLoading: Boolean,
+    seasons: List<TmdbSeason> = emptyList(),
+    episodes: List<TmdbEpisode> = emptyList(),
+    episodesLoading: Boolean = false,
+    onSeasonSelected: (Int) -> Unit = {},
+    onStreamEpisode: (TmdbEpisode) -> Unit = {},
     onBack: () -> Unit,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
@@ -613,6 +637,61 @@ private fun TmdbDetailView(
                             modifier = Modifier.height(48.dp).tvActivate { onCast() }
                         ) {
                             Text("📺 Cast", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+        if (mediaType == "tv" && (seasons.isNotEmpty() || episodesLoading)) {
+            item {
+                Column(
+                    Modifier.padding(start = pagePad, end = overviewEndPad, top = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Episodes", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    if (seasons.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            seasons.forEach { s ->
+                                val selected = episodes.firstOrNull()?.seasonNumber == s.seasonNumber
+                                Button(
+                                    onClick = { onSeasonSelected(s.seasonNumber) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (selected) FlameRed else Color(0xFF2A2A32),
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier.height(36.dp).tvActivate { onSeasonSelected(s.seasonNumber) }
+                                ) { Text("Season ${s.seasonNumber}", fontSize = 13.sp) }
+                            }
+                        }
+                    }
+                    if (episodesLoading) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else {
+                        episodes.forEach { ep ->
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .background(Color(0xFF1C1C22), RoundedCornerShape(8.dp))
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("S%02dE%02d".format(ep.seasonNumber, ep.episodeNumber) +
+                                            (if (ep.name.isNotBlank()) " · ${ep.name}" else ""),
+                                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    if (ep.overview.isNotBlank()) {
+                                        Text(ep.overview, color = TextSecondary, fontSize = 11.sp,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(top = 2.dp))
+                                    }
+                                }
+                                Button(
+                                    onClick = { onStreamEpisode(ep) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = FlameRed, contentColor = Color.White),
+                                    modifier = Modifier.height(36.dp).tvActivate { onStreamEpisode(ep) }
+                                ) { Text("∞  Stream", fontSize = 12.sp) }
+                            }
                         }
                     }
                 }

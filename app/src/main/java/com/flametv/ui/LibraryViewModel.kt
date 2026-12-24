@@ -122,6 +122,49 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val _discoverMoreAvailable = MutableStateFlow(false)
     val discoverMoreAvailable: StateFlow<Boolean> = _discoverMoreAvailable
 
+    // ---- Per-episode browsing for a Discover TV title ----------------------
+    private val _discoverTvSeasons = MutableStateFlow<List<com.flametv.data.network.TmdbSeason>>(emptyList())
+    val discoverTvSeasons: StateFlow<List<com.flametv.data.network.TmdbSeason>> = _discoverTvSeasons
+    private val _discoverTvEpisodes = MutableStateFlow<List<com.flametv.data.network.TmdbEpisode>>(emptyList())
+    val discoverTvEpisodes: StateFlow<List<com.flametv.data.network.TmdbEpisode>> = _discoverTvEpisodes
+    private val _discoverTvEpisodesLoading = MutableStateFlow(false)
+    val discoverTvEpisodesLoading: StateFlow<Boolean> = _discoverTvEpisodesLoading
+    private var discoverTvEpisodesJob: Job? = null
+
+    fun loadDiscoverTvSeasons(item: com.flametv.data.network.TmdbItem) {
+        if (item.id == 0) return
+        discoverTvEpisodesJob?.cancel()
+        discoverTvEpisodesJob = viewModelScope.launch(Dispatchers.IO) {
+            val key = preferences.settings.first().tmdbApiKey.trim()
+            if (key.isBlank()) {
+                _discoverTvSeasons.value = emptyList()
+                _discoverTvEpisodes.value = emptyList()
+                return@launch
+            }
+            val seasons = runCatching { TmdbClient.api.getTv(key, item.id).seasons }
+                .getOrNull()
+                .orEmpty()
+                .filter { it.seasonNumber > 0 }
+                .sortedBy { it.seasonNumber }
+            _discoverTvSeasons.value = seasons
+            val first = seasons.firstOrNull()
+            if (first != null) loadDiscoverTvEpisodes(item, first.seasonNumber)
+        }
+    }
+
+    fun loadDiscoverTvEpisodes(item: com.flametv.data.network.TmdbItem, seasonNumber: Int) {
+        discoverTvEpisodesJob?.cancel()
+        discoverTvEpisodesJob = viewModelScope.launch(Dispatchers.IO) {
+            _discoverTvEpisodesLoading.value = true
+            val key = preferences.settings.first().tmdbApiKey.trim()
+            val episodes = if (key.isBlank()) emptyList() else
+                runCatching { TmdbClient.api.getSeason(key, item.id, seasonNumber).episodes }
+                    .getOrNull().orEmpty()
+            _discoverTvEpisodes.value = episodes
+            _discoverTvEpisodesLoading.value = false
+        }
+    }
+
     private var discoverMoviePage = 1
     private var discoverTvPage = 1
     private var discoverMovieDone = false
@@ -650,7 +693,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
      * the winning https:// URL directly — no torrent session on the host,
      * so [endStream] has nothing to stop (sessionId is blank).
      */
-    fun resolveAndStreamInternet(item: TmdbItem, mediaType: String) {
+    fun resolveAndStreamInternet(item: TmdbItem, mediaType: String, season: Int? = null, episode: Int? = null) {
         val title = item.displayTitle
         if (title.isBlank() || item.id == 0) return
         val year = (item.releaseDate ?: item.firstAirDate)?.take(4)?.toIntOrNull()
@@ -685,6 +728,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     tmdbId = item.id,
                     mediaType = mediaType,
                     year = year,
+                    season = season,
+                    episode = episode,
                     imdbId = imdbId
                 )
                 // Magnet result (Orion torrent): stream it through the
@@ -692,7 +737,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 if (resolved.magnet.isNotBlank()) {
                     beginStream(
                         title = title, tmdbId = item.id, mediaType = mediaType,
-                        year = year, season = null, episode = null, hash = null,
+                        year = year, season = season, episode = episode, hash = null,
                         posterUrl = item.posterUrl(), overview = item.overview,
                         magnet = resolved.magnet
                     )

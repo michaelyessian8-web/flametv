@@ -144,7 +144,8 @@ data class TmdbItem(
     @SerializedName("backdrop_path") val backdropPath: String? = null,
     @SerializedName("vote_average") val voteAverage: Float = 0f,
     @SerializedName("release_date") val releaseDate: String? = null,
-    @SerializedName("first_air_date") val firstAirDate: String? = null
+    @SerializedName("first_air_date") val firstAirDate: String? = null,
+    val seasons: List<TmdbSeason> = emptyList()
 ) {
     val displayTitle: String get() = title ?: name ?: originalTitle ?: originalName ?: ""
     fun posterUrl(size: String = "w500"): String = when {

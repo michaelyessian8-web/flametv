@@ -59,6 +59,12 @@ interface MediaItemDao {
     @Query("DELETE FROM media_items WHERE url NOT IN (:keepUrls)")
     suspend fun deleteMissing(keepUrls: List<String>)
 
+    /** Deletes only this server's stale items (URL host match, computed
+     *  by the caller): syncing one library host must not prune titles
+     *  that came from another host (e.g. phone Termux downloads). */
+    @Query("DELETE FROM media_items WHERE url IN (:urls)")
+    suspend fun deleteByUrls(urls: List<String>)
+
     @Query("DELETE FROM media_items")
     suspend fun deleteAll()
 }

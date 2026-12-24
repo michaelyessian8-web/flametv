@@ -115,7 +115,17 @@ class MediaRepository(private val dao: MediaItemDao) {
         )
         val items = completeItems + incompleteItems
         if (items.isNotEmpty()) dao.insertAll(items)
-        if (items.isNotEmpty()) dao.deleteMissing(items.map { it.url })
+        if (items.isNotEmpty()) {
+            // Prune only THIS host's stale URLs. A global deleteMissing
+            // wiped titles indexed from another server (e.g. switching
+            // the phone from its own Termux folder to the LAN library
+            // host deleted all phone-downloaded titles from the index).
+            val keep = items.map { it.url }.toSet()
+            val stale = dao.allUrls().filter { url ->
+                url !in keep && runCatching { java.net.URI(url).host }.getOrNull() == parsedUrl.host
+            }
+            if (stale.isNotEmpty()) dao.deleteByUrls(stale)
+        }
 
         if (tmdbApiKey.isNotBlank()) {
             onProgress("Fetching TMDB artwork…")
