@@ -167,7 +167,13 @@ fun DiscoverScreen(
                 }
             },
             onDownload = { viewModel.requestTitle(item, mediaType) },
-            onStream = { viewModel.searchStreamCandidates(item, mediaType) },
+            onStream = {
+                if (inLibrary) {
+                    viewModel.searchStreamCandidates(item, mediaType)
+                } else {
+                    viewModel.resolveAndStreamInternet(item, mediaType)
+                }
+            },
             onCast = {
                 val entity = libraryEntity
                 if (entity != null) {

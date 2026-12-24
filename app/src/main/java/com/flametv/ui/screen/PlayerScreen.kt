@@ -402,6 +402,11 @@ fun PlayerScreen(
             ?.let { Uri.fromFile(it).toString() } ?: item.url
     }
 
+    // Extra headers for external https:// streams resolved via /api/resolve
+    // (Referer, User-Agent, Authorization, Cookie).
+    val streamPlayback by viewModel.streamPlayback.collectAsState()
+    val streamHeaders = streamPlayback?.headers ?: emptyMap<String, String>()
+
     // Create/recreate session when streamUrl changes or first time
     LaunchedEffect(streamUrl, startFromBeginning, playerChoice) {
         // Release any previous session first
@@ -440,7 +445,7 @@ fun PlayerScreen(
                         AudioTrackOption(index = idx, label = name, language = name, selected = false)
                     }
                 }
-                s.prepare(streamUrl)
+                s.prepare(streamUrl, streamHeaders.isNotEmpty() ? streamHeaders : null)
                 s.play()
                 exoAttempt = s
             } catch (e: Exception) {

@@ -251,12 +251,107 @@ object StreamClient {
         execute(request(settings, url, payload), 20)
     }
 
-    /** Resolves a stream-relative path against the configured server. */
+    /** Resolves a stream-relative path against the configured server.
+     *  External http(s) URLs are returned as-is (the server already
+     *  resolved them to a full https:// URL via /api/resolve). */
     fun absoluteUrl(settings: ServerSettings, path: String): String {
         if (path.isBlank()) return ""
+        if (path.startsWith("http://") || path.startsWith("https://")) return path
         return base(settings).newBuilder()
             .addEncodedPathSegments(path.trimStart('/'))
             .build()
             .toString()
+    }
+
+    /** Result of an /api/resolve call: the winning stream URL plus the
+     *  response headers (Referer, User-Agent, Authorization, Cookie),
+     *  any subtitles returned by the host, and provider/quality labels. */
+    data class ResolvedStream(
+        val streamUrl: String,
+        val headers: Map<String, String>,
+        val subtitles: List<Map<String, String>>,
+        val provider: String = "",
+        val quality: String = ""
+    )
+
+    /**
+     * Resolve a title via the host's /api/resolve endpoint (Orion + yt-dlp on the host, English audio filtered). Returns the winning
+     * https:// URL plus headers/subtitles/provider/quality, or throws when the host
+     * reports no English stream.
+     */
+    fun resolveExternal(
+        settings: ServerSettings,
+        title: String,
+        tmdbId: Int,
+        mediaType: String,
+        year: Int?,
+        season: Int? = null,
+        episode: Int? = null
+    ): ResolvedStream {
+        val json = resolveExternalRaw(settings, title, tmdbId, mediaType, year, season, episode)
+        val streamUrl = json.optString("streamUrl")
+        if (streamUrl.isBlank()) {
+            val err = json.optString("error")
+            if (err.isNotBlank()) {
+                throw IllegalStateException("resolve failed: $err")
+            }
+            throw IllegalStateException("no stream found")
+        }
+        val headers = json.optJSONObject("headers")
+        val headerMap = HashMap<String, String>()
+        if (headers != null) {
+            val hs = headers.keys()
+            while (hs.hasNext()) {
+                val k = hs.next()
+                headerMap[k] = headers.getString(k)
+            }
+        }
+        val subs = ArrayList<Map<String, String>>()
+        val arr = json.optJSONArray("subtitles") ?: org.json.JSONArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val m = HashMap<String, String>()
+            val ks = o.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                m[k] = o.getString(k)
+            }
+            subs.add(m)
+        }
+        val provider = json.optString("provider")
+        val quality = json.optString("quality")
+        return ResolvedStream(streamUrl, headerMap, subs, provider, quality)
+    }
+
+    /** GET /api/resolve with JSON parsing (returns the raw body). */
+    fun resolveExternalRaw(
+        settings: ServerSettings,
+        title: String,
+        tmdbId: Int,
+        mediaType: String,
+        year: Int?,
+        season: Int? = null,
+        episode: Int? = null
+    ): JSONObject {
+        val params = LinkedHashMap<String, String>()
+        params["title"] = title
+        params["mediaType"] = mediaType
+        params["tmdbId"] = tmdbId.toString()
+        year?.let { params["year"] = it.toString() }
+        season?.let { params["season"] = it.toString() }
+        episode?.let { params["episode"] = it.toString() }
+        val url = base(settings).newBuilder()
+            .addPathSegment("api").addPathSegment("resolve").build()
+            .newBuilder()
+            .addQueryParameters(params)
+            .build()
+        val raw = client.newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
+            .newCall(request(settings, url).build()).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Server ${response.code}: " + body.take(180))
+                }
+                return JSONObject(body)
+            }
     }
 }

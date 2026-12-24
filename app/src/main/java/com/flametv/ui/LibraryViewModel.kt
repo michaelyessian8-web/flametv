@@ -644,6 +644,64 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
+     * Resolves an external internet stream for a Discover/Search item that
+     * is *not* in the local library. Calls the host's /api/resolve
+     * (Orion first, yt-dlp fallback, English audio filtered) and plays
+     * the winning https:// URL directly — no torrent session on the host,
+     * so [endStream] has nothing to stop (sessionId is blank).
+     */
+    fun resolveAndStreamInternet(item: TmdbItem, mediaType: String) {
+        val title = item.displayTitle
+        if (title.isBlank() || item.id == 0) return
+        val year = (item.releaseDate ?: item.firstAirDate)?.take(4)?.toIntOrNull()
+        _streamMessage.value = ""
+        _streamCandidates.value = null
+        _streamCandidatesLoading.value = false
+        _streamPlayback.value = null
+        _streamStatus.value = StreamStatus(
+            title = title,
+            state = "starting",
+            detail = "Finding best English stream…"
+        )
+        candidateJob?.cancel()
+        candidateJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val settings = preferences.settings.first()
+                val resolved = StreamClient.resolveExternal(
+                    settings = settings,
+                    title = title,
+                    tmdbId = item.id,
+                    mediaType = mediaType,
+                    year = year
+                )
+                _streamStatus.value = null
+                _streamPlayback.value = StreamPlayback(
+                    sessionId = "",
+                    title = title,
+                    url = resolved.streamUrl,
+                    fileName = resolved.streamUrl.substringAfterLast('/')
+                        .substringBefore('?'),
+                    posterUrl = item.posterUrl(),
+                    overview = item.overview,
+                    tmdbId = item.id,
+                    mediaType = mediaType,
+                    sizeBytes = 0L,
+                    sourceLabel = resolved.provider.ifBlank { "internet" }
+                        .let { p -> "Internet stream · $p" + (if (resolved.quality.isNotBlank()) " · ${resolved.quality}" else "") },
+                    headers = resolved.headers,
+                    subtitles = resolved.subtitles
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _streamStatus.value = null
+                _streamMessage.value =
+                    "Could not find an English stream for \u201c$title\u201d: ${e.message}"
+            }
+        }
+    }
+
+    /**
      * Streams an in-progress library download in place: the host attaches
      * to the existing torrent (by hash) instead of fetching a second copy.
      * Used for incomplete titles shown in the library.
@@ -1247,8 +1305,14 @@ data class StreamPlayback(
     val tmdbId: Int,
     val mediaType: String,
     val sizeBytes: Long,
-    /** Stream-type label: magnet (temporary) vs library (saved file). */
-    val sourceLabel: String = ""
+    /** Stream-type label: magnet (temporary) vs library (saved file) vs internet. */
+    val sourceLabel: String = "",
+    /** Extra HTTP request headers for external internet streams
+     *  (Referer, User-Agent, Authorization, Cookie from /api/resolve). */
+    val headers: Map<String, String> = emptyMap(),
+    /** Side-loaded subtitle tracks (url/label/language maps) for
+     *  external internet streams returned by /api/resolve. */
+    val subtitles: List<Map<String, String>> = emptyList()
 ) {
     fun toMediaItem(): MediaItemEntity = MediaItemEntity(
         id = -(kotlin.math.abs(tmdbId).coerceAtLeast(1)),
