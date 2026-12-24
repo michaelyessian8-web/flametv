@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.Locale
 import coil.compose.AsyncImage
 import com.flametv.automation.DeviceRole
 import com.flametv.automation.DownloadRequest
