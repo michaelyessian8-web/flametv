@@ -735,7 +735,7 @@ fun PlayerScreen(
                 .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
-                    "⚡ $chipLabel",
+                    "∞ $chipLabel",
                     color = Color.White, fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )

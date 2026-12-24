@@ -55,11 +55,12 @@ import com.flametv.ui.LibraryViewModel
 import com.flametv.ui.screen.DiscoverScreen
 import com.flametv.ui.screen.DetailsScreen
 import com.flametv.ui.screen.HomeScreen
-import com.flametv.ui.screen.InternetScreen
 import com.flametv.ui.screen.LibraryScreen
 import com.flametv.ui.screen.PlayerScreen
 import com.flametv.ui.screen.SearchScreen
-import com.flametv.ui.screen.ServerSetupScreen
+import com.flametv.ui.screen.AddTorrentScreen
+// removed: ServerSetupScreen (auto-discovery only, no manual server setup UI)
+
 import com.flametv.ui.theme.BackgroundBlack
 import com.flametv.ui.theme.FlameRed
 import com.flametv.ui.theme.FlameTVTheme
@@ -97,8 +98,8 @@ private fun railDestinationsFor(isTelevision: Boolean): List<RailDestination> = 
     add(RailDestination("tv", "TV Shows", "▤"))
     // Manual Sync button on TV: rediscover host + re-sync library
     add(RailDestination("sync", "Sync Library", "⟳"))
-    add(RailDestination("internet", "Internet", "◎"))
-    add(RailDestination("settings", "Server Setup", "⚙"))
+    // Magnet/torrent adder moved off Discover into its own phone-only tab
+    if (!isTelevision) add(RailDestination("addtorrent", "Add Torrent", "◆"))
 }
 
 @Composable
@@ -238,6 +239,11 @@ private fun FlameTvApp() {
                     }
                 }
             }
+            composable("addtorrent") {
+                // Magnet/torrent adder lives on its own phone-only tab,
+                // keeping Discover a pure browse page.
+                AddTorrentScreen(viewModel = viewModel)
+            }
             composable("discover") {
                 // Poster tap opens a TMDB detail page (Play from library /
                 // Download / Stream). Stream works from phone and TV alike
@@ -251,17 +257,6 @@ private fun FlameTvApp() {
                     onPlayLibrary = { play(it) },
                     onOpenLibraryDetails = ::openDetails
                 )
-            }
-            composable("settings") {
-                ServerSetupScreen(
-                    viewModel = viewModel,
-                    onOpenInternet = {
-                        navController.navigate("internet") { launchSingleTop = true }
-                    }
-                )
-            }
-            composable("internet") {
-                InternetScreen(viewModel = viewModel)
             }
             composable(
                 route = "details/{itemId}",

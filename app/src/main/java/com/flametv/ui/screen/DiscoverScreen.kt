@@ -100,26 +100,10 @@ fun DiscoverScreen(
     val streamCandidatesLoading by viewModel.streamCandidatesLoading.collectAsState()
 
     var query by remember { mutableStateOf("") }
-    var magnetTitle by remember { mutableStateOf("") }
-    var magnetLink by remember { mutableStateOf("") }
-    var queuePath by remember { mutableStateOf("FlameTV/.requests") }
     // Poster tap opens this title's TMDB detail page (Play / Download /
     // Stream) instead of acting immediately.
     var selected by remember { mutableStateOf<Pair<TmdbItem, String>?>(null) }
 
-    LaunchedEffect(Unit) {
-        queuePath = runCatching {
-            DownloadRequests.queueDir(context).absolutePath
-        }.getOrDefault("FlameTV/.requests")
-        viewModel.refreshRequestQueue()
-        viewModel.loadDiscover()
-        // The helper updates status.json as it matches/downloads; refresh the
-        // badges while Discover stays open so progress is visible.
-        while (true) {
-            kotlinx.coroutines.delay(10_000)
-            viewModel.refreshRequestQueue()
-        }
-    }
 
     // As soon as the host reports the stream ready, open the player. The
     // player talks to the same host, so this works identically on phone/TV.
@@ -213,12 +197,12 @@ fun DiscoverScreen(
                     if (canRequest) {
                         "Browse the full TMDB catalogue. Tap a poster to open its " +
                             "detail page: ▶ Play when it is in your library, ⬇ Download " +
-                            "to save a permanent copy, or ⚡ Stream to watch instantly " +
+                            "to save a permanent copy, or ∞ Stream to watch instantly " +
                             "through the phone (nothing is saved, the temporary copy " +
                             "deletes itself afterwards)."
                     } else {
                         "Browse the full TMDB catalogue. Tap a poster to open its " +
-                            "detail page: ▶ Play when it is in your library, or ⚡ Stream " +
+                            "detail page: ▶ Play when it is in your library, or ∞ Stream " +
                             "to watch instantly through the phone. Nothing is stored " +
                             "on this device; permanent downloads are queued from the phone."
                     },
@@ -228,77 +212,6 @@ fun DiscoverScreen(
             }
         }
 
-        // Phone-side automation panel --------------------------------------
-        if (canRequest) {
-            item {
-                Column(
-                    Modifier.fillMaxWidth()
-                        .padding(start = pagePad, end = pagePad, top = 18.dp)
-                        .background(SurfaceDark, RoundedCornerShape(12.dp))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        "Download queue (phone automation)",
-                        color = Color.White, fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "${requested.size} request(s) · $queuePath",
-                        color = Color(0xFF8BC34A), fontSize = 13.sp
-                    )
-                    if (queuePath.contains("/Android/data/")) {
-                        Text(
-                            "Grant “all files access” in Server Setup so the Termux " +
-                                "helper can read this queue. Without it the queue stays " +
-                                "private to the app and nothing can download.",
-                            color = Color(0xFFFFB74D), fontSize = 13.sp, lineHeight = 19.sp
-                        )
-                    }
-                    Text(
-                        "The Termux helper (server-tools/download_requests.py) " +
-                            "matches a request against the RSS feeds you configure, " +
-                            "or uses a link pasted below, and downloads straight " +
-                            "into the virtual folder so no duplicate copy fills " +
-                            "the device. Full-disk-storage setups can point " +
-                            "FLAMETV_MEDIA_DIR at an SD card or network mount.",
-                        color = TextSecondary, fontSize = 13.sp, lineHeight = 19.sp
-                    )
-                    if (message.isNotBlank()) {
-                        Text(message, color = Color.White, fontSize = 13.sp)
-                    }
-                    OutlinedTextField(
-                        value = magnetTitle,
-                        onValueChange = { magnetTitle = it },
-                        placeholder = { Text("Title (optional)", color = TextSecondary) },
-                        singleLine = true,
-                        colors = discoverFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = magnetLink,
-                        onValueChange = { magnetLink = it },
-                        placeholder = { Text("magnet:?… or https://…/file.torrent", color = TextSecondary) },
-                        singleLine = true,
-                        colors = discoverFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(
-                        onClick = { viewModel.requestMagnet(magnetTitle, magnetLink) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = FlameRed, contentColor = Color.White
-                        ),
-                        modifier = Modifier.height(46.dp)
-                            .tvActivate { viewModel.requestMagnet(magnetTitle, magnetLink) }
-                    ) {
-                        Text(
-                            "Add magnet / torrent link",
-                            fontSize = 14.sp, fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
 
         // TMDB search --------------------------------------------------------
         item {
@@ -433,7 +346,7 @@ fun DiscoverScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        "Nothing loaded yet. Add a TMDB key in Server Setup, " +
+                        "Nothing loaded yet. Wait for server discovery, " +
                             "then reopen Discover.",
                         color = TextSecondary, fontSize = 15.sp
                     )
@@ -537,7 +450,7 @@ private fun TmdbRequestCard(
  *    its library episode list). Disabled otherwise.
  *  - ⬇ Download: queue a permanent download (phone only; disabled on TV,
  *    when already in the library, or already queued).
- *  - ⚡ Stream: watch instantly through the phone host's TorrServer; the
+ *  - ∞ Stream: watch instantly through the phone host's TorrServer; the
  *    temporary copy deletes itself when playback ends.
  */
 @Composable
@@ -669,7 +582,7 @@ private fun TmdbDetailView(
                             ),
                             modifier = Modifier.height(48.dp).tvActivate { onStream() }
                         ) {
-                            Text("⚡  Stream", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text("∞  Stream", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         }
                         Spacer(Modifier.width(8.dp))
                         Button(
