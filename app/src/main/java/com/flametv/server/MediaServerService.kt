@@ -202,6 +202,26 @@ class MediaServerService : Service() {
             return result.distinct()
         }
 
+        /** Site-local IPv4 addresses on this device as canonical :8000
+         *  probe URLs (http://<ip>:8000). Lets clients try the actual
+         *  bound LAN addresses directly instead of only hardcoded IPs. */
+        fun pickProbeBases(): List<String> {
+            val result = mutableListOf<String>()
+            try {
+                for (iface in NetworkInterface.getNetworkInterfaces().toList()) {
+                    if (iface.isLoopback) continue
+                    for (addr in iface.inetAddresses.toList()) {
+                        if (addr is Inet4Address && addr.isSiteLocalAddress) {
+                            result.add("http://${addr.hostAddress}:$PORT")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                // ignore
+            }
+            return result.distinct()
+        }
+
         fun pickRoot(): File {
             val flame = File("/storage/emulated/0/FlameTV")
             if (flame.isDirectory) return flame

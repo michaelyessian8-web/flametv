@@ -878,6 +878,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     add(FlameServer.DIRECT_BASE)
                     add(FlameServer.LAN_BASE)
                     add(FlameServer.LOOPBACK_BASE) // loopback probe: server may only bind 127.0.0.1:8000
+                    // Site-local addresses the device actually sees:
+                    // the server may be bound to any of them (e.g. a
+                    // Debian/Termux host on the same LAN).
+                    for (base in MediaServerService.pickProbeBases()) {
+                        add(base)
+                    }
                     if (!savedHost.isNullOrBlank() &&
                         savedHost != "127.0.0.1" && savedHost != "localhost"
                     ) {
