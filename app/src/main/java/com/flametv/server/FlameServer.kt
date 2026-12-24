@@ -14,6 +14,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  *    (the phone's address on that link; the server binds it dynamically
  *    whenever the hotspot interface carries it)
  *  - Home LAN: http://192.168.254.211:8000 (the phone's usual LAN address)
+ *  - Debian LAN library host: http://192.168.254.233:8000 (full folder +
+ *    TorrServer-backed Play Now; probed on LAN sync so the phone does not
+ *    fall back to indexing its own small Termux folder)
  *  - This device itself: http://127.0.0.1:8000
  *
  * Devices never need anything typed in: the direct link applies the direct
@@ -59,9 +62,13 @@ object FlameServer {
      *  joined that link reaches the full server here with no discovery. */
     const val HOTSPOT_HOST = "172.29.243.225"
 
+    /** Debian LAN library host (full folder + TorrServer Play Now). */
+    const val LIBRARY_HOST = "192.168.254.233"
+
     const val DIRECT_BASE = "http://$DIRECT_HOST:$PORT"
     const val HOTSPOT_BASE = "http://$HOTSPOT_HOST:$PORT"
     const val LAN_BASE = "http://$LAN_HOST:$PORT"
+    const val LIBRARY_BASE = "http://$LIBRARY_HOST:$PORT"
     const val LOOPBACK_BASE = "http://127.0.0.1:$PORT"
 
     /** Prewired server bases, tried in order whenever no saved server

@@ -858,8 +858,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /** One sync attempt. Returns the indexed count; throws on failure. */
-    private suspend fun performSync(settings: ServerSettings, mirrorForHosting: Boolean): Int {
-        preferences.save(settings, mirrorForHosting = mirrorForHosting)
+    private suspend fun performSync(
+        settings: ServerSettings,
+        mirrorForHosting: Boolean,
+        persist: Boolean = true
+    ): Int {
+        // Probe trials pass persist=false: a probe that merely answers
+        // must not overwrite the saved library destination (that made
+        // sync flip back to this device's own Direct/loopback folder).
+        if (persist) preferences.save(settings, mirrorForHosting = mirrorForHosting)
         val count = repository.syncVirtualFolder(
             serverUrl = settings.serverUrl,
             username = settings.username,
@@ -976,6 +983,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 val probes = buildList {
                     add(FlameServer.DIRECT_BASE)
                     add(FlameServer.LAN_BASE)
+                    add(FlameServer.LIBRARY_BASE) // Debian LAN library host (full folder)
                     add(FlameServer.LOOPBACK_BASE) // loopback probe: server may only bind 127.0.0.1:8000
                     // Site-local addresses the device actually sees:
                     // the server may be bound to any of them (e.g. a
@@ -993,12 +1001,21 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     ) {
                         add(FlameServer.baseForHost(savedHost))
                     }
-                }.distinct().filter { it.trimEnd('/') != saved.serverUrl.trimEnd('/') }
+                }.distinct()
+                    .filter { it.trimEnd('/') != saved.serverUrl.trimEnd('/') }
+                    // Never trial this device's own servers as a
+                    // "fallback": on the phone that re-selects its own
+                    // small Termux folder (192.168.49.1/loopback/LAN IP)
+                    // and flips the library destination back to it.
+                    .filter { !isSelfServerUrl(it) }
                 for (probe in probes) {
+                    val trial = saved.copy(serverUrl = probe)
                     val result = runCatching {
-                        performSync(saved.copy(serverUrl = probe), mirrorForHosting = false)
+                        performSync(trial, mirrorForHosting = false, persist = false)
                     }
                     if (result.isSuccess && result.getOrDefault(0) > 0) {
+                        // Only the winning probe becomes the destination.
+                        preferences.save(trial, mirrorForHosting = false)
                         _syncStatus.value = "Connected via $probe"
                         return@launch
                     }

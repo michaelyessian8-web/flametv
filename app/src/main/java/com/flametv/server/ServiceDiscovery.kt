@@ -3,6 +3,7 @@ package com.flametv.server
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -35,6 +36,13 @@ object ServiceDiscovery {
         // phone's own small Termux folder when both advertise.
         val fallbackRef = AtomicReference<DiscoveredServer?>(null)
         val ownHosts = MediaServerService.ownIpv4Hosts()
+        // Android drops multicast without the lock on many devices; LAN
+        // library hosts (e.g. a Debian box) are otherwise never seen.
+        val multicastLock = runCatching {
+            (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
+                ?.createMulticastLock("flametv-mdns")
+                ?.apply { setReferenceCounted(false); acquire() }
+        }.getOrNull()
 
         val resolveListener = object : NsdManager.ResolveListener {
             override fun onResolveFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {
@@ -105,6 +113,7 @@ object ServiceDiscovery {
                 discoveryListener
             )
         } catch (e: Exception) {
+            runCatching { multicastLock?.release() }
             return null
         }
         try {
@@ -117,6 +126,7 @@ object ServiceDiscovery {
         } catch (e: Exception) {
             // ignore
         }
+        runCatching { multicastLock?.release() }
         return resultRef.get() ?: fallbackRef.get()
     }
 }
