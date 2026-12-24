@@ -189,7 +189,7 @@ class MediaServerService : Service() {
             val result = mutableListOf(InetAddress.getLoopbackAddress())
             try {
                 for (iface in NetworkInterface.getNetworkInterfaces().toList()) {
-                    if (!iface.isUp || iface.isLoopback) continue
+                    if (iface.isLoopback) continue
                     for (addr in iface.inetAddresses.toList()) {
                         if (addr is Inet4Address && addr.isSiteLocalAddress) {
                             result.add(addr)
