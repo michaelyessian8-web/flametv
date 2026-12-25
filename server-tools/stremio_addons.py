@@ -88,3 +88,21 @@ def to_candidates(req, addon_urls, make_candidate):
         c["httpUrl"] = s["httpUrl"]
         cands.append(c)
     return cands
+
+
+_imdb = {}
+
+
+def imdb_for(req, key):
+    tid = req.get("tmdbId")
+    if not tid or not key:
+        return None
+    kind = "tv" if (req.get("mediaType") or "").lower() == "tv" else "movie"
+    ck = (kind, int(tid))
+    if ck not in _imdb:
+        try:
+            d = _get_json("https://api.themoviedb.org/3/%s/%d/external_ids?api_key=%s" % (kind, int(tid), urllib.parse.quote(key)))
+            _imdb[ck] = d.get("imdb_id") or None
+        except Exception:
+            return None
+    return _imdb[ck]

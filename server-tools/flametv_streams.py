@@ -667,6 +667,8 @@ def search_candidates(request):
             ]
             return base
         addons = cfg.get("stremio_addons") or []
+        if addons and not request.get("imdbId") and request.get("tmdbId"):
+            request = dict(request, imdbId=stremio_addons.imdb_for(request, cfg.get("tmdb_api_key") or os.environ.get("TMDB_API_KEY", "")))
         if addons and request.get("imdbId"):
             base["candidates"] = stremio_addons.to_candidates(request, addons, _candidate)
             if base["candidates"]:
