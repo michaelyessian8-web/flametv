@@ -723,6 +723,7 @@ fun PlayerScreen(
     ) {
         // Video surface: VLC TextureView managed by VlcPlaybackSession
         AndroidView(
+            modifier = Modifier.fillMaxSize().align(Alignment.Center),
             factory = { ctx -> vlcTextureView },
             modifier = Modifier.fillMaxSize()
         )
