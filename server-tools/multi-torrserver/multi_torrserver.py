@@ -32,7 +32,7 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
-from flask import Flask, jsonify, request
+from flask import Flask, Response, jsonify, request, stream_with_context
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -159,9 +159,11 @@ def query_fast_sources(stream_type, media_id):
                 name = futures[fut]
                 try:
                     results.append((name, fut.result()))
-                except Exception:
+                except Exception as exc:
+                    print("source %s failed: %r" % (name, exc), flush=True)
                     results.append((name, []))
-        except Exception:
+        except Exception as exc:
+            print("fast sources hit deadline: %r" % (exc,), flush=True)
             # One slow source must never block the others.
             for fut, name in futures.items():
                 if fut.done():
@@ -434,13 +436,13 @@ def build_streams(stream_type, media_id):
     cands.sort(key=lambda c: (c["res"], c["seeders"], c["codec"]), reverse=True)
     cands = cands[:MAX_STREAMS]
 
-    base = _torr_base()
+    base = _addon_base()
     out = []
     for c in cands:
         filename = c.get("filename") or "video.mkv"
         magnet = _build_magnet(c)
         index = c["fileIdx"] + 1  # TorrServer indices are 1-based
-        url = "%s/stream/%s?link=%s&index=%d&play" % (
+        url = "%s/play/%s?link=%s&index=%d" % (
             base,
             urllib.parse.quote(filename, safe=""),
             urllib.parse.quote(magnet, safe=""),
@@ -480,6 +482,53 @@ def _cors(resp):
 @app.route("/manifest.json")
 def manifest():
     return jsonify(MANIFEST)
+
+
+def _addon_base():
+    return "http://%s" % (request.host or "127.0.0.1:%s" % ADDON_PORT)
+
+
+@app.route("/play/<path:filename>", methods=["GET", "HEAD"])
+def play_proxy(filename):
+    link = request.args.get("link", "")
+    try:
+        index = int(request.args.get("index", "1"))
+    except ValueError:
+        return ("bad index", 400)
+    if not link.startswith("magnet:?"):
+        return ("bad link", 400)
+    target = "%s/stream/%s?link=%s&index=%d&play" % (
+        TORRSERVER_URL,
+        urllib.parse.quote(filename, safe=""),
+        urllib.parse.quote(link, safe=""),
+        index,
+    )
+    headers = {"User-Agent": UA}
+    if request.headers.get("Range"):
+        headers["Range"] = request.headers["Range"]
+    try:
+        upstream = requests.get(target, headers=headers, stream=True,
+                                timeout=(10, 120))
+    except requests.RequestException as exc:
+        print("play proxy failed: %r" % (exc,), flush=True)
+        return ("torrserver unreachable", 502)
+
+    keep = ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges")
+    out_headers = {k: upstream.headers[k] for k in keep if k in upstream.headers}
+    if request.method == "HEAD":
+        upstream.close()
+        return Response(b"", status=upstream.status_code, headers=out_headers)
+
+    def gen():
+        try:
+            for chunk in upstream.iter_content(chunk_size=262144):
+                if chunk:
+                    yield chunk
+        finally:
+            upstream.close()
+
+    return Response(stream_with_context(gen()), status=upstream.status_code,
+                    headers=out_headers)
 
 
 @app.route("/stream/<stream_type>/<media_id>.json")
