@@ -9,5 +9,6 @@
   "min_score": 60,
   "max_torrent_bytes": 4294967296,
   "excluded_titles": [],
-  "json_api_sources": []
+  "json_api_sources": [],
+  "stremio_addons": []
 }
