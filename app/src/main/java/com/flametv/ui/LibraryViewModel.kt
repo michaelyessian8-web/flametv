@@ -1028,6 +1028,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 val probes = buildList {
                     add(FlameServer.DIRECT_BASE)
                     add(FlameServer.LAN_BASE)
+                    add(FlameServer.DEBIAN_HOTSPOT_BASE) // Debian hotspot (ap0)
                     add(FlameServer.LIBRARY_BASE) // Debian LAN library host (full folder)
                     add(FlameServer.LOOPBACK_BASE) // loopback probe: server may only bind 127.0.0.1:8000
                     // Site-local addresses the device actually sees:
