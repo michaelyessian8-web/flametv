@@ -215,6 +215,26 @@ class MediaRepository(private val dao: MediaItemDao) {
             }
     }.getOrDefault(emptyList())
 
+    /** TMDB id -> IMDb id (tt...), which Stremio addons key on. Null if unknown/offline. */
+    suspend fun imdbIdFor(tmdbId: Int, isTv: Boolean, apiKey: String): String? =
+        withContext(Dispatchers.IO) {
+            if (apiKey.isBlank()) return@withContext null
+            runCatching {
+                val kind = if (isTv) "tv" else "movie"
+                val url = "https://api.themoviedb.org/3/$kind/$tmdbId/external_ids".toHttpUrlOrNull()
+                    ?.newBuilder()?.addQueryParameter("api_key", apiKey)?.build()
+                    ?: return@runCatching null
+                OkHttpClient.Builder()
+                    .connectTimeout(8, TimeUnit.SECONDS)
+                    .readTimeout(10, TimeUnit.SECONDS)
+                    .build()
+                    .newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use null
+                        JSONObject(resp.body?.string().orEmpty()).optString("imdb_id").ifBlank { null }
+                    }
+            }.getOrNull()
+        }
+
     private suspend fun enrichWithTmdb(
         items: List<MediaItemEntity>,
         apiKey: String,
