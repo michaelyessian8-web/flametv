@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -28,6 +29,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -293,6 +295,7 @@ fun PlayerScreen(
     var playerChoice by remember(item.id) { mutableStateOf("auto") }
     // Last error shown in the error panel.
     var playbackError by remember(item.id) { mutableStateOf("") }
+    var isBuffering by remember(item.id) { mutableStateOf(true) }
     // External players detected on this device (Kodi, VLC app, etc.)
     var externalPlayersAvailable by remember(item.id) { mutableStateOf(emptyList<ExternalVideoPlayer>()) }
     // Whether the audio language dropdown is open.
@@ -433,6 +436,7 @@ fun PlayerScreen(
         if (playerChoice == "auto" || playerChoice == "exo") {
             try {
                 val s = ExoPlayerSession(context, vlcTextureView)
+                s.onBufferingChanged = { buffering -> isBuffering = buffering }
                 s.onPositionChanged = { currentMs, _ ->
                     lastPositionMs = currentMs
                     healthyTicks = if (currentMs > 0) healthyTicks + 1 else 0
@@ -722,6 +726,13 @@ fun PlayerScreen(
             factory = { ctx -> vlcTextureView },
             modifier = Modifier.fillMaxSize()
         )
+        if (isBuffering && playbackError.isEmpty()) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.Center).size(56.dp),
+                color = Color(0xFFFF6D00),
+                strokeWidth = 4.dp
+            )
+        }
 
         // Stream-type label for transient (host-streamed) playback, so the
         // viewer can tell a temporary magnet stream from a saved library

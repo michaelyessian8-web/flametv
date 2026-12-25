@@ -122,6 +122,12 @@ fun DiscoverScreen(
 
     // As soon as the host reports the stream ready, open the player. The
     // player talks to the same host, so this works identically on phone/TV.
+    val streamPlayback by viewModel.streamPlayback.collectAsState()
+    LaunchedEffect(streamPlayback?.url) {
+        if (!streamPlayback?.url.isNullOrBlank()) {
+            onOpenStream()
+        }
+    }
     LaunchedEffect(stream?.ready, stream?.id, stream?.path) {
         val ready = stream
         if (ready?.ready == true && !ready.path.isNullOrBlank()) {

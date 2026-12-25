@@ -1,6 +1,7 @@
 package com.flametv.player
 
 import android.content.Context
+import android.graphics.Matrix
 import android.net.Uri
 import android.util.Log
 import android.view.TextureView
@@ -11,8 +12,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
@@ -49,6 +52,8 @@ class ExoPlayerSession(
     var onPositionChanged: ((currentMs: Long, durationMs: Long) -> Unit)? = null
     /** Called when play/pause state changes. */
     var onStateChanged: ((isPlaying: Boolean) -> Unit)? = null
+    /** Called when buffering state changes. */
+    var onBufferingChanged: ((isBuffering: Boolean) -> Unit)? = null
     /** Called on error with actionable message. */
     var onError: ((String) -> Unit)? = null
     /** Called with audio and subtitle track names. */
@@ -56,13 +61,54 @@ class ExoPlayerSession(
 
     private val TAG = "ExoPlayerSession"
 
+    private var lastVideoWidth = 0
+    private var lastVideoHeight = 0
+    private var lastPixelRatio = 1f
+
+    private fun applyAspectFit(viewWidth: Int, viewHeight: Int) {
+        if (lastVideoWidth <= 0 || lastVideoHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return
+        val videoAspect = (lastVideoWidth * lastPixelRatio) / lastVideoHeight
+        val viewAspect = viewWidth.toFloat() / viewHeight
+        val scaleX: Float
+        val scaleY: Float
+        if (videoAspect > viewAspect) {
+            scaleX = 1f
+            scaleY = viewAspect / videoAspect
+        } else {
+            scaleX = videoAspect / viewAspect
+            scaleY = 1f
+        }
+        val matrix = Matrix()
+        matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
+        textureView.setTransform(matrix)
+    }
+
+    init {
+        textureView.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            applyAspectFit(right - left, bottom - top)
+        }
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             onStateChanged?.invoke(isPlaying)
         }
 
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            onBufferingChanged?.invoke(playbackState == Player.STATE_BUFFERING)
+        }
+
         override fun onTracksChanged(tracks: Tracks) {
             enumerateTracks()
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                lastVideoWidth = videoSize.width
+                lastVideoHeight = videoSize.height
+                lastPixelRatio = videoSize.pixelWidthHeightRatio
+                applyAspectFit(textureView.width, textureView.height)
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -88,6 +134,8 @@ class ExoPlayerSession(
             // /api/resolve) go through setDefaultRequestProperties.
             val httpFactory = DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(30_000)
                 .setUserAgent("FlameTV/1.6.21 (Android; FlameTV)")
             if (headers != null && headers.isNotEmpty()) {
                 httpFactory.setDefaultRequestProperties(headers)
@@ -96,8 +144,18 @@ class ExoPlayerSession(
             // Configure Media3 media source factory with the data source factory,
             // so that .m3u8 adaptive streams (HLS) select the correct demuxer.
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+            val loadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    15_000, // minBufferMs
+                    60_000, // maxBufferMs
+                    1_500,  // bufferForPlaybackMs (fast start)
+                    3_000   // bufferForPlaybackAfterRebufferMs
+                )
+                .setBackBuffer(10_000, true)
+                .build()
             val player = ExoPlayer.Builder(context)
                 .setMediaSourceFactory(mediaSourceFactory)
+                .setLoadControl(loadControl)
                 .build()
             exoPlayer = player
             player.setAudioAttributes(
