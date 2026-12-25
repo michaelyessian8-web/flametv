@@ -50,6 +50,7 @@ import urllib.parse
 import urllib.request
 
 import download_requests as dr
+import stremio_addons
 
 HOME = os.environ.get("FLAMETV_HOME") or "/data/data/com.termux/files/home"
 if not os.path.isdir(HOME):
@@ -665,6 +666,11 @@ def search_candidates(request):
                 _candidate(title, link, "Torrent URL", 100, None, 0)
             ]
             return base
+        addons = cfg.get("stremio_addons") or []
+        if addons and request.get("imdbId"):
+            base["candidates"] = stremio_addons.to_candidates(request, addons, _candidate)
+            if base["candidates"]:
+                return base
         if budget <= 0:
             base["detail"] = (
                 "Not enough free space on the phone to start a stream. "
