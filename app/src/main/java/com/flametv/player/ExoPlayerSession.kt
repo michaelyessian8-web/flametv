@@ -1,6 +1,7 @@
 package com.flametv.player
 
 import android.content.Context
+import android.graphics.Matrix
 import android.net.Uri
 import android.util.Log
 import android.view.TextureView
@@ -11,6 +12,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -59,6 +61,34 @@ class ExoPlayerSession(
 
     private val TAG = "ExoPlayerSession"
 
+    private var lastVideoWidth = 0
+    private var lastVideoHeight = 0
+    private var lastPixelRatio = 1f
+
+    private fun applyAspectFit(viewWidth: Int, viewHeight: Int) {
+        if (lastVideoWidth <= 0 || lastVideoHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return
+        val videoAspect = (lastVideoWidth * lastPixelRatio) / lastVideoHeight
+        val viewAspect = viewWidth.toFloat() / viewHeight
+        val scaleX: Float
+        val scaleY: Float
+        if (videoAspect > viewAspect) {
+            scaleX = 1f
+            scaleY = viewAspect / videoAspect
+        } else {
+            scaleX = videoAspect / viewAspect
+            scaleY = 1f
+        }
+        val matrix = Matrix()
+        matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
+        textureView.setTransform(matrix)
+    }
+
+    init {
+        textureView.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            applyAspectFit(right - left, bottom - top)
+        }
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             onStateChanged?.invoke(isPlaying)
@@ -70,6 +100,15 @@ class ExoPlayerSession(
 
         override fun onTracksChanged(tracks: Tracks) {
             enumerateTracks()
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                lastVideoWidth = videoSize.width
+                lastVideoHeight = videoSize.height
+                lastPixelRatio = videoSize.pixelWidthHeightRatio
+                applyAspectFit(textureView.width, textureView.height)
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
