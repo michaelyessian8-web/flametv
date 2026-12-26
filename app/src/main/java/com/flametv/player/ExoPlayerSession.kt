@@ -202,6 +202,8 @@ class ExoPlayerSession(
             val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(mediaUrl))
             (mimeType?.takeIf { it.isNotBlank() } ?: mimeTypeForFile(mediaUrl))
                 ?.let(mediaItemBuilder::setMimeType)
+            subtitleConfigurations(subtitles).takeIf { it.isNotEmpty() }
+                ?.let(mediaItemBuilder::setSubtitleConfigurations)
             player.setMediaItem(mediaItemBuilder.build())
             player.prepare()
             Log.d(TAG, "Prepared media: $mediaUrl")
@@ -276,12 +278,20 @@ class ExoPlayerSession(
 
     /** Get current subtitle track index, or -1 if none. */
     fun getCurrentSubtitleTrackIndex(): Int {
-        return -1 // ExoPlayer external subtitle handling
+        return textTrackEntries().indexOfFirst { (group, trackIndex) ->
+            group.isTrackSelected(trackIndex)
+        }
     }
 
     /** Select subtitle track by [index]. */
     fun setSubtitleTrack(index: Int) {
-        // ExoPlayer handles subtitles via track selection
+        if (index < 0) return
+        val player = exoPlayer ?: return
+        val (group, trackIndex) = textTrackEntries().getOrNull(index) ?: return
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+            .build()
         enumerateTracks()
     }
 
@@ -293,7 +303,13 @@ class ExoPlayerSession(
                     ?.takeIf { it.isNotBlank() }
                     ?: "Audio track ${index + 1}"
             }
-            onTracksChanged?.invoke(audioNames, emptyList())
+            val subtitleNames = textTrackEntries().mapIndexed { index, (group, trackIndex) ->
+                val format = group.getTrackFormat(trackIndex)
+                format.label?.takeIf { it.isNotBlank() }
+                    ?: format.language?.takeIf { it.isNotBlank() }
+                    ?: "Subtitle track ${index + 1}"
+            }
+            onTracksChanged?.invoke(audioNames, subtitleNames)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to enumerate tracks", e)
             onTracksChanged?.invoke(emptyList(), emptyList())
@@ -338,6 +354,55 @@ class ExoPlayerSession(
             (0 until group.length)
                 .filter { group.isTrackSupported(it) }
                 .map { trackIndex -> group to trackIndex }
+        }
+    }
+
+    private fun textTrackEntries(): List<Pair<Tracks.Group, Int>> {
+        return exoPlayer?.currentTracks?.groups.orEmpty().flatMap { group ->
+            if (group.type != C.TRACK_TYPE_TEXT) return@flatMap emptyList()
+            (0 until group.length)
+                .filter { group.isTrackSupported(it) }
+                .map { trackIndex -> group to trackIndex }
+        }
+    }
+
+    /** Build side-loaded subtitle configurations from /api/resolve maps. */
+    private fun subtitleConfigurations(
+        subtitles: List<Map<String, String>>?
+    ): List<MediaItem.SubtitleConfiguration> {
+        return subtitles.orEmpty().mapNotNull { map ->
+            val url = map["url"]?.takeIf { it.isNotBlank() }
+                ?: map["src"]?.takeIf { it.isNotBlank() }
+                ?: map["file"]?.takeIf { it.isNotBlank() }
+                ?: map["href"]?.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            val label = map["label"] ?: map["name"] ?: map["title"].orEmpty()
+            val language = map["language"] ?: map["lang"].orEmpty()
+            val mime = map["mimeType"]?.takeIf { it.isNotBlank() }
+                ?: map["mime"]?.takeIf { it.isNotBlank() }
+                ?: map["type"]?.takeIf { it.isNotBlank() }
+                ?: subtitleMimeForUrl(url)
+                ?: "application/x-subrip"
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(url))
+                .setMimeType(mime)
+                .apply {
+                    if (label.isNotBlank()) setLabel(label)
+                    if (language.isNotBlank()) setLanguage(language)
+                }
+                .build()
+        }.distinctBy { it.uri.toString() }
+    }
+
+    private fun subtitleMimeForUrl(url: String): String? {
+        val ext = Uri.parse(url).lastPathSegment
+            ?.substringAfterLast('.', "")
+            ?.lowercase()
+        return when (ext) {
+            "vtt" -> "text/vtt"
+            "srt" -> "application/x-subrip"
+            "ass", "ssa" -> "text/x-ssa"
+            "ttml", "xml" -> "application/ttml+xml"
+            else -> null
         }
     }
 }

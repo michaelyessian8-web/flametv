@@ -88,7 +88,12 @@ class VlcPlaybackSession(
      *   Authorization, Cookie from /api/resolve). Supported headers are
      *   applied as LibVLC media options; unknown headers are logged.
      */
-    fun prepare(mediaUrl: String, tenBit: Boolean = false, headers: Map<String, String>? = null) {
+    fun prepare(
+        mediaUrl: String,
+        tenBit: Boolean = false,
+        headers: Map<String, String>? = null,
+        subtitles: List<Map<String, String>>? = null
+    ) {
         release()
         try {
             currentUrl = mediaUrl
@@ -112,6 +117,14 @@ class VlcPlaybackSession(
                 } else {
                     Log.w(TAG, "Skipping unsupported HTTP header for VLC: $name")
                 }
+            }
+            subtitles.orEmpty().mapNotNull { map ->
+                map["url"]?.takeIf { it.isNotBlank() }
+                    ?: map["src"]?.takeIf { it.isNotBlank() }
+                    ?: map["file"]?.takeIf { it.isNotBlank() }
+                    ?: map["href"]?.takeIf { it.isNotBlank() }
+            }.distinct().forEach { url ->
+                media.addOption(":input-slave=$url")
             }
             mediaPlayer!!.media = media
             media.release()

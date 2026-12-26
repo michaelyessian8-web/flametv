@@ -422,6 +422,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         _streamMessage.value = ""
         resetStreamFallbacks()
         libraryPlaybackItem = item
+        libraryResolvedSubtitles = item.subtitleUrl?.takeIf { it.isNotBlank() }
+            ?.let { listOf(mapOf("url" to it, "label" to "Sidecar subtitle")) }
+            ?: emptyList()
         val mime = TorrentFilenameParser.mimeTypeForFile(item.fileName.ifBlank { item.url })
         val base = StreamCandidate(
             label = "Library file · " + item.fileName.ifBlank { item.title },
@@ -436,6 +439,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             url = item.url,
             fileName = item.fileName.ifBlank { item.url.substringAfterLast('/') },
             mime = mime,
+            subtitles = libraryResolvedSubtitles,
             sourceLabel = "Library file · saved on phone",
             kind = StreamCandidate.Kind.LIBRARY
         )
@@ -469,7 +473,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         ?: "label:${c.label}"
                 }
                 if (libraryPlaybackItem?.id == item.id) {
-                    libraryResolvedSubtitles = resolved.subtitles
+                    val seenSubs = mutableSetOf<String>()
+                    libraryResolvedSubtitles = (libraryResolvedSubtitles + resolved.subtitles)
+                        .filter { sub ->
+                            val key = (sub["url"] ?: sub["src"] ?: sub["file"] ?: sub["href"])
+                                ?.takeIf { it.isNotBlank() } ?: sub.toString()
+                            seenSubs.add(key)
+                        }
+                    _activePlaybackSource.value = _activePlaybackSource.value?.copy(
+                        subtitles = libraryResolvedSubtitles
+                    )
                     internetStreamCandidates = merged
                     refreshStreamSourceOptions()
                 }

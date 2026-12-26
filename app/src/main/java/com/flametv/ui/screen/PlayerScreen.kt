@@ -380,6 +380,8 @@ fun PlayerScreen(
     var autoRetryCount by remember { mutableIntStateOf(0) }
     var streamStalledSince by remember(item.id) { mutableLongStateOf(0L) }
     var audioOptions by remember(item.id) { mutableStateOf<List<String>>(emptyList()) }
+    var pendingAudioTrackIndex by remember(item.id) { mutableIntStateOf(-1) }
+    var pendingSubtitleTrackIndex by remember(item.id) { mutableIntStateOf(-1) }
     val streamSourceOptions by viewModel.streamSourceOptions.collectAsState()
     var showSources by remember(item.id) { mutableStateOf(false) }
     // External players detected on this device (Kodi, VLC app, etc.)
@@ -461,6 +463,14 @@ fun PlayerScreen(
     }
     val streamMime = (if (libraryRoute) activeSource?.mime else streamPlayback?.mime)
         ?: TorrentFilenameParser.mimeTypeForFile(item.fileName.ifBlank { item.url })
+    val streamSubtitles = when {
+        libraryRoute -> activeSource?.subtitles?.takeIf { it.isNotEmpty() }
+            ?: item.subtitleUrl?.takeIf { it.isNotBlank() }?.let {
+                listOf(mapOf("url" to it, "label" to "Sidecar subtitle"))
+            }
+            ?: emptyList()
+        else -> streamPlayback?.subtitles ?: emptyList()
+    }
 
     /** One place for every source change: keep the playhead, detach the
      *  current player cleanly, select the candidate (lazy TorrServer
@@ -477,6 +487,18 @@ fun PlayerScreen(
                 viewModel.saveProgress(item.id, pos, duration())
             }
             pendingSeekMs = pos.coerceAtLeast(0L)
+            // Carry over the user's audio/subtitle track choice to the new
+            // source when the new player exposes a matching track.
+            val activeExo = exoSession
+            val activeVlc = vlcSession
+            pendingAudioTrackIndex =
+                activeExo?.getCurrentAudioTrackIndex()?.takeIf { it >= 0 }
+                    ?: activeVlc?.getCurrentAudioTrackIndex()?.takeIf { it >= 0 }
+                    ?: -1
+            pendingSubtitleTrackIndex =
+                activeExo?.getCurrentSubtitleTrackIndex()?.takeIf { it >= 0 }
+                    ?: activeVlc?.getCurrentSubtitleTrackIndex()?.takeIf { it >= 0 }
+                    ?: -1
             playbackError = ""
             isBuffering = true
             streamStalledSince = 0L
@@ -506,9 +528,14 @@ fun PlayerScreen(
         releaseSessions()
         val resumeMs = pendingSeekMs
         if (resumeMs > 0L) lastPositionMs = resumeMs
+        val carryAudio = pendingAudioTrackIndex
+        val carrySubtitle = pendingSubtitleTrackIndex
+        pendingAudioTrackIndex = -1
+        pendingSubtitleTrackIndex = -1
 
         // Determine 10-bit / HDR10 content flag
         val tenBit = isTenBitContent(streamUrl, item.fileName)
+        val subtitleTracks = if (streamSubtitles.isNotEmpty()) streamSubtitles else null
 
         var exoAttempt: ExoPlayerSession? = null
         var vlcAttempt: VlcPlaybackSession? = null
@@ -532,12 +559,25 @@ fun PlayerScreen(
                     if (!tryFallback(errorMsg)) playbackError = errorMsg
                 }
             }
-            s.onTracksChanged = { audioNames, _ ->
+            var exoAudioRestored = carryAudio < 0
+            var exoSubtitleRestored = carrySubtitle < 0
+            s.onTracksChanged = { audioNames, subtitleNames ->
                 audioOptions = audioNames
+                if (!exoAudioRestored && audioNames.isNotEmpty()) {
+                    exoAudioRestored = true
+                    if (carryAudio in audioNames.indices) s.setAudioTrack(carryAudio)
+                }
+                if (!exoSubtitleRestored && subtitleNames.isNotEmpty()) {
+                    exoSubtitleRestored = true
+                    if (carrySubtitle in subtitleNames.indices) {
+                        s.setSubtitleTrack(carrySubtitle)
+                    }
+                }
             }
             s.prepare(
                 streamUrl,
                 if (streamHeaders.isNotEmpty()) streamHeaders else null,
+                subtitles = subtitleTracks,
                 mimeType = streamMime
             )
             if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
@@ -563,10 +603,27 @@ fun PlayerScreen(
                         if (!tryFallback(errorMsg)) playbackError = errorMsg
                     }
                 }
-                s.onTracksChanged = { audioNames, _ ->
+                var vlcAudioRestored = carryAudio < 0
+                var vlcSubtitleRestored = carrySubtitle < 0
+                s.onTracksChanged = { audioNames, subtitleNames ->
                     audioOptions = audioNames
+                    if (!vlcAudioRestored && audioNames.isNotEmpty()) {
+                        vlcAudioRestored = true
+                        if (carryAudio in audioNames.indices) s.setAudioTrack(carryAudio)
+                    }
+                    if (!vlcSubtitleRestored && subtitleNames.isNotEmpty()) {
+                        vlcSubtitleRestored = true
+                        if (carrySubtitle in subtitleNames.indices) {
+                            s.setSubtitleTrack(carrySubtitle)
+                        }
+                    }
                 }
-                s.prepare(streamUrl, tenBit = tenBit, headers = if (streamHeaders.isNotEmpty()) streamHeaders else null)
+                s.prepare(
+                    streamUrl,
+                    tenBit = tenBit,
+                    headers = if (streamHeaders.isNotEmpty()) streamHeaders else null,
+                    subtitles = subtitleTracks
+                )
                 if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
                 s.play()
                 vlcAttempt = s
@@ -654,13 +711,12 @@ fun PlayerScreen(
                         }
                     } else if (active.isPlaying() && pos == 0L) {
                         if (++exoStuckTicks >= 4) {
+                            val carryAudio = active.getCurrentAudioTrackIndex()
+                            val carrySubtitle = active.getCurrentSubtitleTrackIndex()
                             exoSession?.let { ActivePlayerRegistry.release(it, instanceToken); it.release() }
                             exoSession = null
-                            // Retry with VLC: the LaunchedEffect above re-runs when
-                            // exoSession becomes null? No - it only triggers on
-                            // exoSession reference change. Force a re-prepare by
-                            // clearing and re-setting streamUrl dependency is complex;
-                            // instead directly attempt VLC here.
+                            // Retry with VLC on the same source, preserving the
+                            // current audio/subtitle track selection.
                             try {
                                 val s = VlcPlaybackSession(context, vlcTextureView,
                                     allowTenBitHw = isTenBitContent(streamUrl, item.fileName))
@@ -672,9 +728,30 @@ fun PlayerScreen(
                                         if (!tryFallback(errorMsg)) playbackError = errorMsg
                                     }
                                 }
+                                var vlcAudioRestored = carryAudio < 0
+                                var vlcSubtitleRestored = carrySubtitle < 0
+                                s.onTracksChanged = { audioNames, subtitleNames ->
+                                    audioOptions = audioNames
+                                    if (!vlcAudioRestored && audioNames.isNotEmpty()) {
+                                        vlcAudioRestored = true
+                                        if (carryAudio in audioNames.indices) {
+                                            s.setAudioTrack(carryAudio)
+                                        }
+                                    }
+                                    if (!vlcSubtitleRestored && subtitleNames.isNotEmpty()) {
+                                        vlcSubtitleRestored = true
+                                        if (carrySubtitle in subtitleNames.indices) {
+                                            s.setSubtitleTrack(carrySubtitle)
+                                        }
+                                    }
+                                }
                                 val pos = lastPositionMs
-                                s.prepare(streamUrl, tenBit = isTenBitContent(streamUrl, item.fileName),
-                                    headers = if (streamHeaders.isNotEmpty()) streamHeaders else null)
+                                s.prepare(
+                                    streamUrl,
+                                    tenBit = isTenBitContent(streamUrl, item.fileName),
+                                    headers = if (streamHeaders.isNotEmpty()) streamHeaders else null,
+                                    subtitles = if (streamSubtitles.isNotEmpty()) streamSubtitles else null
+                                )
                                 if (pos > 0L) s.seekTo(pos, whenReady = true)
                                 s.play()
                                 vlcSession = s
