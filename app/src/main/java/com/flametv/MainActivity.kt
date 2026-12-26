@@ -21,17 +21,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DialogProperties
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.onDispose
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -155,7 +152,7 @@ private fun FlameTvApp() {
     val lifecycleOwner = LocalLifecycleOwner.current
     var resumeTick by remember { mutableStateOf(0) }
     var canInstall by remember { mutableStateOf(UpdateChecker.canInstall(serverContext)) }
-    DisposableEffect(lifecycleOwner, serverContext) {
+    LaunchedEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 resumeTick++
@@ -164,9 +161,6 @@ private fun FlameTvApp() {
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
     }
 
     LaunchedEffect(Unit) {
@@ -402,7 +396,6 @@ private fun FlameTvApp() {
         ?.let { release ->
             AlertDialog(
                 onDismissRequest = { dismissedUpdateTag = release.tagName },
-                properties = DialogProperties(dismissableOnBackKeyPress = !release.fromLanMirror),
                 title = { Text("FlameTV ${release.tagName} is available") },
                 text = {
                     Column {

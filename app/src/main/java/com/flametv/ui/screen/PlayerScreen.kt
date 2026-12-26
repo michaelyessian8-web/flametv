@@ -344,23 +344,6 @@ fun PlayerScreen(
     // External players detected on this device (Kodi, VLC app, etc.)
     var externalPlayersAvailable by remember(item.id) { mutableStateOf(emptyList<ExternalVideoPlayer>()) }
 
-    // Observe remote-control commands from the phone (sent via UDP).
-    val remoteCtl by viewModel.remoteCtl.collectAsState()
-    LaunchedEffect(remoteCtl) {
-        val ctl = remoteCtl ?: return@LaunchedEffect
-        when (ctl.op) {
-            "play", "pause" -> togglePlay()
-            "seek" -> {
-                val targetPos = ctl.ms.coerceAtLeast(0L)
-                seekTo(targetPos)
-            }
-            "stop" -> {
-                exoSession?.pause()
-                vlcSession?.pause()
-            }
-        }
-    }
-
     /** The session currently active (ExoPlayer preferred, else VLC). */
     val activeSession: Any? = exoSession ?: vlcSession
     val currentPosition: () -> Long = { exoSession?.getCurrentPosition() ?: vlcSession?.getCurrentPosition() ?: 0L }
@@ -378,6 +361,35 @@ fun PlayerScreen(
         val d = duration()
         exoSession?.seekTo(ms.coerceIn(0, d.coerceAtLeast(0)))
         vlcSession?.seekTo(ms.coerceIn(0, d.coerceAtLeast(0)))
+    }
+    val releaseSessions = {
+        vlcSession?.let {
+            ActivePlayerRegistry.release(it, instanceToken)
+            it.release()
+        }
+        vlcSession = null
+        exoSession?.let {
+            ActivePlayerRegistry.release(it, instanceToken)
+            it.release()
+        }
+        exoSession = null
+    }
+
+    // Observe remote-control commands from the phone (sent via UDP).
+    val remoteCtl by viewModel.remoteCtl.collectAsState()
+    LaunchedEffect(remoteCtl) {
+        val ctl = remoteCtl ?: return@LaunchedEffect
+        when (ctl.op) {
+            "play", "pause" -> togglePlay()
+            "seek" -> {
+                val targetPos = ctl.ms.coerceAtLeast(0L)
+                seekTo(targetPos)
+            }
+            "stop" -> {
+                exoSession?.pause()
+                vlcSession?.pause()
+            }
+        }
     }
 
     // Stream URL: offline-first on the phone, falls back to server URL on TVs.
@@ -439,7 +451,7 @@ fun PlayerScreen(
                 s.onTracksChanged = { audioNames, _ ->
                     audioOptions = audioNames
                 }
-                s.prepare(streamUrl, tenBit = tenBit)
+                s.prepare(streamUrl, tenBit = tenBit, headers = if (streamHeaders.isNotEmpty()) streamHeaders else null)
                 s.play()
                 vlcAttempt = s
             } catch (e: Exception) {
@@ -464,19 +476,6 @@ fun PlayerScreen(
                     " Try converting it to H.264/AAC."
             }
         }
-    }
-
-    val releaseSessions = {
-        vlcSession?.let {
-            ActivePlayerRegistry.release(it, instanceToken)
-            it.release()
-        }
-        vlcSession = null
-        exoSession?.let {
-            ActivePlayerRegistry.release(it, instanceToken)
-            it.release()
-        }
-        exoSession = null
     }
 
     // Release sessions when this screen is disposed.
@@ -532,7 +531,8 @@ fun PlayerScreen(
                                     lastPositionMs = currentMs
                                 }
                                 s.onError = { playbackError = it }
-                                s.prepare(streamUrl, tenBit = isTenBitContent(streamUrl, item.fileName))
+                                s.prepare(streamUrl, tenBit = isTenBitContent(streamUrl, item.fileName),
+                                    headers = if (streamHeaders.isNotEmpty()) streamHeaders else null)
                                 s.play()
                                 vlcSession = s
                                 ActivePlayerRegistry.claim(s, instanceToken)

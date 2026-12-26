@@ -82,8 +82,11 @@ class VlcPlaybackSession(
      *
      * @param tenBit When true, uses 10-bit / HDR10 LibVLC options (hardware
      *   HEVC Main10 / AV1 / VP9 decoding + HDR passthrough).
+     * @param headers Extra HTTP request headers (Referer, User-Agent,
+     *   Authorization, Cookie from /api/resolve). Supported headers are
+     *   applied as LibVLC media options; unknown headers are logged.
      */
-    fun prepare(mediaUrl: String, tenBit: Boolean = false) {
+    fun prepare(mediaUrl: String, tenBit: Boolean = false, headers: Map<String, String>? = null) {
         release()
         try {
             currentUrl = mediaUrl
@@ -92,6 +95,21 @@ class VlcPlaybackSession(
             mediaPlayer = MediaPlayer(libVLC!!)
 
             val media = Media(libVLC!!, Uri.parse(mediaUrl))
+            // Apply HTTP headers as LibVLC media options so external
+            // https:// streams (e.g. from /api/resolve) authenticate.
+            headers?.filter { it.value.isNotEmpty() }?.forEach { (name, value) ->
+                val option = when (name.lowercase()) {
+                    "user-agent" -> ":http-user-agent=$value"
+                    "referer" -> ":http-referrer=$value"
+                    "cookie" -> ":http-cookie=$value"
+                    else -> null // LibVLC has no generic header option; skip
+                }
+                if (option != null) {
+                    media.addOption(option)
+                } else {
+                    Log.w(TAG, "Skipping unsupported HTTP header for VLC: $name")
+                }
+            }
             mediaPlayer!!.media = media
             media.release()
 
