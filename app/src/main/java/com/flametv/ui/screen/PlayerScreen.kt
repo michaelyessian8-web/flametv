@@ -84,6 +84,9 @@ private const val INTRO_MIN_SKIP_MS = 90_000L
 /** Show the Up Next card this close to the end (closing credits). */
 private const val CREDITS_WINDOW_MS = 120_000L
 
+/** Stall timeout before auto-fallback to the next source candidate. */
+private const val STALL_TIMEOUT_MS = 8_000L
+
 /** YouTube red accent for the player controls. */
 private val YouTubeRed = Color(0xFFFF0000)
 private val YouTubeRedDim = Color(0xFFCC0000)
@@ -259,6 +262,7 @@ fun PlayerScreen(
     val context = LocalContext.current
     val all by viewModel.allItems.collectAsState()
     val streamState by viewModel.streamStatus.collectAsState()
+    val streamMessage by viewModel.streamMessage.collectAsState()
     val transient = itemOverride != null
     val item = itemOverride ?: remember(all, itemId) { all.firstOrNull { it.id == itemId } }
 
@@ -298,6 +302,18 @@ fun PlayerScreen(
     var controlsTick by remember(item.id) { mutableLongStateOf(0L) }
     var gestureLabel by remember { mutableStateOf("") }
     var gestureFraction by remember { mutableFloatStateOf(-1f) }
+
+    // Surface a source-resolution failure (e.g. a dead magnet/fallback ran
+    // out) once this player has seen a clean (blank) message state.
+    var sawBlankMessage by remember(item.id) { mutableStateOf(streamMessage.isBlank()) }
+    LaunchedEffect(streamMessage) {
+        if (streamMessage.isBlank()) {
+            sawBlankMessage = true
+        } else if (sawBlankMessage) {
+            playbackError = streamMessage
+            isBuffering = false
+        }
+    }
 
     fun pokeControls() {
         controlsVisible = true
@@ -469,13 +485,25 @@ fun PlayerScreen(
         }
     }
 
+    /** Auto-fallback: move to the next untried candidate (never loops).
+     *  Returns false when every candidate has been tried. */
+    val tryFallback: (String?) -> Boolean = { reason ->
+        val next = viewModel.nextFallbackCandidate()
+        if (next != null) {
+            if (!reason.isNullOrBlank()) hint = reason
+            switchTo(next)
+            true
+        } else {
+            false
+        }
+    }
+
     // Create/recreate session when streamUrl changes or first time.
     // Auto-select: try ExoPlayer first, fall back to VLC if Exo cannot prepare.
     LaunchedEffect(streamUrl, startFromBeginning, streamHeaders, streamMime) {
         playbackError = ""
         // Release any previous session first
         releaseSessions()
-        val preparedUrl = streamUrl
         val resumeMs = pendingSeekMs
         if (resumeMs > 0L) lastPositionMs = resumeMs
 
@@ -497,18 +525,11 @@ fun PlayerScreen(
             }
             s.onStateChanged = { _ -> }
             s.onError = { errorMsg ->
-                playbackError = errorMsg
-                // Internet /play torrents: a player error means this
-                // torrent is dead, so jump to the next candidate instead
-                // of leaving a black screen. The URL guard keeps a late
-                // error from the previous candidate from double-advancing.
-                val current = viewModel.streamPlayback.value
-                if (current?.isInternet == true &&
-                    current?.url == preparedUrl &&
-                    current?.url?.contains("/play/") == true &&
-                    viewModel.hasRemainingStreamFallbacks()
-                ) {
-                    viewModel.advanceStreamCandidate()
+                // A player error means this source is dead: jump to the next
+                // untried candidate. The session-identity guard ignores late
+                // errors from a source that was already switched away from.
+                if (exoAttempt === s || exoSession === s) {
+                    if (!tryFallback(errorMsg)) playbackError = errorMsg
                 }
             }
             s.onTracksChanged = { audioNames, _ ->
@@ -537,7 +558,11 @@ fun PlayerScreen(
                     if (healthyTicks >= 5) { healthyTicks = 0; autoRetryCount = 0 }
                 }
                 s.onStateChanged = { _ -> }
-                s.onError = { errorMsg -> playbackError = errorMsg }
+                s.onError = { errorMsg ->
+                    if (vlcAttempt === s || vlcSession === s) {
+                        if (!tryFallback(errorMsg)) playbackError = errorMsg
+                    }
+                }
                 s.onTracksChanged = { audioNames, _ ->
                     audioOptions = audioNames
                 }
@@ -552,31 +577,25 @@ fun PlayerScreen(
         }
 
         // 3) Claim whichever player prepared successfully
+        val exo = exoAttempt
+        val vlc = vlcAttempt
         when {
-            exoAttempt != null -> {
-                ActivePlayerRegistry.claim(exoAttempt, instanceToken)
-                exoSession = exoAttempt
+            exo != null -> {
+                ActivePlayerRegistry.claim(exo, instanceToken)
+                exoSession = exo
+                exoAttempt = null
             }
-            vlcAttempt != null -> {
-                ActivePlayerRegistry.claim(vlcAttempt, instanceToken)
-                vlcSession = vlcAttempt
+            vlc != null -> {
+                ActivePlayerRegistry.claim(vlc, instanceToken)
+                vlcSession = vlc
+                vlcAttempt = null
             }
             else -> {
-                playbackError = "No available player supports this video." +
+                val errorText = "No available player supports this video." +
                     (lastError?.let { ": $it" } ?: "") +
                     " Try converting it to H.264/AAC."
+                if (!tryFallback(errorText)) playbackError = errorText
             }
-        }
-        // Neither player could prepare the URL (and it is a torrent/play
-        // URL with more sources): move to the next candidate now.
-        val current = viewModel.streamPlayback.value
-        if (exoAttempt == null && vlcAttempt == null &&
-            current?.isInternet == true &&
-            current?.url == streamUrl &&
-            current?.url?.contains("/play/") == true &&
-            viewModel.hasRemainingStreamFallbacks()
-        ) {
-            viewModel.advanceStreamCandidate()
         }
     }
 
@@ -607,19 +626,18 @@ fun PlayerScreen(
         while (true) {
             kotlinx.coroutines.delay(1_000)
             val active = activeSession
-            // Internet torrent stalled with zero bytes: dead torrent - the
-            // addon's /play holds the response open without data. Advance
-            // to the next candidate after ~8s instead of an endless spinner.
+            // Source stalled at zero progress (dead torrent / unresponsive
+            // URL): advance to the next untried candidate after the timeout.
             if (active != null &&
-                viewModel.streamPlayback.value?.isInternet == true &&
+                viewModel.streamStatus.value == null &&
                 viewModel.hasRemainingStreamFallbacks() &&
                 currentPosition() <= 0L && !isPlaying()
             ) {
                 if (streamStalledSince == 0L) {
                     streamStalledSince = System.currentTimeMillis()
-                } else if (System.currentTimeMillis() - streamStalledSince > 8_000L) {
-                    streamStalledSince = System.currentTimeMillis()
-                    viewModel.advanceStreamCandidate()
+                } else if (System.currentTimeMillis() - streamStalledSince > STALL_TIMEOUT_MS) {
+                    streamStalledSince = 0L
+                    tryFallback("Source stalled — trying next source")
                 }
             } else {
                 streamStalledSince = 0L
@@ -649,7 +667,11 @@ fun PlayerScreen(
                                 s.onPositionChanged = { currentMs, _ ->
                                     lastPositionMs = currentMs
                                 }
-                                s.onError = { playbackError = it }
+                                s.onError = { errorMsg ->
+                                    if (vlcSession === s) {
+                                        if (!tryFallback(errorMsg)) playbackError = errorMsg
+                                    }
+                                }
                                 val pos = lastPositionMs
                                 s.prepare(streamUrl, tenBit = isTenBitContent(streamUrl, item.fileName),
                                     headers = if (streamHeaders.isNotEmpty()) streamHeaders else null)
@@ -658,7 +680,8 @@ fun PlayerScreen(
                                 vlcSession = s
                                 ActivePlayerRegistry.claim(s, instanceToken)
                             } catch (e: Exception) {
-                                playbackError = "ExoPlayer and VLC both failed: ${e.message}"
+                                val message = "ExoPlayer and VLC both failed: ${e.message}"
+                                if (!tryFallback(message)) playbackError = message
                             }
                         }
                     } else {
