@@ -128,6 +128,12 @@ fun DiscoverScreen(
             onOpenStream()
         }
     }
+    val streamPlayback by viewModel.streamPlayback.collectAsState()
+    LaunchedEffect(streamPlayback?.url) {
+        if (!streamPlayback?.url.isNullOrBlank()) {
+            onOpenStream()
+        }
+    }
     LaunchedEffect(stream?.ready, stream?.id, stream?.path) {
         val ready = stream
         if (ready?.ready == true && !ready.path.isNullOrBlank()) {

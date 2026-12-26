@@ -277,13 +277,16 @@ object UpdateChecker {
      * atomically renames into place - a tampered, truncated or
      * poisoned-cache APK is never installed. A cached file is only
      * reused when it matches the expected digest.
+     * Method-level serialization via a private lock keeps concurrent
+     * launch/resume predownload and user-triggered installs from racing.
      */
+    private val _downloadLock = Any()
     fun downloadApk(
         context: Context,
         release: ReleaseInfo,
         lanBaseUrls: List<String> = emptyList(),
         onProgress: (Float) -> Unit
-    ): File {
+    ): File = synchronized(_downloadLock) {
         // Blank apkUrl = discovered via the LAN manifest (no GitHub URL
         // known); the LAN mirror candidates below are then the only
         // sources, still fully verified (manifest SHA-256 + signer).
@@ -297,7 +300,9 @@ object UpdateChecker {
         val outFile = File(dir, safeName)
         if (outFile.exists() && outFile.length() > 0) {
             val expected = release.sha256
-            if (expected == null || sha256Hex(outFile).equals(expected, ignoreCase = true)) {
+            val digestOk = expected == null || sha256Hex(outFile).equals(expected, ignoreCase = true)
+            val lanOk = !release.fromLanMirror || lanApkMatchesRelease(context, outFile, release)
+            if (digestOk && lanOk) {
                 onProgress(1f)
                 return outFile
             }
@@ -326,7 +331,8 @@ object UpdateChecker {
                     check(actualSha.equals(expected, ignoreCase = true)) {
                         "Update checksum mismatch - refusing to install"
                     }
-                } else if (isLan) {
+                }
+                if (isLan) {
                     // Our releases publish no digest, and the LAN mirror
                     // is built by a different CI run than the release
                     // asset, so it is never byte-identical (size/hash
@@ -334,14 +340,10 @@ object UpdateChecker {
                     // GitHub path). Accept it only when it is provably
                     // the same build: signed by the same key as the
                     // installed app and versionName equal to the tag.
-                    check(hasMatchingSigner(context, tmpFile)) {
-                        "LAN update signer mismatch - refusing to install"
+                    check(lanApkMatchesRelease(context, tmpFile, release)) {
+                        "LAN update signer/version mismatch - refusing to install"
                     }
-                    val v = apkVersionName(context, tmpFile)
-                    check(v != null && v.equals(release.tagName.removePrefix("v"), ignoreCase = true)) {
-                        "LAN update version mismatch - refusing to install"
-                    }
-                } else {
+                } else if (expected == null) {
                     check(release.apkSize <= 0 || bytes == release.apkSize) {
                         "Update size mismatch - incomplete download, refusing to install"
                     }
@@ -379,6 +381,15 @@ object UpdateChecker {
         } catch (e: Exception) {
             null
         }
+    }
+
+    /** LAN copies must be signed by the installed app's key and carry the
+     *  requested release version (the manifest hash/size may be from a
+     *  different CI run, so identity is signer + versionName). */
+    private fun lanApkMatchesRelease(context: Context, apk: File, release: ReleaseInfo): Boolean {
+        if (!hasMatchingSigner(context, apk)) return false
+        val v = apkVersionName(context, apk) ?: return false
+        return v.equals(release.tagName.removePrefix("v"), ignoreCase = true)
     }
 
     /**

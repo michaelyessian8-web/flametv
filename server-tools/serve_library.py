@@ -1367,6 +1367,51 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             if self._require_auth():
                 self._proxy_log(False)
             return
+        if self.path.split("?", 1)[0].rstrip("/") == "/api/resolve":
+            if self._require_auth():
+                qp = self._query_params()
+                media_type = (qp.get("mediaType") or ["movie"])[0].lower()
+                imdb_id = (qp.get("imdbId") or [""])[0].strip()
+                season = (qp.get("season") or [""])[0].strip()
+                episode = (qp.get("episode") or [""])[0].strip()
+                if not imdb_id:
+                    _title = (qp.get("title") or [""])[0].strip()
+                    if _title:
+                        try:
+                            import urllib.request as _ur, urllib.parse as _up
+                            _ctype = "series" if media_type in ("tv", "series") else "movie"
+                            _c_url = f"https://v3-cinemeta.strem.io/catalog/{_ctype}/top/search={_up.quote(_title)}.json"
+                            with _ur.urlopen(_c_url, timeout=10) as _cr:
+                                _metas = (json.loads(_cr.read().decode("utf-8", errors="replace")).get("metas") or [])
+                            if _metas:
+                                imdb_id = str(_metas[0].get("imdb_id") or _metas[0].get("id") or "").strip()
+                        except Exception:
+                            pass
+                if not imdb_id:
+                    self._send_json({"error": "missing imdbId"}, 400)
+                else:
+                    if media_type in ("tv", "series") and season and episode:
+                        stremio_path = f"/stream/series/{imdb_id}:{season}:{episode}.json"
+                    else:
+                        stremio_path = f"/stream/movie/{imdb_id}.json"
+                    addon_base = os.environ.get("FLAMETV_ADDON_URL", "http://127.0.0.1:7000").rstrip("/")
+                    try:
+                        import urllib.request as _ur
+                        with _ur.urlopen(addon_base + stremio_path, timeout=15) as _resp:
+                            _data = json.loads(_resp.read().decode("utf-8", errors="replace"))
+                        _streams_list = _data.get("streams") or []
+                        if not _streams_list:
+                            self._send_json({"error": "no stream found"}, 404)
+                        else:
+                            _first = _streams_list[0]
+                            self._send_json({
+                                "streamUrl": _first.get("url", "").replace("http://127.0.0.1:7000", f"http://{(self.headers.get('Host') or '192.168.50.1').split(':')[0]}:7000"),
+                                "provider": _first.get("name", "multi-torrserver"),
+                                "quality": _first.get("title", ""),
+                            })
+                    except Exception as error:  # noqa: BLE001
+                        self._send_json({"error": str(error)}, 502)
+            return
         if self.path.split("?", 1)[0].rstrip("/") == "/library/torrents":
             if self._require_auth():
                 if _streams is None:

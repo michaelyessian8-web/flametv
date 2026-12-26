@@ -970,6 +970,26 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 val saved = preferences.settings.first()
                 checkForUpdates()
                 val needsDiscovery = saved.serverUrl.isBlank() || saved.username.isBlank()
+                val libraryBases = listOf(
+                    FlameServer.DEBIAN_HOTSPOT_BASE,
+                    FlameServer.LIBRARY_BASE,
+                )
+                // Point straight at this Debian library machine: a saved URL
+                // on another host (stale IP or the phone's direct/LAN link)
+                // must not keep winning when the library host answers.
+                if (!needsDiscovery && saved.serverUrl.trimEnd('/') !in libraryBases) {
+                    for (probe in libraryBases) {
+                        val trial = saved.copy(serverUrl = probe)
+                        val result = runCatching {
+                            performSync(trial, mirrorForHosting = false, persist = false)
+                        }
+                        if (result.isSuccess && result.getOrDefault(0) > 0) {
+                            preferences.save(trial, mirrorForHosting = false)
+                            _syncStatus.value = "Connected via $probe"
+                            return@launch
+                        }
+                    }
+                }
                 var savedFailure: String? = null
                 if (!needsDiscovery) {
                     savedFailure = try {
@@ -1020,16 +1040,17 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         if (ok) return@launch
                     }
                 }
-                // Direct fallbacks (no mDNS needed): the prewired unified
-                // server bases - direct link (192.168.49.1:8000), the
-                // phone's home-LAN address (192.168.254.211:8000) - plus
-                // the saved host on the canonical port. Nothing to type.
+                // Direct fallbacks (no mDNS needed): the Debian library host
+                // straight away - hotspot AP (192.168.50.1:8000) then LAN
+                // address (192.168.12.209:8000) - before the phone's bases
+                // (direct link 192.168.49.1 / home LAN 192.168.254.211),
+                // plus the saved host on the canonical port. Nothing to type.
                 val savedHost = runCatching { java.net.URI(saved.serverUrl).host }.getOrNull()
                 val probes = buildList {
-                    add(FlameServer.DIRECT_BASE)
-                    add(FlameServer.LAN_BASE)
                     add(FlameServer.DEBIAN_HOTSPOT_BASE) // Debian hotspot (ap0)
                     add(FlameServer.LIBRARY_BASE) // Debian LAN library host (full folder)
+                    add(FlameServer.DIRECT_BASE)
+                    add(FlameServer.LAN_BASE)
                     add(FlameServer.LOOPBACK_BASE) // loopback probe: server may only bind 127.0.0.1:8000
                     // Site-local addresses the device actually sees:
                     // the server may be bound to any of them (e.g. a
@@ -1092,9 +1113,21 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 // (e.g. the Termux fallback server on port 8000): sync as saved.
                 runCatching { performSync(saved, mirrorForHosting = false) }
                     .onFailure { _syncStatus.value = "Sync failed: ${it.message}" }
+                // Auto-predownload any newer LAN-mirror release in the
+                // background so the user can install on open.
+                maybePredownloadUpdate()
             } finally {
                 _isSyncing.value = false
             }
+        }
+    }
+
+    /** Auto-download any newer LAN-mirror release in the background so the
+     *  user can install immediately on open. Called from autoSetupAndSync
+     *  and from checkForUpdates. */
+    private fun maybePredownloadUpdate() {
+        viewModelScope.launch(Dispatchers.IO) {
+            predownloadUpdate()
         }
     }
 
@@ -1137,6 +1170,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 if (info != null && UpdateChecker.isNewer(info.tagName, current)) {
                     _latestRelease.value = info
                     _updateStatus.value = "Update ${info.tagName} is available."
+                    // Predownload the LAN-mirror APK in the background so it
+                    // is ready to install with one tap (no re-download wait).
+                    if (info.fromLanMirror) predownloadUpdate()
                 } else if (force) {
                     _updateStatus.value = "FlameTV is up to date (installed version $current)."
                 }
@@ -1214,6 +1250,58 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: Exception) {
                 _updateProgress.value = null
                 _updateStatus.value = "Update download failed: ${e.message}"
+            }
+        }
+    }
+
+    /** Background predownload of a newer LAN-mirror release: fetches the
+     *  LAN mirror manifest itself (so it does not depend on a prior
+     *  checkForUpdates call having completed), downloads the APK into
+     *  cache so the user can install it immediately with one tap, and
+     *  publishes _latestRelease so the update dialog shows. Runs only
+     *  when a newer mirror release exists, nothing is already
+     *  downloading, and the device can install packages. Safe to call
+     *  from every launch/resume. */
+    fun predownloadUpdate() {
+        val app = getApplication<Application>()
+        if (!UpdateChecker.canInstall(app)) return
+        if (_updateProgress.value != null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: ""
+            val savedUrl = runCatching { preferences.settings.first().serverUrl }
+                .getOrDefault("")
+            val lanBases = buildList {
+                if (savedUrl.isNotBlank()) add(savedUrl)
+                addAll(FlameServer.PREWIRED_BASES)
+            }.distinct()
+            val info = UpdateChecker.fetchLanRelease(lanBases) ?: return@launch
+            if (!UpdateChecker.isNewer(info.tagName, current)) return@launch
+            _latestRelease.value = info
+            _updateStatus.value = "Update ${info.tagName} is available."
+            _updateProgress.value = 0f
+            try {
+                val apk = UpdateChecker.downloadApk(app, info, lanBases) { p ->
+                    _updateProgress.value = p
+                }
+                _updateProgress.value = null
+                if (!UpdateChecker.hasMatchingSigner(app, apk)) {
+                    _updateNeedsReinstall.value = true
+                    _updateStatus.value =
+                        "Downloaded ${info.tagName} - one-time signer switch, see Server Setup."
+                    return@launch
+                }
+                if (DeviceRole.canManageDownloads(app)) {
+                    runCatching {
+                        val mirror = mirrorApkFile()
+                        if (mirror.parentFile?.isDirectory == true) {
+                            apk.copyTo(mirror, overwrite = true)
+                        }
+                    }
+                }
+                _updateStatus.value = "Downloaded ${info.tagName} - tap Install to update."
+            } catch (e: Exception) {
+                _updateProgress.value = null
+                _updateStatus.value = "Update predownload failed: ${e.message}"
             }
         }
     }

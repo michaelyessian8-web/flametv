@@ -144,6 +144,7 @@ def query_fast_sources(stream_type, media_id):
         ("TorrentsDB", TORRENTSDB_URL),
     )}
     results = []
+    collected = set()
     with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
         futures = {
             pool.submit(
@@ -156,6 +157,7 @@ def query_fast_sources(stream_type, media_id):
         deadline = time.time() + SOURCE_TIMEOUT + 2
         try:
             for fut in as_completed(futures, timeout=max(0.1, deadline - time.time())):
+                collected.add(fut)
                 name = futures[fut]
                 try:
                     results.append((name, fut.result()))
@@ -166,7 +168,7 @@ def query_fast_sources(stream_type, media_id):
             print("fast sources hit deadline: %r" % (exc,), flush=True)
             # One slow source must never block the others.
             for fut, name in futures.items():
-                if fut.done():
+                if fut.done() and fut not in collected:
                     try:
                         results.append((name, fut.result()))
                     except Exception:
