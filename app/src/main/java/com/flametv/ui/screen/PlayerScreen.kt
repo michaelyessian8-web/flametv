@@ -498,12 +498,12 @@ fun PlayerScreen(
         }
     }
 
-    // Watchdog: sample the playhead every 2s; ~10s of healthy playback resets
+    // Watchdog: sample the playhead every 1s; ~4s of healthy playback resets
     // the auto-retry budget. If ExoPlayer is "playing" but making no progress
-    // for ~10s (silent decode failure), release it and fall back to VLC.
+    // for ~4s (silent decode failure), release it and fall back to VLC.
     LaunchedEffect(exoSession) {
         while (true) {
-            kotlinx.coroutines.delay(2_000)
+            kotlinx.coroutines.delay(1_000)
             val active = activeSession
             when (active) {
                 is ExoPlayerSession -> {
@@ -511,12 +511,12 @@ fun PlayerScreen(
                     if (active.isPlaying() && pos > 0L) {
                         lastPositionMs = pos
                         exoStuckTicks = 0
-                        if (++healthyTicks >= 5) {
+                        if (++healthyTicks >= 4) {
                             healthyTicks = 0
                             autoRetryCount = 0
                         }
                     } else if (active.isPlaying() && pos == 0L) {
-                        if (++exoStuckTicks >= 5) {
+                        if (++exoStuckTicks >= 4) {
                             exoSession?.let { ActivePlayerRegistry.release(it, instanceToken); it.release() }
                             exoSession = null
                             // Retry with VLC: the LaunchedEffect above re-runs when

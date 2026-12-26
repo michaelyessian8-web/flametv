@@ -858,7 +858,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 while (isActive && status.id.isNotBlank() &&
                     !status.ready && !status.failed && !status.finished
                 ) {
-                    delay(1_500)
+                    delay(500)
                     status = StreamClient.status(settings, status.id)
                     _streamStatus.value = status
                 }
