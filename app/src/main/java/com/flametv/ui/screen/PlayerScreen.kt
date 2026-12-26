@@ -656,16 +656,17 @@ fun PlayerScreen(
         }
     }
 
-    // Release sessions when this screen is disposed.
-    DisposableEffect(exoSession, vlcSession) {
-        val exo = exoSession
-        val vlc = vlcSession
+    // Pause on background and release sessions when this screen is disposed.
+    // Keyed on activity only: keying on exoSession/vlcSession ran onDispose
+    // (releaseSessions) on every assignment, killing the player ~40ms after
+    // prepare and leaving playback stuck on buffering.
+    DisposableEffect(activity) {
         val lifecycle = (activity as? ComponentActivity)?.lifecycle
         val observer = object : LifecycleEventObserver {
             override fun onStateChanged(source: androidx.lifecycle.LifecycleOwner, event: Lifecycle.Event) {
                 if (event == Lifecycle.Event.ON_STOP) {
-                    exo?.pause()
-                    vlc?.pause()
+                    exoSession?.pause()
+                    vlcSession?.pause()
                 }
             }
         }

@@ -23,6 +23,9 @@ Config (environment or ./.env):
     TORRENTSDb_BASE    default https://torrentsdb.com
     MAX_RESOLUTION     optional cap (e.g. 1080 or 1080p)
     MAX_STREAMS        default 30
+    MAX_TORRENT_SIZE_MB  optional cap on torrent/file size (0 = no cap)
+    MIN_SEEDERS        optional cap on low-seeder torrents (0 = no filter)
+    PREFER_SMALLER     default 1 (rank smaller files first within a resolution)
     ADDON_BIND/PORT    default 0.0.0.0:7000
 """
 
@@ -98,6 +101,21 @@ MAX_STREAMS = int(cfg("MAX_STREAMS", "60") or 60)
 # source can't crowd out the others; the client gets up to
 # PER_SOURCE_LIMIT * (number of configured sources) candidates.
 PER_SOURCE_LIMIT = int(cfg("PER_SOURCE_LIMIT", "5") or 5)
+# Optional torrent-size cap (MB). Candidates with a known parsed size above
+# the cap are dropped; unknown sizes are kept. 0 = no cap.
+try:
+    MAX_TORRENT_SIZE_MB = float(cfg("MAX_TORRENT_SIZE_MB", "0") or 0)
+except ValueError:
+    MAX_TORRENT_SIZE_MB = 0.0
+try:
+    MIN_SEEDERS = int(cfg("MIN_SEEDERS", "0") or 0)
+except ValueError:
+    MIN_SEEDERS = 0
+# Prefer smaller torrents within the same resolution tier so playback starts
+# faster and TorrServer's sliding cache stays small.
+PREFER_SMALLER = cfg("PREFER_SMALLER", "1").strip().lower() not in (
+    "0", "false", "no", "off"
+)
 ADDON_BIND = cfg("ADDON_BIND", "0.0.0.0")
 ADDON_PORT = int(cfg("ADDON_PORT", "7000") or 7000)
 
@@ -304,7 +322,32 @@ def _parse_seeders(text):
     m = re.search(r"(?:seeds?|seeders?)\s*[:=]?\s*(\d+)", text or "", re.I)
     if m:
         return int(m.group(1))
-    return 0
+    return -1  # unknown, not explicitly zero
+
+
+_SIZE_RE = re.compile(
+    r"(?:💾|\b(?:size|file\s*size)\b)?\s*"
+    r"([0-9]+(?:\.[0-9]+)?)\s*(TB|TiB|GB|GiB|MB|MiB|KB|KiB)\b",
+    re.I,
+)
+_SIZE_UNITS = {
+    "tb": 1024 ** 4, "tib": 1024 ** 4,
+    "gb": 1024 ** 3, "gib": 1024 ** 3,
+    "mb": 1024 ** 2, "mib": 1024 ** 2,
+    "kb": 1024, "kib": 1024,
+}
+
+
+def _parse_size(text):
+    """Parse Torrentio/Orion `💾 548.12 MB` style sizes into bytes (0 if absent)."""
+    m = _SIZE_RE.search(text or "")
+    if not m:
+        return 0
+    try:
+        value = float(m.group(1))
+    except ValueError:
+        return 0
+    return int(value * _SIZE_UNITS.get(m.group(2).lower(), 0))
 
 
 _HASH_RE = re.compile(r"btih:([0-9a-fA-F]{40})")
@@ -364,6 +407,7 @@ def _collect(results):
             text = " ".join((name_txt, title_txt, filename))
             res = _parse_resolution(text)
             seeds = _parse_seeders(text)
+            size = _parse_size(text)
             codec = 1 if re.search(r"\b(hevc|h\.?265|x265)\b", text, re.I) else 0
             try:
                 file_idx = int(s.get("fileIdx") or 0)
@@ -374,6 +418,7 @@ def _collect(results):
                 "title": title_txt or name_txt or filename or "Torrent",
                 "filename": filename,
                 "seeders": seeds,
+                "size": size,
                 "res": res,
                 "codec": codec,
                 "fileIdx": file_idx,
@@ -392,11 +437,14 @@ def _collect(results):
                 old["magnet"] = cand["magnet"]
             if not old["filename"] and cand["filename"]:
                 old["filename"] = cand["filename"]
+            if cand["size"] and not old.get("size"):
+                old["size"] = cand["size"]
             if (cand["res"], cand["seeders"], cand["codec"]) > \
                     (old["res"], old["seeders"], old["codec"]):
                 old.update({
                     "title": cand["title"],
                     "seeders": cand["seeders"],
+                    "size": cand["size"] or old.get("size") or 0,
                     "res": cand["res"],
                     "codec": cand["codec"],
                 })
@@ -454,9 +502,29 @@ def build_streams(stream_type, media_id):
 
     if MAX_RES_TIER is not None:
         cands = [c for c in cands if c["res"] <= MAX_RES_TIER]
+    if MAX_TORRENT_SIZE_MB > 0:
+        max_bytes = int(MAX_TORRENT_SIZE_MB * 1024 * 1024)
+        cands = [c for c in cands
+                 if not c.get("size") or c["size"] <= max_bytes]
+    if MIN_SEEDERS > 0:
+        cands = [c for c in cands
+                 if c["seeders"] < 0 or c["seeders"] >= MIN_SEEDERS]
 
-    # Resolution desc -> seeders desc -> HEVC/x265 preference.
-    cands.sort(key=lambda c: (c["res"], c["seeders"], c["codec"]), reverse=True)
+    # Resolution desc -> smaller size first (known sizes before unknown) ->
+    # seeders desc -> HEVC/x265 preference.
+    if PREFER_SMALLER:
+        cands.sort(
+            key=lambda c: (
+                c["res"],
+                -(c.get("size") or 0) if c.get("size") else -10 ** 15,
+                c["seeders"],
+                c["codec"],
+            ),
+            reverse=True,
+        )
+    else:
+        cands.sort(key=lambda c: (c["res"], c["seeders"], c["codec"]),
+                   reverse=True)
     cands = cands[:MAX_STREAMS]
 
     base = _addon_base()
@@ -475,7 +543,7 @@ def build_streams(stream_type, media_id):
         title = c["title"].strip()
         if title:
             title += "\n"
-        title += "👤 %d seeders" % c["seeders"]
+        title += "👤 %d seeders" % max(0, c["seeders"])
         out.append({
             "name": "[%s] %s" % (tag, RES_LABEL.get(c["res"], "Unknown")),
             "title": title,
