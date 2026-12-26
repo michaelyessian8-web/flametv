@@ -1495,12 +1495,12 @@ fun formatWatchTime(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
-/** Movies + ALL episodes per show - every episode of every series is listed
- *  (sorted by title, then season, then episode) instead of collapsing each
- *  show to just its latest/first episode. */
+/** Movies + one representative (first episode) per show - for TV Shows rail / search results.
+ *  Each show appears once in the library rail; click it to see all episodes on the details page. */
 fun groupedShows(items: List<MediaItemEntity>): List<MediaItemEntity> =
-    items.filter { it.isTv }
-        .sortedWith(compareBy({ it.title.lowercase() }, { it.season ?: 0 }, { it.episode ?: 0 }))
+    items.filter { it.isTv }.groupBy { it.showKey }
+        .values.map { group -> group.sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 })).first() }
+        .sortedBy { it.title.lowercase() }
 
 /** One horizontal Discover row: TMDB results plus the media type to queue. */
 data class DiscoverRow(
