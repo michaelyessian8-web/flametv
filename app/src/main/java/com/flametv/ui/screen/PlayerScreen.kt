@@ -610,7 +610,7 @@ fun PlayerScreen(
                 if (healthyTicks >= 5) { healthyTicks = 0; autoRetryCount = 0 }
             }
             s.onStateChanged = { _ -> }
-            s.onError = { errorMsg ->
+            s.onError = l@ { errorMsg ->
                 // A player error means this source is dead: jump to the next
                 // untried candidate. The session-identity guard ignores late
                 // errors from a source that was already switched away from.
@@ -628,7 +628,7 @@ fun PlayerScreen(
                     if (isDecoderErr && vlcSession == null) {
                         if (tryVlcAfterExoError(resumeMs, carryAudio,
                             carrySubtitle)) {
-                            return@onError
+                            return@l
                         }
                     }
                     if (!tryFallback(errorMsg)) playbackError = errorMsg
