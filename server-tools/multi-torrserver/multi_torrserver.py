@@ -594,9 +594,11 @@ def play_proxy(filename):
         urllib.parse.quote(link, safe=""),
         index,
     )
-    headers = {"User-Agent": UA}
-    if request.headers.get("Range"):
-        headers["Range"] = request.headers["Range"]
+    client_range = request.headers.get("Range")
+    # Always request an explicit range from TorrServer: its no-Range full
+    # stream path is much slower (~150-700 KB/s) and deprioritises the first
+    # pieces, while Range playback prioritises the read window (MB/s).
+    headers = {"User-Agent": UA, "Range": client_range or "bytes=0-"}
     try:
         upstream = requests.get(target, headers=headers, stream=True,
                                 timeout=(10, 120))
@@ -606,9 +608,14 @@ def play_proxy(filename):
 
     keep = ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges")
     out_headers = {k: upstream.headers[k] for k in keep if k in upstream.headers}
+    status = upstream.status_code
+    if not client_range and status == 206:
+        # Client asked for the whole file: answer 200 with the full body.
+        status = 200
+        out_headers.pop("Content-Range", None)
     if request.method == "HEAD":
         upstream.close()
-        return Response(b"", status=upstream.status_code, headers=out_headers)
+        return Response(b"", status=status, headers=out_headers)
 
     def gen():
         try:
@@ -618,7 +625,7 @@ def play_proxy(filename):
         finally:
             upstream.close()
 
-    return Response(stream_with_context(gen()), status=upstream.status_code,
+    return Response(stream_with_context(gen()), status=status,
                     headers=out_headers)
 
 

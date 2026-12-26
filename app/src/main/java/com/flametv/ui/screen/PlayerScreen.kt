@@ -85,7 +85,7 @@ private const val INTRO_MIN_SKIP_MS = 90_000L
 private const val CREDITS_WINDOW_MS = 120_000L
 
 /** Stall timeout before auto-fallback to the next source candidate. */
-private const val STALL_TIMEOUT_MS = 8_000L
+private const val STALL_TIMEOUT_MS = 25_000L
 
 /** YouTube red accent for the player controls. */
 private val YouTubeRed = Color(0xFFFF0000)
