@@ -13,8 +13,8 @@ android {
         applicationId = "com.flametv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 112
-        versionName = "1.6.44"
+        versionCode = 113
+        versionName = "1.6.45"
         multiDexEnabled = true
         // TMDB key baked in from the TMDB_API_KEY repo secret (CI) so fresh
         // installs never need it typed in. A key pasted in Server Setup

@@ -438,7 +438,7 @@ fun PlayerScreen(
                 // torrent is dead, so jump to the next candidate instead
                 // of leaving a black screen. The URL guard keeps a late
                 // error from the previous candidate from double-advancing.
-                val current = viewModel.streamPlayback
+                val current = viewModel.streamPlayback.value
                 if (current?.isInternet == true &&
                     current?.url == preparedUrl &&
                     current?.url?.contains("/play/") == true &&
@@ -499,7 +499,7 @@ fun PlayerScreen(
         }
         // Neither player could prepare the URL (and it is a torrent/play
         // URL with more sources): move to the next candidate now.
-        val current = viewModel.streamPlayback
+        val current = viewModel.streamPlayback.value
         if (exoAttempt == null && vlcAttempt == null &&
             current?.isInternet == true &&
             current?.url == streamUrl &&
@@ -540,7 +540,7 @@ fun PlayerScreen(
             // Internet torrent stalled with zero bytes: dead torrent - the
             // addon's /play holds the response open without data. Advance
             // to the next candidate after ~8s instead of an endless spinner.
-            if (viewModel.streamPlayback?.isInternet == true &&
+            if (viewModel.streamPlayback.value?.isInternet == true &&
                 viewModel.hasRemainingStreamFallbacks() &&
                 currentPosition() <= 0L && !isPlaying()
             ) {
