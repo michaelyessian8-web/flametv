@@ -143,7 +143,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     data class StreamSourceOption(
         val index: Int,
         val label: String,
-        val current: Boolean
+        val current: Boolean,
+        val candidate: StreamCandidate? = null
     )
 
     private val _streamSourceOptions = MutableStateFlow<List<StreamSourceOption>>(emptyList())
@@ -151,7 +152,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private fun refreshStreamSourceOptions() {
         _streamSourceOptions.value = internetStreamCandidates.mapIndexed { i, c ->
-            StreamSourceOption(i, c.label.ifBlank { "Source ${i + 1}" }, i == streamCurrentIndex)
+            StreamSourceOption(
+                index = i,
+                label = c.label.ifBlank { "Source ${i + 1}" },
+                current = i == streamCurrentIndex,
+                candidate = c
+            )
         }
     }
 
@@ -953,6 +959,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         } else {
             applyStreamCandidate(candidate)
         }
+    }
+
+    /** User picked a source in the PlayerScreen dropdown (unified overload). */
+    fun selectStreamCandidate(candidate: StreamCandidate) {
+        val index = internetStreamCandidates.indexOfFirst {
+            it === candidate || it == candidate
+        }
+        if (index >= 0) selectStreamCandidate(index)
     }
 
     /**

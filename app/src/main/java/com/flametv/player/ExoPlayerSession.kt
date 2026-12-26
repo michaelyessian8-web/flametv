@@ -5,6 +5,7 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.util.Log
 import android.view.TextureView
+import android.view.View
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -64,6 +65,25 @@ class ExoPlayerSession(
     private var lastVideoWidth = 0
     private var lastVideoHeight = 0
     private var lastPixelRatio = 1f
+    private var pendingSeekMs: Long? = null
+    private var layoutListenerAttached = false
+    private val layoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+        applyAspectFit(right - left, bottom - top)
+    }
+
+    private fun attachLayoutListener() {
+        if (!layoutListenerAttached) {
+            textureView.addOnLayoutChangeListener(layoutListener)
+            layoutListenerAttached = true
+        }
+    }
+
+    private fun detachLayoutListener() {
+        if (layoutListenerAttached) {
+            textureView.removeOnLayoutChangeListener(layoutListener)
+            layoutListenerAttached = false
+        }
+    }
 
     private fun applyAspectFit(viewWidth: Int, viewHeight: Int) {
         if (lastVideoWidth <= 0 || lastVideoHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return
@@ -84,9 +104,7 @@ class ExoPlayerSession(
     }
 
     init {
-        textureView.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
-            applyAspectFit(right - left, bottom - top)
-        }
+        attachLayoutListener()
     }
 
     private val playerListener = object : Player.Listener {
@@ -96,6 +114,12 @@ class ExoPlayerSession(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             onBufferingChanged?.invoke(playbackState == Player.STATE_BUFFERING)
+            if (playbackState == Player.STATE_READY) {
+                pendingSeekMs?.let { pos ->
+                    pendingSeekMs = null
+                    if (pos > 0L) exoPlayer?.seekTo(pos)
+                }
+            }
         }
 
         override fun onTracksChanged(tracks: Tracks) {
@@ -126,8 +150,14 @@ class ExoPlayerSession(
      *  so external https:// streams (e.g. from /api/resolve) work with
      *  proper authentication/referer headers.
      */
-    fun prepare(mediaUrl: String, headers: Map<String, String>? = null, subtitles: List<Map<String, String>>? = null) {
+    fun prepare(
+        mediaUrl: String,
+        headers: Map<String, String>? = null,
+        subtitles: List<Map<String, String>>? = null,
+        mimeType: String? = null
+    ) {
         release()
+        attachLayoutListener()
         try {
             // HttpDataSource with cross-protocol redirects + browser UA;
             // custom request headers (Referer/Authorization/Cookie/UA from
@@ -170,7 +200,8 @@ class ExoPlayerSession(
             player.setVideoTextureView(textureView)
 
             val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(mediaUrl))
-            mimeTypeForFile(mediaUrl)?.let(mediaItemBuilder::setMimeType)
+            (mimeType?.takeIf { it.isNotBlank() } ?: mimeTypeForFile(mediaUrl))
+                ?.let(mediaItemBuilder::setMimeType)
             player.setMediaItem(mediaItemBuilder.build())
             player.prepare()
             Log.d(TAG, "Prepared media: $mediaUrl")
@@ -194,9 +225,20 @@ class ExoPlayerSession(
         onStateChanged?.invoke(exoPlayer?.isPlaying == true)
     }
 
-    /** Seek to [positionMs] position. Only effective after preparation. */
-    fun seekTo(positionMs: Long) {
-        exoPlayer?.seekTo(positionMs)
+    /** Seek to [positionMs] position. When [whenReady] is true, a seek issued
+     *  before the player reaches READY is deferred until then (preroll seeks
+     *  before READY are silently dropped by Media3). */
+    fun seekTo(positionMs: Long, whenReady: Boolean = false) {
+        val player = exoPlayer
+        if (player == null) {
+            pendingSeekMs = positionMs
+            return
+        }
+        if (whenReady && player.playbackState != Player.STATE_READY) {
+            pendingSeekMs = positionMs
+        } else {
+            player.seekTo(positionMs)
+        }
     }
 
     /** Get current playback position in milliseconds. */
@@ -270,6 +312,8 @@ class ExoPlayerSession(
             }
         }
         exoPlayer = null
+        pendingSeekMs = null
+        detachLayoutListener()
         Log.d(TAG, "Released")
     }
 

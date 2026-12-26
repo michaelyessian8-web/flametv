@@ -53,6 +53,8 @@ class VlcPlaybackSession(
 
     /** Current media URL, for re-prepare after error. */
     private var currentUrl: String? = null
+    /** Deferred seek applied once playback actually starts. */
+    private var pendingSeekMs: Long? = null
 
     private val TAG = "VlcPlaybackSession"
 
@@ -90,6 +92,7 @@ class VlcPlaybackSession(
         release()
         try {
             currentUrl = mediaUrl
+            pendingSeekMs = null
             val opts = if (tenBit && allowTenBitHw) tenBitOptions else defaultOptions
             libVLC = LibVLC(context, ArrayList(opts))
             mediaPlayer = MediaPlayer(libVLC!!)
@@ -137,6 +140,10 @@ class VlcPlaybackSession(
                         MediaPlayer.Event.Playing -> {
                             Log.d(TAG, "VLC playing")
                             playbackStarted = true
+                            pendingSeekMs?.let { pos ->
+                                pendingSeekMs = null
+                                if (pos > 0L) mediaPlayer?.setTime(pos)
+                            }
                             onStateChanged?.invoke(true)
                             onPositionChanged?.invoke(mediaPlayer?.time ?: 0L, mediaPlayer?.length ?: 0L)
                         }
@@ -211,8 +218,13 @@ class VlcPlaybackSession(
         onStateChanged?.invoke(mediaPlayer?.isPlaying == true)
     }
 
-    /** Seek to [positionMs] position. Only effective after preparation. */
-    fun seekTo(positionMs: Long) {
+    /** Seek to [positionMs] position. When [whenReady] is true, a seek issued
+     *  before playback starts is deferred until the Playing event. */
+    fun seekTo(positionMs: Long, whenReady: Boolean = false) {
+        if (whenReady && !playbackStarted) {
+            pendingSeekMs = positionMs
+            return
+        }
         mediaPlayer?.setTime(positionMs)
         Log.d(TAG, "Seek to $positionMs")
     }
@@ -310,6 +322,7 @@ class VlcPlaybackSession(
         isPrepared = false
         playbackStarted = false
         currentUrl = null
+        pendingSeekMs = null
         Log.d(TAG, "Released")
     }
 }

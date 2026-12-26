@@ -62,6 +62,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flametv.data.database.MediaItemEntity
+import com.flametv.data.parser.TorrentFilenameParser
+import com.flametv.player.StreamCandidate
 import com.flametv.ui.LibraryViewModel
 import com.flametv.ui.nextEpisodeAfter
 import com.flametv.ui.tvActivate
@@ -339,6 +341,12 @@ fun PlayerScreen(
     var exoSession by remember(item.id) { mutableStateOf<ExoPlayerSession?>(null) }
     val instanceToken = remember { Any() }
     var lastPositionMs by remember(item.id) { mutableLongStateOf(0L) }
+    // Seek target for the next/current prepared source: initial resume point
+    // (unless Restart) or the position captured before a source switch. A
+    // seek before READY/Playing is deferred by the sessions.
+    var pendingSeekMs by remember(item.id) {
+        mutableLongStateOf(if (startFromBeginning) 0L else item.resumePositionMs)
+    }
     var healthyTicks by remember { mutableIntStateOf(0) }
     var exoStuckTicks by remember { mutableIntStateOf(0) }
     var autoRetryCount by remember { mutableIntStateOf(0) }
@@ -403,17 +411,40 @@ fun PlayerScreen(
             ?.let { Uri.fromFile(it).toString() } ?: item.url
     }
 
-    // Extra headers for external https:// streams resolved via /api/resolve
+    // Extra headers and explicit MIME for external / resolved streams.
     val streamPlayback by viewModel.streamPlayback.collectAsState()
     val streamHeaders = streamPlayback?.headers ?: emptyMap<String, String>()
+    val streamMime = streamPlayback?.mime
+        ?: TorrentFilenameParser.mimeTypeForFile(item.fileName.ifBlank { item.url })
+
+    /** One place for every source change: keep the playhead, detach the
+     *  current player cleanly, select the candidate (lazy TorrServer
+     *  resolution happens in the ViewModel), then the existing
+     *  Exo -> VLC fallback path prepares the new URL and defers the seek
+     *  until the player is ready. */
+    val switchTo: (StreamCandidate) -> Unit = { candidate ->
+        val pos = currentPosition().takeIf { it > 0L } ?: lastPositionMs
+        lastPositionMs = pos
+        if (item.id > 0 && pos > 0L) {
+            viewModel.saveProgress(item.id, pos, duration())
+        }
+        pendingSeekMs = pos.coerceAtLeast(0L)
+        playbackError = ""
+        isBuffering = true
+        streamStalledSince = 0L
+        releaseSessions()
+        viewModel.selectStreamCandidate(candidate)
+    }
 
     // Create/recreate session when streamUrl changes or first time.
     // Auto-select: try ExoPlayer first, fall back to VLC if Exo cannot prepare.
-    LaunchedEffect(streamUrl, startFromBeginning) {
+    LaunchedEffect(streamUrl, startFromBeginning, streamHeaders, streamMime) {
         playbackError = ""
         // Release any previous session first
         releaseSessions()
         val preparedUrl = streamUrl
+        val resumeMs = pendingSeekMs
+        if (resumeMs > 0L) lastPositionMs = resumeMs
 
         // Determine 10-bit / HDR10 content flag
         val tenBit = isTenBitContent(streamUrl, item.fileName)
@@ -450,7 +481,12 @@ fun PlayerScreen(
             s.onTracksChanged = { audioNames, _ ->
                 audioOptions = audioNames
             }
-            s.prepare(streamUrl, if (streamHeaders.isNotEmpty()) streamHeaders else null)
+            s.prepare(
+                streamUrl,
+                if (streamHeaders.isNotEmpty()) streamHeaders else null,
+                mimeType = streamMime
+            )
+            if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
             s.play()
             exoAttempt = s
         } catch (e: Exception) {
@@ -473,6 +509,7 @@ fun PlayerScreen(
                     audioOptions = audioNames
                 }
                 s.prepare(streamUrl, tenBit = tenBit, headers = if (streamHeaders.isNotEmpty()) streamHeaders else null)
+                if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
                 s.play()
                 vlcAttempt = s
             } catch (e: Exception) {
@@ -540,7 +577,8 @@ fun PlayerScreen(
             // Internet torrent stalled with zero bytes: dead torrent - the
             // addon's /play holds the response open without data. Advance
             // to the next candidate after ~8s instead of an endless spinner.
-            if (viewModel.streamPlayback.value?.isInternet == true &&
+            if (active != null &&
+                viewModel.streamPlayback.value?.isInternet == true &&
                 viewModel.hasRemainingStreamFallbacks() &&
                 currentPosition() <= 0L && !isPlaying()
             ) {
@@ -579,8 +617,10 @@ fun PlayerScreen(
                                     lastPositionMs = currentMs
                                 }
                                 s.onError = { playbackError = it }
+                                val pos = lastPositionMs
                                 s.prepare(streamUrl, tenBit = isTenBitContent(streamUrl, item.fileName),
                                     headers = if (streamHeaders.isNotEmpty()) streamHeaders else null)
+                                if (pos > 0L) s.seekTo(pos, whenReady = true)
                                 s.play()
                                 vlcSession = s
                                 ActivePlayerRegistry.claim(s, instanceToken)
@@ -810,7 +850,9 @@ fun PlayerScreen(
                                         },
                                         onClick = {
                                             showSources = false
-                                            viewModel.selectStreamCandidate(opt.index)
+                                            opt.candidate?.let { candidate ->
+                                                switchTo(candidate)
+                                            } ?: viewModel.selectStreamCandidate(opt.index)
                                         }
                                     )
                                 }
