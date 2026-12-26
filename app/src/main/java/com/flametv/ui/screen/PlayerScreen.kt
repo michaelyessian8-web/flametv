@@ -273,6 +273,18 @@ fun PlayerScreen(
     // Play-now stream can delete its temporary copy on the host.
     BackHandler { onExit() }
 
+    // Library records played in the regular player route get the saved file
+    // as source 0 plus /api/resolve addon streams as alternatives.
+    val libraryRoute = itemOverride == null
+    LaunchedEffect(item.id, libraryRoute) {
+        if (libraryRoute) viewModel.loadLibrarySources(item)
+    }
+    DisposableEffect(item.id, libraryRoute) {
+        onDispose {
+            if (libraryRoute) viewModel.endLibraryPlayback()
+        }
+    }
+
     val nextEpisode = remember(all, item, transient) {
         if (transient) null else nextEpisodeAfter(all, item)
     }
@@ -405,16 +417,33 @@ fun PlayerScreen(
         }
     }
 
-    // Stream URL: offline-first on the phone, falls back to server URL on TVs.
-    val streamUrl = remember(item.url, item.fileName) {
-        localLibraryFile(item.url, item.fileName)
-            ?.let { Uri.fromFile(it).toString() } ?: item.url
-    }
-
     // Extra headers and explicit MIME for external / resolved streams.
     val streamPlayback by viewModel.streamPlayback.collectAsState()
-    val streamHeaders = streamPlayback?.headers ?: emptyMap<String, String>()
-    val streamMime = streamPlayback?.mime
+    val activePlaybackSource by viewModel.activePlaybackSource.collectAsState()
+    val activeSource = if (libraryRoute) activePlaybackSource else null
+
+    // Stream URL: offline-first for the local library file on the phone,
+    // otherwise the selected source URL (library alternative or server URL).
+    val streamUrl = remember(
+        item.url, item.fileName,
+        activeSource?.url, activeSource?.fileName, activeSource?.kind
+    ) {
+        val rawUrl = activeSource?.url?.takeIf { it.isNotBlank() } ?: item.url
+        val rawName = activeSource?.fileName?.takeIf { it.isNotBlank() } ?: item.fileName
+        val allowLocal = activeSource == null ||
+            activeSource.kind == StreamCandidate.Kind.LIBRARY
+        if (allowLocal) {
+            localLibraryFile(rawUrl, rawName)
+                ?.let { Uri.fromFile(it).toString() } ?: rawUrl
+        } else {
+            rawUrl
+        }
+    }
+    val streamHeaders = when {
+        libraryRoute -> activeSource?.headers ?: emptyMap()
+        else -> streamPlayback?.headers ?: emptyMap()
+    }
+    val streamMime = (if (libraryRoute) activeSource?.mime else streamPlayback?.mime)
         ?: TorrentFilenameParser.mimeTypeForFile(item.fileName.ifBlank { item.url })
 
     /** One place for every source change: keep the playhead, detach the
@@ -423,17 +452,21 @@ fun PlayerScreen(
      *  Exo -> VLC fallback path prepares the new URL and defers the seek
      *  until the player is ready. */
     val switchTo: (StreamCandidate) -> Unit = { candidate ->
-        val pos = currentPosition().takeIf { it > 0L } ?: lastPositionMs
-        lastPositionMs = pos
-        if (item.id > 0 && pos > 0L) {
-            viewModel.saveProgress(item.id, pos, duration())
+        val alreadyCurrent =
+            streamSourceOptions.firstOrNull { it.current }?.candidate == candidate
+        if (!alreadyCurrent) {
+            val pos = currentPosition().takeIf { it > 0L } ?: lastPositionMs
+            lastPositionMs = pos
+            if (item.id > 0 && pos > 0L) {
+                viewModel.saveProgress(item.id, pos, duration())
+            }
+            pendingSeekMs = pos.coerceAtLeast(0L)
+            playbackError = ""
+            isBuffering = true
+            streamStalledSince = 0L
+            releaseSessions()
+            viewModel.selectStreamCandidate(candidate)
         }
-        pendingSeekMs = pos.coerceAtLeast(0L)
-        playbackError = ""
-        isBuffering = true
-        streamStalledSince = 0L
-        releaseSessions()
-        viewModel.selectStreamCandidate(candidate)
     }
 
     // Create/recreate session when streamUrl changes or first time.

@@ -14,6 +14,7 @@ import com.flametv.data.database.MediaItemEntity
 import com.flametv.data.network.TmdbClient
 import com.flametv.data.network.ExternalCatalog
 import com.flametv.data.network.StreamClient
+import com.flametv.data.parser.TorrentFilenameParser
 import com.flametv.data.network.StreamClient.ResolvedCandidate
 import com.flametv.data.network.StreamStatus
 import com.flametv.player.StreamCandidate
@@ -121,6 +122,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private var streamJob: Job? = null
     private var candidateJob: Job? = null
     private var playbackResolveJob: Job? = null
+    private var librarySourcesJob: Job? = null
+    private var libraryPlaybackItem: MediaItemEntity? = null
+    private var libraryResolvedSubtitles: List<Map<String, String>> = emptyList()
 
     private data class PlaybackMeta(
         val title: String,
@@ -139,6 +143,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private var internetStreamCandidates: List<StreamCandidate> = emptyList()
     private var streamCurrentIndex = 0
     private var streamIsInternet = false
+
+    // Active source for the library player route (player/{itemId}) so that
+    // switching between the local library file and /api/resolve addon
+    // alternatives reuses the same player pipeline without touching the
+    // transient Play-now streamPlayback used by the "stream" route.
+    private val _activePlaybackSource = MutableStateFlow<ActivePlaybackSource?>(null)
+    val activePlaybackSource: StateFlow<ActivePlaybackSource?> = _activePlaybackSource
 
     data class StreamSourceOption(
         val index: Int,
@@ -197,9 +208,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private fun resetStreamFallbacks() {
         playbackResolveJob?.cancel()
         playbackResolveJob = null
+        librarySourcesJob?.cancel()
+        librarySourcesJob = null
         internetStreamCandidates = emptyList()
         streamCurrentIndex = 0
         streamIsInternet = false
+        libraryPlaybackItem = null
+        libraryResolvedSubtitles = emptyList()
+        _activePlaybackSource.value = null
         _streamSourceOptions.value = emptyList()
     }
 
@@ -284,6 +300,163 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 _streamMessage.value = "Could not play source: ${e.message}"
             }
         }
+    }
+
+    private fun applyLibraryCandidate(c: StreamCandidate) {
+        val url = c.url?.takeIf { it.isNotBlank() } ?: return
+        val previous = _activePlaybackSource.value
+        if (previous?.sessionId?.isNotBlank() == true) {
+            stopStreamSessionAsync(previous.sessionId)
+        }
+        _activePlaybackSource.value = ActivePlaybackSource(
+            url = url,
+            fileName = url.substringAfterLast('/').substringBefore('?'),
+            headers = c.headers,
+            mime = c.mime ?: TorrentFilenameParser.mimeTypeForFile(url),
+            subtitles = libraryResolvedSubtitles,
+            sourceLabel = c.label.ifBlank { "Source" },
+            kind = c.kind
+        )
+        refreshStreamSourceOptions()
+    }
+
+    private fun launchLibraryPlaybackResolution(candidate: StreamCandidate, item: MediaItemEntity) {
+        playbackResolveJob?.cancel()
+        playbackResolveJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                _streamStatus.value = StreamStatus(
+                    title = item.title,
+                    state = "starting",
+                    detail = "Connecting to TorrServer…"
+                )
+                val playable = StreamResolver.resolve(
+                    settings = preferences.settings.first(),
+                    candidate = candidate,
+                    title = item.title.ifBlank { item.fileName.substringBeforeLast('.') },
+                    tmdbId = item.tmdbId ?: 0,
+                    mediaType = if (item.isTv) "tv" else "movie",
+                    year = item.year,
+                    season = item.season,
+                    episode = item.episode,
+                    onStatus = { status -> _streamStatus.value = status }
+                )
+                _streamStatus.value = null
+                if (libraryPlaybackItem?.id != item.id) {
+                    stopStreamSessionAsync(playable.sessionId)
+                    return@launch
+                }
+                val previous = _activePlaybackSource.value
+                if (previous?.sessionId?.isNotBlank() == true &&
+                    previous.sessionId != playable.sessionId
+                ) {
+                    stopStreamSessionAsync(previous.sessionId)
+                }
+                _activePlaybackSource.value = ActivePlaybackSource(
+                    url = playable.url,
+                    fileName = playable.fileName.ifBlank {
+                        playable.url.substringAfterLast('/').substringBefore('?')
+                    },
+                    headers = playable.headers,
+                    mime = playable.mime ?: candidate.mime,
+                    subtitles = libraryResolvedSubtitles,
+                    sourceLabel = candidate.label.ifBlank { "Source" },
+                    kind = candidate.kind,
+                    sessionId = playable.sessionId
+                )
+                refreshStreamSourceOptions()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _streamStatus.value = null
+                _streamMessage.value = "Could not play source: ${e.message}"
+            }
+        }
+    }
+
+    /**
+     * Prepare the candidate list for a library file played through the
+     * player/{itemId} route: the saved library file is always candidate 0;
+     * /api/resolve addon streams are appended asynchronously as alternatives.
+     */
+    fun loadLibrarySources(item: MediaItemEntity) {
+        if (item.url.isBlank()) return
+        if (libraryPlaybackItem?.id == item.id && internetStreamCandidates.isNotEmpty()) return
+        resetStreamFallbacks()
+        libraryPlaybackItem = item
+        val mime = TorrentFilenameParser.mimeTypeForFile(item.fileName.ifBlank { item.url })
+        val base = StreamCandidate(
+            label = "Library file · " + item.fileName.ifBlank { item.title },
+            kind = StreamCandidate.Kind.LIBRARY,
+            url = item.url,
+            mime = mime
+        )
+        internetStreamCandidates = listOf(base)
+        streamCurrentIndex = 0
+        refreshStreamSourceOptions()
+        _activePlaybackSource.value = ActivePlaybackSource(
+            url = item.url,
+            fileName = item.fileName.ifBlank { item.url.substringAfterLast('/') },
+            mime = mime,
+            sourceLabel = "Library file · saved on phone",
+            kind = StreamCandidate.Kind.LIBRARY
+        )
+        librarySourcesJob?.cancel()
+        librarySourcesJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val settings = preferences.settings.first()
+                val title = item.title.ifBlank { item.fileName.substringBeforeLast('.') }
+                if (title.isBlank()) return@launch
+                val resolved = StreamClient.resolveExternal(
+                    settings = settings,
+                    title = title,
+                    tmdbId = item.tmdbId ?: 0,
+                    mediaType = if (item.isTv) "tv" else "movie",
+                    year = item.year,
+                    season = item.season,
+                    episode = item.episode,
+                    timeoutSec = 15
+                )
+                if (libraryPlaybackItem?.id != item.id) return@launch
+                val alternatives = resolved.candidates
+                    .mapNotNull(::resolvedToStreamCandidate)
+                    .filter {
+                        it.kind == StreamCandidate.Kind.HOST_PLAY ||
+                            it.kind == StreamCandidate.Kind.LOCAL_TORRSERVER
+                    }
+                if (alternatives.isEmpty()) return@launch
+                val merged = (internetStreamCandidates + alternatives).distinctBy { c ->
+                    c.url?.takeIf { it.isNotBlank() }?.let { "url:$it" }
+                        ?: c.magnet?.takeIf { it.isNotBlank() }?.let { "magnet:$it" }
+                        ?: "label:${c.label}"
+                }
+                if (libraryPlaybackItem?.id == item.id) {
+                    libraryResolvedSubtitles = resolved.subtitles
+                    internetStreamCandidates = merged
+                    refreshStreamSourceOptions()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // No addon alternatives is normal for a local library item.
+            }
+        }
+    }
+
+    /** Leaving the library player: drop candidates + any resolved session. */
+    fun endLibraryPlayback() {
+        if (libraryPlaybackItem == null) return
+        librarySourcesJob?.cancel()
+        librarySourcesJob = null
+        playbackResolveJob?.cancel()
+        playbackResolveJob = null
+        val sessionId = _activePlaybackSource.value?.sessionId.orEmpty()
+        libraryPlaybackItem = null
+        libraryResolvedSubtitles = emptyList()
+        _activePlaybackSource.value = null
+        internetStreamCandidates = emptyList()
+        streamCurrentIndex = 0
+        _streamSourceOptions.value = emptyList()
+        if (sessionId.isNotBlank()) stopStreamSessionAsync(sessionId)
     }
 
     // ---- Full-catalog Discover pagination --------------------------------
@@ -946,18 +1119,22 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     /** User picked a source in the PlayerScreen dropdown. */
     fun selectStreamCandidate(index: Int) {
-        if (!streamIsInternet) return
         if (index !in internetStreamCandidates.indices) return
-        val current = _streamPlayback.value ?: return
+        val libraryItem = libraryPlaybackItem
+        val current = _streamPlayback.value
+        if (libraryItem == null && current == null) return
         streamCurrentIndex = index
         refreshStreamSourceOptions()
         val candidate = internetStreamCandidates[index]
-        if (candidate.kind == StreamCandidate.Kind.LOCAL_TORRSERVER &&
+        val needsResolve = candidate.kind == StreamCandidate.Kind.LOCAL_TORRSERVER &&
             candidate.url.isNullOrBlank()
-        ) {
-            launchPlaybackResolution(candidate, current.title)
+        if (libraryItem != null) {
+            if (needsResolve) launchLibraryPlaybackResolution(candidate, libraryItem)
+            else applyLibraryCandidate(candidate)
         } else {
-            applyStreamCandidate(candidate)
+            val title = current?.title.orEmpty()
+            if (needsResolve) launchPlaybackResolution(candidate, title)
+            else applyStreamCandidate(candidate)
         }
     }
 
@@ -1957,6 +2134,19 @@ data class DiscoverRow(
     val title: String,
     val mediaType: String,
     val items: List<TmdbItem>
+)
+
+/** Active library-player source selected from the unified candidate list. */
+data class ActivePlaybackSource(
+    val url: String,
+    val fileName: String,
+    val headers: Map<String, String> = emptyMap(),
+    val mime: String? = null,
+    val subtitles: List<Map<String, String>> = emptyList(),
+    val sourceLabel: String = "",
+    val kind: com.flametv.player.StreamCandidate.Kind =
+        com.flametv.player.StreamCandidate.Kind.LIBRARY,
+    val sessionId: String = ""
 )
 
 /** An in-flight "Play now" session handed from Discover to the player.
