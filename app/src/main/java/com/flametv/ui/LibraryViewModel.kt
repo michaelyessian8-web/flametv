@@ -165,6 +165,30 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** Loads every episode across ALL seasons of a TV show into
+     *  [_discoverTvEpisodes] so the Discover detail page can list all
+     *  episodes at once instead of just one season's worth. */
+    fun loadDiscoverAllEpisodes(item: com.flametv.data.network.TmdbItem) {
+        discoverTvEpisodesJob?.cancel()
+        discoverTvEpisodesJob = viewModelScope.launch(Dispatchers.IO) {
+            _discoverTvEpisodesLoading.value = true
+            val key = preferences.settings.first().tmdbApiKey.trim()
+            val allEpisodes = if (key.isBlank()) emptyList() else {
+                val seasons = runCatching { TmdbClient.api.getTv(key, item.id).seasons }
+                    .getOrNull()
+                    .orEmpty()
+                    .filter { it.seasonNumber > 0 }
+                    .sortedBy { it.seasonNumber }
+                seasons.flatMap { s ->
+                    runCatching { TmdbClient.api.getSeason(key, item.id, s.seasonNumber).episodes }
+                        .getOrNull().orEmpty()
+                }.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+            }
+            _discoverTvEpisodes.value = allEpisodes
+            _discoverTvEpisodesLoading.value = false
+        }
+    }
+
     private var discoverMoviePage = 1
     private var discoverTvPage = 1
     private var discoverMovieDone = false
@@ -1471,11 +1495,12 @@ fun formatWatchTime(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
-/** Movies + one representative (first episode) per show - for TV Shows rail / search results. */
+/** Movies + ALL episodes per show - every episode of every series is listed
+ *  (sorted by title, then season, then episode) instead of collapsing each
+ *  show to just its latest/first episode. */
 fun groupedShows(items: List<MediaItemEntity>): List<MediaItemEntity> =
-    items.filter { it.isTv }.groupBy { it.showKey }
-        .values.map { group -> group.sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 })).first() }
-        .sortedBy { it.title.lowercase() }
+    items.filter { it.isTv }
+        .sortedWith(compareBy({ it.title.lowercase() }, { it.season ?: 0 }, { it.episode ?: 0 }))
 
 /** One horizontal Discover row: TMDB results plus the media type to queue. */
 data class DiscoverRow(

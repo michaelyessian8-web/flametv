@@ -170,6 +170,7 @@ fun DiscoverScreen(
         if (mediaType == "tv") {
             LaunchedEffect(item.id) {
                 viewModel.loadDiscoverTvSeasons(item)
+                viewModel.loadDiscoverAllEpisodes(item)
             }
         }
         TmdbDetailView(
@@ -660,50 +661,49 @@ private fun TmdbDetailView(
                     Modifier.padding(start = pagePad, end = overviewEndPad, top = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Episodes", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    if (seasons.isNotEmpty()) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            seasons.forEach { s ->
-                                val selected = episodes.firstOrNull()?.seasonNumber == s.seasonNumber
-                                Button(
-                                    onClick = { onSeasonSelected(s.seasonNumber) },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (selected) FlameRed else Color(0xFF2A2A32),
-                                        contentColor = Color.White
-                                    ),
-                                    modifier = Modifier.height(36.dp).tvActivate { onSeasonSelected(s.seasonNumber) }
-                                ) { Text("Season ${s.seasonNumber}", fontSize = 13.sp) }
-                            }
-                        }
-                    }
+                    Text("All Episodes", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     if (episodesLoading) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     } else {
-                        episodes.forEach { ep ->
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .background(Color(0xFF1C1C22), RoundedCornerShape(8.dp))
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("S%02dE%02d".format(ep.seasonNumber, ep.episodeNumber) +
-                                            (if (ep.name.isNotBlank()) " · ${ep.name}" else ""),
-                                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                    if (ep.overview.isNotBlank()) {
-                                        Text(ep.overview, color = TextSecondary, fontSize = 11.sp,
-                                            maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(top = 2.dp))
+                        // Group ALL episodes by season so every episode of the
+                        // series is listed (not just one season's worth).
+                        val bySeason = episodes.groupBy { it.seasonNumber }
+                            .toSortedMap()
+                        bySeason.forEach { seasonNum, eps ->
+                            Text(
+                                "Season $seasonNum",
+                                color = Color(0xFFB3B3B3), fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(top = 10.dp)
+                            )
+                            eps.sortedWith(compareBy({ it.episodeNumber })).forEach { ep ->
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .background(Color(0xFF1C1C22), RoundedCornerShape(8.dp))
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("S%02dE%02d".format(ep.seasonNumber, ep.episodeNumber) +
+                                                (if (ep.name.isNotBlank()) " · ${ep.name}" else ""),
+                                            color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        if (ep.overview.isNotBlank()) {
+                                            Text(ep.overview, color = TextSecondary, fontSize = 11.sp,
+                                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(top = 2.dp))
+                                        }
                                     }
+                                    Button(
+                                        onClick = { onStreamEpisode(ep) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = FlameRed, contentColor = Color.White),
+                                        modifier = Modifier.height(36.dp).tvActivate { onStreamEpisode(ep) }
+                                    ) { Text("∞  Stream", fontSize = 12.sp) }
                                 }
-                                Button(
-                                    onClick = { onStreamEpisode(ep) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = FlameRed, contentColor = Color.White),
-                                    modifier = Modifier.height(36.dp).tvActivate { onStreamEpisode(ep) }
-                                ) { Text("∞  Stream", fontSize = 12.sp) }
                             }
+                        }
+                        if (episodes.isEmpty()) {
+                            Text("No episodes found.", color = TextSecondary, fontSize = 14.sp)
                         }
                     }
                 }
