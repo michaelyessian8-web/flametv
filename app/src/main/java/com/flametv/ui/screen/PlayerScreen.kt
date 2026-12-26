@@ -870,6 +870,7 @@ fun PlayerScreen(
     // Container focus for initial focus
     val containerFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { containerFocus.requestFocus() } }
     val nextFocus = remember { FocusRequester() }
 
     // Show the Up Next card as the closing credits start (last ~2 min).
@@ -888,6 +889,7 @@ fun PlayerScreen(
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .focusRequester(containerFocus)
+            .focusable()
             // Any touch-down shows the control bar.
             .pointerInput(Unit) {
                 awaitPointerEventScope {
