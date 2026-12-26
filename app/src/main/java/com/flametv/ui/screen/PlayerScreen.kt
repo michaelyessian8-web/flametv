@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -340,7 +342,10 @@ fun PlayerScreen(
     var healthyTicks by remember { mutableIntStateOf(0) }
     var exoStuckTicks by remember { mutableIntStateOf(0) }
     var autoRetryCount by remember { mutableIntStateOf(0) }
+    var streamStalledSince by remember(item.id) { mutableLongStateOf(0L) }
     var audioOptions by remember(item.id) { mutableStateOf<List<String>>(emptyList()) }
+    val streamSourceOptions by viewModel.streamSourceOptions.collectAsState()
+    var showSources by remember(item.id) { mutableStateOf(false) }
     // External players detected on this device (Kodi, VLC app, etc.)
     var externalPlayersAvailable by remember(item.id) { mutableStateOf(emptyList<ExternalVideoPlayer>()) }
 
@@ -405,8 +410,10 @@ fun PlayerScreen(
     // Create/recreate session when streamUrl changes or first time.
     // Auto-select: try ExoPlayer first, fall back to VLC if Exo cannot prepare.
     LaunchedEffect(streamUrl, startFromBeginning) {
+        playbackError = ""
         // Release any previous session first
         releaseSessions()
+        val preparedUrl = streamUrl
 
         // Determine 10-bit / HDR10 content flag
         val tenBit = isTenBitContent(streamUrl, item.fileName)
@@ -425,7 +432,21 @@ fun PlayerScreen(
                 if (healthyTicks >= 5) { healthyTicks = 0; autoRetryCount = 0 }
             }
             s.onStateChanged = { _ -> }
-            s.onError = { errorMsg -> playbackError = errorMsg }
+            s.onError = { errorMsg ->
+                playbackError = errorMsg
+                // Internet /play torrents: a player error means this
+                // torrent is dead, so jump to the next candidate instead
+                // of leaving a black screen. The URL guard keeps a late
+                // error from the previous candidate from double-advancing.
+                val current = viewModel.streamPlayback
+                if (current?.isInternet == true &&
+                    current?.url == preparedUrl &&
+                    current?.url?.contains("/play/") == true &&
+                    viewModel.hasRemainingStreamFallbacks()
+                ) {
+                    viewModel.advanceStreamCandidate()
+                }
+            }
             s.onTracksChanged = { audioNames, _ ->
                 audioOptions = audioNames
             }
@@ -476,6 +497,17 @@ fun PlayerScreen(
                     " Try converting it to H.264/AAC."
             }
         }
+        // Neither player could prepare the URL (and it is a torrent/play
+        // URL with more sources): move to the next candidate now.
+        val current = viewModel.streamPlayback
+        if (exoAttempt == null && vlcAttempt == null &&
+            current?.isInternet == true &&
+            current?.url == streamUrl &&
+            current?.url?.contains("/play/") == true &&
+            viewModel.hasRemainingStreamFallbacks()
+        ) {
+            viewModel.advanceStreamCandidate()
+        }
     }
 
     // Release sessions when this screen is disposed.
@@ -505,6 +537,22 @@ fun PlayerScreen(
         while (true) {
             kotlinx.coroutines.delay(1_000)
             val active = activeSession
+            // Internet torrent stalled with zero bytes: dead torrent - the
+            // addon's /play holds the response open without data. Advance
+            // to the next candidate after ~8s instead of an endless spinner.
+            if (viewModel.streamPlayback?.isInternet == true &&
+                viewModel.hasRemainingStreamFallbacks() &&
+                currentPosition() <= 0L && !isPlaying()
+            ) {
+                if (streamStalledSince == 0L) {
+                    streamStalledSince = System.currentTimeMillis()
+                } else if (System.currentTimeMillis() - streamStalledSince > 8_000L) {
+                    streamStalledSince = System.currentTimeMillis()
+                    viewModel.advanceStreamCandidate()
+                }
+            } else {
+                streamStalledSince = 0L
+            }
             when (active) {
                 is ExoPlayerSession -> {
                     val pos = active.getCurrentPosition()
@@ -725,11 +773,50 @@ fun PlayerScreen(
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                // Play/pause button (prominent, YouTube red).
+                // Play/pause button (prominent, YouTube red) plus the source
+                // picker dropdown for internet streams with several candidates.
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (streamSourceOptions.size > 1) {
+                        Box {
+                            Button(
+                                onClick = { showSources = true },
+                                shape = RoundedCornerShape(24.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF2A2A2A),
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.tvActivate { showSources = true }
+                                    .padding(end = 8.dp)
+                            ) {
+                                Text("Sources ${streamSourceOptions.size}", fontSize = 13.sp)
+                            }
+                            DropdownMenu(
+                                expanded = showSources,
+                                onDismissRequest = { showSources = false }
+                            ) {
+                                streamSourceOptions.forEach { opt ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (opt.current) "● ${opt.label}" else opt.label,
+                                                color = if (opt.current) Color(0xFF7CFFB2)
+                                                else Color.White,
+                                                fontSize = 14.sp
+                                            )
+                                        },
+                                        onClick = {
+                                            showSources = false
+                                            viewModel.selectStreamCandidate(opt.index)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Button(
                         onClick = { togglePlay(); pokeControls() },
                         shape = RoundedCornerShape(24.dp),

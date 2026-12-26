@@ -1403,11 +1403,38 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                         if not _streams_list:
                             self._send_json({"error": "no stream found"}, 404)
                         else:
-                            _first = _streams_list[0]
+                            # Return every candidate, not just the first, so the
+                            # client plays the best torrent and falls through to
+                            # the next when one is dead. Rewrite the addon's
+                            # loopback URLs to the requesting host so the TV can
+                            # reach them directly.
+                            _client_host = (self.headers.get("Host") or "192.168.50.1").split(":")[0]
+                            _addon_base = os.environ.get("FLAMETV_ADDON_URL", "http://127.0.0.1:7000").rstrip("/")
+                            _addon_host = urllib.parse.urlsplit(_addon_base).hostname or "127.0.0.1"
+
+                            def _rewrite_addon_host(_url):
+                                try:
+                                    _p = urllib.parse.urlsplit(_url)
+                                except Exception:
+                                    return _url
+                                if _p.hostname in ("127.0.0.1", "localhost", _addon_host):
+                                    return urllib.parse.urlunsplit(
+                                        (_p.scheme or "http",
+                                         "%s:7000" % _client_host,
+                                         _p.path, _p.query, _p.fragment)
+                                    )
+                                return _url
+
+                            _candidates = [{
+                                "url": _rewrite_addon_host(_s.get("url", "")),
+                                "provider": _s.get("name", "multi-torrserver"),
+                                "quality": _s.get("title", ""),
+                            } for _s in _streams_list]
                             self._send_json({
-                                "streamUrl": _first.get("url", "").replace("http://127.0.0.1:7000", f"http://{(self.headers.get('Host') or '192.168.50.1').split(':')[0]}:7000"),
-                                "provider": _first.get("name", "multi-torrserver"),
-                                "quality": _first.get("title", ""),
+                                "streamUrl": _candidates[0]["url"],
+                                "provider": _candidates[0]["provider"],
+                                "quality": _candidates[0]["quality"],
+                                "streams": _candidates,
                             })
                     except Exception as error:  # noqa: BLE001
                         self._send_json({"error": str(error)}, 502)

@@ -14,6 +14,7 @@ import com.flametv.data.database.MediaItemEntity
 import com.flametv.data.network.TmdbClient
 import com.flametv.data.network.ExternalCatalog
 import com.flametv.data.network.StreamClient
+import com.flametv.data.network.ResolvedCandidate
 import com.flametv.data.network.StreamStatus
 import com.flametv.data.network.TmdbItem
 import com.flametv.data.repository.MediaRepository
@@ -117,6 +118,60 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private var streamJob: Job? = null
     private var candidateJob: Job? = null
+
+    // Internet-stream candidates from /api/resolve: ordered list + current
+    // index. Playback starts at 0 and auto-advances when a torrent is dead
+    // (no data / player error); the PlayerScreen "Sources" dropdown lets
+    // the user pick any of them.
+    private var streamCandidates: List<ResolvedCandidate> = emptyList()
+    private var streamCurrentIndex = 0
+    private var streamIsInternet = false
+
+    data class StreamSourceOption(
+        val index: Int,
+        val label: String,
+        val current: Boolean
+    )
+
+    private val _streamSourceOptions = MutableStateFlow<List<StreamSourceOption>>(emptyList())
+    val streamSourceOptions: StateFlow<List<StreamSourceOption>> = _streamSourceOptions
+
+    private fun refreshStreamSourceOptions() {
+        _streamSourceOptions.value = streamCandidates.mapIndexed { i, c ->
+            StreamSourceOption(i, describeStreamCandidate(c), i == streamCurrentIndex)
+        }
+    }
+
+    private fun describeStreamCandidate(c: ResolvedCandidate): String {
+        val titleLine = c.quality.substringBefore('\n').trim()
+        val seeders = Regex("👤\\s*(\\d+)").find(c.quality)?.groupValues?.get(1)
+        return buildString {
+            append(c.provider.ifBlank { "Source" })
+            if (titleLine.isNotBlank() && titleLine != c.provider) {
+                append(" · ").append(titleLine)
+            }
+            if (seeders != null) append(" · 👤 ").append(seeders)
+        }
+    }
+
+    private fun resetStreamFallbacks() {
+        streamCandidates = emptyList()
+        streamCurrentIndex = 0
+        streamIsInternet = false
+        _streamSourceOptions.value = emptyList()
+    }
+
+    private fun applyStreamCandidate(c: ResolvedCandidate) {
+        val current = _streamPlayback.value ?: return
+        _streamPlayback.value = current.copy(
+            url = c.url,
+            fileName = c.url.substringAfterLast('/').substringBefore('?'),
+            headers = c.headers,
+            sourceLabel = "Internet stream · " + c.provider.ifBlank { "alternate" } +
+                (if (c.quality.isNotBlank()) " · ${c.quality.substringBefore('\n')}" else "")
+        )
+        refreshStreamSourceOptions()
+    }
 
     // ---- Full-catalog Discover pagination --------------------------------
     private val _discoverMoreAvailable = MutableStateFlow(false)
@@ -746,6 +801,39 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         _streamCandidatesLoading.value = false
     }
 
+    /** True when the current internet stream has unplayed candidates after
+     *  the one being played. Used by the player to auto-fallback and to
+     *  enable the Sources dropdown. */
+    fun hasRemainingStreamFallbacks(): Boolean =
+        streamIsInternet &&
+            _streamPlayback.value?.sessionId.isNullOrBlank() == true &&
+            streamCurrentIndex < streamCandidates.lastIndex
+
+    /** Move to the next best candidate (called automatically when the
+     *  current torrent is dead / the player errors). */
+    fun advanceStreamCandidate() {
+        if (!streamIsInternet) return
+        val current = _streamPlayback.value ?: return
+        if (!current.sessionId.isBlank()) return
+        if (streamCurrentIndex >= streamCandidates.lastIndex) {
+            _streamMessage.value =
+                "None of the ${streamCandidates.size} streams worked for “${current.title}”."
+            return
+        }
+        streamCurrentIndex++
+        applyStreamCandidate(streamCandidates[streamCurrentIndex])
+    }
+
+    /** User picked a source in the PlayerScreen dropdown. */
+    fun selectStreamCandidate(index: Int) {
+        if (!streamIsInternet) return
+        if (index !in streamCandidates.indices) return
+        val current = _streamPlayback.value ?: return
+        if (!current.sessionId.isBlank()) return
+        streamCurrentIndex = index
+        applyStreamCandidate(streamCandidates[index])
+    }
+
     /**
      * Resolves an external internet stream for a Discover/Search item that
      * is *not* in the local library. Calls the host's /api/resolve
@@ -767,6 +855,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             detail = "Finding best English stream…"
         )
         candidateJob?.cancel()
+        resetStreamFallbacks()
         candidateJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val settings = preferences.settings.first()
@@ -782,43 +871,78 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }.getOrNull()
                 } else null
-                val resolved = StreamClient.resolveExternal(
-                    settings = settings,
-                    title = title,
-                    tmdbId = item.id,
-                    mediaType = mediaType,
-                    year = year,
-                    season = season,
-                    episode = episode,
-                    imdbId = imdbId
-                )
-                // Magnet result (Orion torrent): stream it through the
-                // host's TorrServer flow instead of playing a direct URL.
-                if (resolved.magnet.isNotBlank()) {
+                // Try the saved server first, then the prewired Debian hosts:
+                // if the hotspot has no torrent for this episode the LAN
+                // host may still have it (and vice versa).
+                val bases = buildList {
+                    add(settings.serverUrl)
+                    add(FlameServer.DEBIAN_HOTSPOT_BASE)
+                    add(FlameServer.LIBRARY_BASE)
+                }.distinct().filter { it.isNotBlank() }
+                var resolvedResult: StreamClient.ResolvedStream? = null
+                var lastError: Exception? = null
+                for (base in bases) {
+                    try {
+                        val candidate = StreamClient.resolveExternal(
+                            settings = settings.copy(serverUrl = base),
+                            title = title,
+                            tmdbId = item.id,
+                            mediaType = mediaType,
+                            year = year,
+                            season = season,
+                            episode = episode,
+                            imdbId = imdbId
+                        )
+                        if (candidate.candidates.any { it.url.isNotBlank() || it.magnet.isNotBlank() }) {
+                            resolvedResult = candidate
+                            break
+                        }
+                    } catch (e: Exception) {
+                        lastError = e
+                    }
+                }
+                val resolved = resolvedResult
+                    ?: throw (lastError ?: IllegalStateException("no stream found"))
+                // Prefer direct URL candidates (the addon returns TorrServer
+                // /play URLs); the remaining ones are auto-fallback entries.
+                // A pure magnet result uses the host's TorrServer flow.
+                val urlCandidates = resolved.candidates.filter {
+                    it.magnet.isBlank() && it.url.isNotBlank()
+                }
+                if (urlCandidates.isEmpty()) {
+                    val magnet = resolved.candidates.firstOrNull { it.magnet.isNotBlank() }?.magnet
+                        ?: resolved.magnet
+                    if (magnet.isBlank()) throw IllegalStateException("no stream found")
                     beginStream(
                         title = title, tmdbId = item.id, mediaType = mediaType,
                         year = year, season = season, episode = episode, hash = null,
                         posterUrl = item.posterUrl(), overview = item.overview,
-                        magnet = resolved.magnet
+                        magnet = magnet
                     )
                     return@launch
                 }
+                streamIsInternet = true
+                streamCurrentIndex = 0
+                streamCandidates = urlCandidates
+                refreshStreamSourceOptions()
                 _streamStatus.value = null
+                val first = urlCandidates[0]
                 _streamPlayback.value = StreamPlayback(
                     sessionId = "",
                     title = title,
-                    url = resolved.streamUrl,
-                    fileName = resolved.streamUrl.substringAfterLast('/')
-                        .substringBefore('?'),
+                    url = first.url,
+                    fileName = first.url.substringAfterLast('/').substringBefore('?'),
                     posterUrl = item.posterUrl(),
                     overview = item.overview,
                     tmdbId = item.id,
                     mediaType = mediaType,
                     sizeBytes = 0L,
-                    sourceLabel = resolved.provider.ifBlank { "internet" }
-                        .let { p -> "Internet stream · $p" + (if (resolved.quality.isNotBlank()) " · ${resolved.quality}" else "") },
-                    headers = resolved.headers,
-                    subtitles = resolved.subtitles
+                    sourceLabel = "Internet stream · " + first.provider.ifBlank { "internet" } +
+                        (if (first.quality.isNotBlank())
+                            " · ${first.quality.substringBefore('\n')}" else ""),
+                    headers = first.headers,
+                    subtitles = resolved.subtitles,
+                    isInternet = true
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -868,6 +992,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         _streamCandidates.value = null
         _streamCandidatesLoading.value = false
         _streamPlayback.value = null
+        resetStreamFallbacks()
         _streamStatus.value = StreamStatus(
             title = title,
             state = "starting",
@@ -936,6 +1061,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val id = _streamStatus.value?.id.orEmpty()
         _streamStatus.value = null
         _streamPlayback.value = null
+        resetStreamFallbacks()
         if (id.isNotBlank()) {
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching {
@@ -953,6 +1079,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             ?: _streamStatus.value?.id.orEmpty()
         _streamPlayback.value = null
         _streamStatus.value = null
+        resetStreamFallbacks()
         if (sessionId.isNotBlank()) {
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching {
@@ -1650,7 +1777,10 @@ data class StreamPlayback(
     val headers: Map<String, String> = emptyMap(),
     /** Side-loaded subtitle tracks (url/label/language maps) for
      *  external internet streams returned by /api/resolve. */
-    val subtitles: List<Map<String, String>> = emptyList()
+    val subtitles: List<Map<String, String>> = emptyList(),
+    /** True when this is a /api/resolve internet stream (multiple
+     *  candidates, auto-fallback + PlayerScreen source picker). */
+    val isInternet: Boolean = false
 ) {
     fun toMediaItem(): MediaItemEntity = MediaItemEntity(
         id = -(kotlin.math.abs(tmdbId).coerceAtLeast(1)),

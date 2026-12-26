@@ -290,18 +290,14 @@ object StreamClient {
         year: Int?,
         season: Int? = null,
         episode: Int? = null,
-        imdbId: String? = null
+        imdbId: String? = null,
+        timeoutSec: Long = 20
     ): ResolvedStream {
-        val json = resolveExternalRaw(settings, title, tmdbId, mediaType, year, season, episode, imdbId)
+        val json = resolveExternalRaw(
+            settings, title, tmdbId, mediaType, year, season, episode, imdbId, timeoutSec
+        )
         val streamUrl = json.optString("streamUrl")
         val magnet = json.optString("magnet")
-        if (streamUrl.isBlank() && magnet.isBlank()) {
-            val err = json.optString("error")
-            if (err.isNotBlank()) {
-                throw IllegalStateException("resolve failed: $err")
-            }
-            throw IllegalStateException("no stream found")
-        }
         val headers = json.optJSONObject("headers")
         val headerMap = HashMap<String, String>()
         if (headers != null) {
@@ -325,7 +321,70 @@ object StreamClient {
         }
         val provider = json.optString("provider")
         val quality = json.optString("quality")
-        return ResolvedStream(streamUrl, headerMap, subs, provider, quality, magnet)
+        val candidates = parseResolvedCandidates(
+            json, headerMap, provider, quality, streamUrl, magnet
+        )
+        val winner = candidates.firstOrNull { it.url.isNotBlank() || it.magnet.isNotBlank() }
+            ?: throw IllegalStateException(
+                json.optString("error").ifBlank { "no stream found" }
+            )
+        return ResolvedStream(
+            streamUrl = winner.url.ifBlank { streamUrl },
+            headers = winner.headers.ifEmpty { headerMap },
+            subtitles = subs,
+            provider = winner.provider.ifBlank { provider },
+            quality = winner.quality.ifBlank { quality },
+            magnet = winner.magnet,
+            candidates = candidates
+        )
+    }
+
+    /** Parse the optional `streams` array from /api/resolve. When the
+     *  host returns none (older server), a single candidate is built from
+     *  the top-level streamUrl/magnet. */
+    private fun parseResolvedCandidates(
+        json: JSONObject,
+        fallbackHeaders: Map<String, String>,
+        fallbackProvider: String,
+        fallbackQuality: String,
+        fallbackUrl: String,
+        fallbackMagnet: String
+    ): List<ResolvedCandidate> {
+        val arr = json.optJSONArray("streams")
+        if (arr == null || arr.length() == 0) {
+            return listOf(ResolvedCandidate(
+                fallbackUrl, fallbackMagnet, fallbackHeaders,
+                fallbackProvider, fallbackQuality
+            ))
+        }
+        val out = ArrayList<ResolvedCandidate>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val url = o.optString("url")
+            val magnet = o.optString("magnet")
+            if (url.isBlank() && magnet.isBlank()) continue
+            val headers = HashMap<String, String>()
+            o.optJSONObject("headers")?.let { h ->
+                val keys = h.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    headers[k] = h.getString(k)
+                }
+            }
+            out.add(ResolvedCandidate(
+                url = url,
+                magnet = magnet,
+                headers = headers,
+                provider = o.optString("provider").ifBlank { o.optString("name") },
+                quality = o.optString("quality").ifBlank { o.optString("title") }
+            ))
+        }
+        return if (out.isEmpty()) {
+            listOf(ResolvedCandidate(
+                fallbackUrl, fallbackMagnet, fallbackHeaders,
+                fallbackProvider, fallbackQuality
+            ))
+        } else out
     }
 
     /** GET /api/resolve with JSON parsing (returns the raw body). */
@@ -337,7 +396,8 @@ object StreamClient {
         year: Int?,
         season: Int? = null,
         episode: Int? = null,
-        imdbId: String? = null
+        imdbId: String? = null,
+        timeoutSec: Long = 20
     ): JSONObject {
         val params = LinkedHashMap<String, String>()
         params["title"] = title
@@ -352,7 +412,7 @@ object StreamClient {
             .newBuilder()
         params.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
         val url = urlBuilder.build()
-        val raw = client.newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
+        val raw = client.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS).build()
             .newCall(request(settings, url).build()).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
