@@ -420,15 +420,12 @@ private fun TmdbRequestCard(
                         contentDescription = item.displayTitle,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
-                            .graphicsLayer {
-                                alpha = if (focused) 0.85f else 1f
-                            }
                     )
                     // Clear "this is selected" indicator for TV remote navigation.
                     if (focused) {
                         Box(
                             Modifier.align(Alignment.Center).width(56.dp).height(56.dp)
-                                .clip(RoundedCornerShape(28.dp)).background(FlameRed),
+                                .background(FlameRed),
                             contentAlignment = Alignment.Center
                         ) { Text("▶", color = Color.White, fontSize = 22.sp) }
                     }
