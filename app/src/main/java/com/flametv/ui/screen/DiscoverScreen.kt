@@ -342,7 +342,7 @@ fun DiscoverScreen(
                     contentPadding = PaddingValues(horizontal = pagePad),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(row.items, key = { "${it.id}" }) { item ->
+                    items(row.items, key = { "${row.mediaType}-${it.id}" }) { item ->
                         val key = DownloadRequest.keyFor(row.mediaType, item.id)
                         TmdbRequestCard(
                             item = item,
