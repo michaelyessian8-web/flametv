@@ -411,6 +411,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun handleResolveFailure(message: String) {
+        _streamStatus.value = null
+        if (nextUntriedCandidateIndex() >= 0) {
+            viewModelScope.launch { advanceStreamCandidate() }
+        } else {
+            _streamMessage.value = message
+        }
+    }
+
     /**
      * Prepare the candidate list for a library file played through the
      * player/{itemId} route: the saved library file is always candidate 0;
