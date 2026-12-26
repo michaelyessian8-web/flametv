@@ -189,6 +189,42 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // ---- All-episode list for a library show ------------------------------
+    // The library details page lists every episode of the series, including
+    // ones that are not in the library folder; those stream through the same
+    // /api/resolve path Discover uses, so playback matches Discover.
+    private val _libraryShowEpisodes =
+        MutableStateFlow<List<com.flametv.data.network.TmdbEpisode>>(emptyList())
+    val libraryShowEpisodes: StateFlow<List<com.flametv.data.network.TmdbEpisode>> = _libraryShowEpisodes
+    private val _libraryShowEpisodesLoading = MutableStateFlow(false)
+    val libraryShowEpisodesLoading: StateFlow<Boolean> = _libraryShowEpisodesLoading
+    private var libraryShowEpisodesJob: Job? = null
+
+    fun loadLibraryShowEpisodes(tmdbId: Int) {
+        libraryShowEpisodesJob?.cancel()
+        if (tmdbId <= 0) {
+            _libraryShowEpisodes.value = emptyList()
+            _libraryShowEpisodesLoading.value = false
+            return
+        }
+        libraryShowEpisodesJob = viewModelScope.launch(Dispatchers.IO) {
+            _libraryShowEpisodesLoading.value = true
+            val key = preferences.settings.first().tmdbApiKey.trim()
+            val allEpisodes = if (key.isBlank()) emptyList() else {
+                val seasons = runCatching { TmdbClient.api.getTv(key, tmdbId).seasons }
+                    .getOrNull().orEmpty()
+                    .filter { it.seasonNumber > 0 }
+                    .sortedBy { it.seasonNumber }
+                seasons.flatMap { s ->
+                    runCatching { TmdbClient.api.getSeason(key, tmdbId, s.seasonNumber).episodes }
+                        .getOrNull().orEmpty()
+                }.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+            }
+            _libraryShowEpisodes.value = allEpisodes
+            _libraryShowEpisodesLoading.value = false
+        }
+    }
+
     private var discoverMoviePage = 1
     private var discoverTvPage = 1
     private var discoverMovieDone = false
