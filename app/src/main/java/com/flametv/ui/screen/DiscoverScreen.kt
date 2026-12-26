@@ -128,12 +128,6 @@ fun DiscoverScreen(
             onOpenStream()
         }
     }
-    val streamPlayback by viewModel.streamPlayback.collectAsState()
-    LaunchedEffect(streamPlayback?.url) {
-        if (!streamPlayback?.url.isNullOrBlank()) {
-            onOpenStream()
-        }
-    }
     LaunchedEffect(stream?.ready, stream?.id, stream?.path) {
         val ready = stream
         if (ready?.ready == true && !ready.path.isNullOrBlank()) {
@@ -669,38 +663,8 @@ private fun TmdbDetailView(
                         // series is listed (not just one season's worth).
                         val bySeason = episodes.groupBy { it.seasonNumber }
                             .toSortedMap()
-                        bySeason.forEach { seasonNum, eps ->
-                            Text(
-                                "Season $seasonNum",
-                                color = Color(0xFFB3B3B3), fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(top = 10.dp)
-                            )
-                            eps.sortedWith(compareBy({ it.episodeNumber })).forEach { ep ->
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .background(Color(0xFF1C1C22), RoundedCornerShape(8.dp))
-                                        .padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("S%02dE%02d".format(ep.seasonNumber, ep.episodeNumber) +
-                                                (if (ep.name.isNotBlank()) " · ${ep.name}" else ""),
-                                            color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                        if (ep.overview.isNotBlank()) {
-                                            Text(ep.overview, color = TextSecondary, fontSize = 11.sp,
-                                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(top = 2.dp))
-                                        }
-                                    }
-                                    Button(
-                                        onClick = { onStreamEpisode(ep) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = FlameRed, contentColor = Color.White),
-                                        modifier = Modifier.height(36.dp).tvActivate { onStreamEpisode(ep) }
-                                    ) { Text("∞  Stream", fontSize = 12.sp) }
-                                }
-                            }
+                        bySeason.forEach { (seasonNum, eps) ->
+                            SeasonEpisodeRow(seasonNum, eps, onStreamEpisode)
                         }
                         if (episodes.isEmpty()) {
                             Text("No episodes found.", color = TextSecondary, fontSize = 14.sp)
@@ -916,4 +880,44 @@ private fun requestStateLabel(state: String): String = when (state) {
     "blocked" -> "Phone only"
     "error" -> "Retry from phone"
     else -> state.replaceFirstChar { it.uppercase() }
+}
+
+/** Renders one season header plus all its episodes as streamable rows. */
+@Composable
+private fun SeasonEpisodeRow(
+    seasonNum: Int,
+    eps: List<TmdbEpisode>,
+    onStreamEpisode: (TmdbEpisode) -> Unit
+) {
+    Text(
+        "Season $seasonNum",
+        color = Color(0xFFB3B3B3), fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier.padding(top = 10.dp)
+    )
+    eps.sortedWith(compareBy({ it.episodeNumber })).forEach { ep ->
+        Row(
+            Modifier.fillMaxWidth()
+                .background(Color(0xFF1C1C22), RoundedCornerShape(8.dp))
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("S%02dE%02d".format(ep.seasonNumber, ep.episodeNumber) +
+                        (if (ep.name.isNotBlank()) " · ${ep.name}" else ""),
+                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                if (ep.overview.isNotBlank()) {
+                    Text(ep.overview, color = TextSecondary, fontSize = 11.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+            Button(
+                onClick = { onStreamEpisode(ep) },
+                colors = ButtonDefaults.buttonColors(containerColor = FlameRed, contentColor = Color.White),
+                modifier = Modifier.height(36.dp).tvActivate { onStreamEpisode(ep) }
+            ) { Text("∞  Stream", fontSize = 12.sp) }
+        }
+    }
 }

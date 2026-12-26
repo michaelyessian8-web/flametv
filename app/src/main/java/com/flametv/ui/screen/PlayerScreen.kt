@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -362,10 +363,10 @@ fun PlayerScreen(
 
     /** The session currently active (ExoPlayer preferred, else VLC). */
     val activeSession: Any? = exoSession ?: vlcSession
-    fun currentPosition() = exoSession?.getCurrentPosition() ?: vlcSession?.getCurrentPosition() ?: 0L
-    fun duration() = exoSession?.getDuration() ?: vlcSession?.getDuration() ?: 0L
-    fun isPlaying() = exoSession?.isPlaying() == true || vlcSession?.isPlaying() == true
-    fun togglePlay() {
+    val currentPosition: () -> Long = { exoSession?.getCurrentPosition() ?: vlcSession?.getCurrentPosition() ?: 0L }
+    val duration: () -> Long = { exoSession?.getDuration() ?: vlcSession?.getDuration() ?: 0L }
+    val isPlaying: () -> Boolean = { exoSession?.isPlaying() == true || vlcSession?.isPlaying() == true }
+    val togglePlay = {
         when {
             exoSession?.isPlaying() == true -> exoSession?.pause()
             vlcSession?.isPlaying() == true -> vlcSession?.pause()
@@ -373,7 +374,7 @@ fun PlayerScreen(
             vlcSession != null -> vlcSession?.play()
         }
     }
-    fun seekTo(ms: Long) {
+    val seekTo = { ms: Long ->
         val d = duration()
         exoSession?.seekTo(ms.coerceIn(0, d.coerceAtLeast(0)))
         vlcSession?.seekTo(ms.coerceIn(0, d.coerceAtLeast(0)))
@@ -465,7 +466,7 @@ fun PlayerScreen(
         }
     }
 
-    private fun releaseSessions() {
+    val releaseSessions = {
         vlcSession?.let {
             ActivePlayerRegistry.release(it, instanceToken)
             it.release()
