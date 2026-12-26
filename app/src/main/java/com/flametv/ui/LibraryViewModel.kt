@@ -14,7 +14,7 @@ import com.flametv.data.database.MediaItemEntity
 import com.flametv.data.network.TmdbClient
 import com.flametv.data.network.ExternalCatalog
 import com.flametv.data.network.StreamClient
-import com.flametv.data.network.ResolvedCandidate
+import com.flametv.data.network.StreamClient.ResolvedCandidate
 import com.flametv.data.network.StreamStatus
 import com.flametv.data.network.TmdbItem
 import com.flametv.data.repository.MediaRepository

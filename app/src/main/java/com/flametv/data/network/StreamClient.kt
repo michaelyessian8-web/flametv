@@ -263,6 +263,17 @@ object StreamClient {
             .toString()
     }
 
+    /** One candidate from the host's /api/resolve `streams` array. The
+     *  client tries them in order and moves to the next when a torrent is
+     *  dead (no data / player error). */
+    data class ResolvedCandidate(
+        val url: String = "",
+        val magnet: String = "",
+        val headers: Map<String, String> = emptyMap(),
+        val provider: String = "",
+        val quality: String = ""
+    )
+
     /** Result of an /api/resolve call: the winning stream URL plus the
      *  response headers (Referer, User-Agent, Authorization, Cookie),
      *  any subtitles returned by the host, and provider/quality labels. */
@@ -274,7 +285,10 @@ object StreamClient {
         val quality: String = "",
         /** Magnet link when the host resolved a torrent (Orion) instead
          *  of a direct http(s) URL: play via the TorrServer stream flow. */
-        val magnet: String = ""
+        val magnet: String = "",
+        /** Every candidate the host returned, best first. The first entry
+         *  mirrors streamUrl/magnet for backward compatibility. */
+        val candidates: List<ResolvedCandidate> = emptyList()
     )
 
     /**
