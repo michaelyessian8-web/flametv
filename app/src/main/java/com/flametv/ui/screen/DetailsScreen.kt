@@ -156,7 +156,7 @@ private fun TvShowDetails(
     onPlay: (MediaItemEntity, Boolean) -> Unit
 ) {
     val all by viewModel.allItems.collectAsState()
-    val episodes = remember(all, start.showKey) { episodesForShow(all, start) }
+    val episodes = remember(all, start.id) { episodesForShow(all, start) }
     val seasons = remember(episodes) { episodes.mapNotNull { it.season }.distinct().sorted() }
     var selectedSeason by remember(start.id) { mutableIntStateOf(start.season ?: seasons.firstOrNull() ?: 1) }
     if (selectedSeason !in seasons && seasons.isNotEmpty()) selectedSeason = seasons.first()

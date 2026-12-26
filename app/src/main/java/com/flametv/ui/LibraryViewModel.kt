@@ -1458,10 +1458,32 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 }
 
-/** Episodes of one show, numerically sorted - the grouping used by TV-detail + Next Episode. */
-fun episodesForShow(items: List<MediaItemEntity>, anyEpisode: MediaItemEntity): List<MediaItemEntity> =
-    items.filter { it.isTv && it.showKey == anyEpisode.showKey }
-        .sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }))
+/** Episodes of one show, numerically sorted - the grouping used by TV-detail
+ *  + Next Episode. Matching uses the show's TMDB id when present and falls
+ *  back to the normalized title, so an un-enriched duplicate row of the same
+ *  series is still found instead of showing a half-empty episode list.
+ *  Duplicate rows for the same episode (same file indexed twice) collapse to
+ *  the enriched row. */
+fun episodesForShow(items: List<MediaItemEntity>, anchor: MediaItemEntity): List<MediaItemEntity> {
+    val shows = items.filter { it.isTv }
+    val anchorNorm = normalizeShowTitle(anchor.title)
+    val matches = shows.filter { row ->
+        if (anchor.tmdbId != null) {
+            row.tmdbId == anchor.tmdbId ||
+                (row.tmdbId == null && normalizeShowTitle(row.title) == anchorNorm)
+        } else {
+            // Anchor wasn't enriched: every row with the same title belongs
+            // here, including enriched rows, so the details page is complete.
+            normalizeShowTitle(row.title) == anchorNorm
+        }
+    }.sortedWith(
+        compareBy<MediaItemEntity> { it.tmdbId == null }
+            .thenBy { it.season ?: 0 }
+            .thenBy { it.episode ?: 0 }
+    )
+    val seen = mutableSetOf<String>()
+    return matches.filter { seen.add("${it.season ?: 0}:${it.episode ?: 0}") }
+}
 
 fun nextEpisodeAfter(items: List<MediaItemEntity>, current: MediaItemEntity): MediaItemEntity? {
     val eps = episodesForShow(items, current)
@@ -1495,12 +1517,75 @@ fun formatWatchTime(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
-/** Movies + one representative (first episode) per show - for TV Shows rail / search results.
- *  Each show appears once in the library rail; click it to see all episodes on the details page. */
-fun groupedShows(items: List<MediaItemEntity>): List<MediaItemEntity> =
-    items.filter { it.isTv }.groupBy { it.showKey }
-        .values.map { group -> group.sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 })).first() }
+/** Title used to match rows when one copy of a show never received TMDB
+ *  enrichment: drops a trailing year/qualifier so "Breaking Bad" and
+ *  "Breaking Bad (2008)" compare equal. */
+private fun normalizeShowTitle(raw: String): String =
+    raw.replace(Regex("""\s*[\(\[]\s*(?:19|20)\d{2}\s*[\)\]]\s*$"""), "")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+        .lowercase()
+
+/**
+ * One representative (first episode) per show - for the TV Shows rail /
+ * search results. Each show appears once in the library rail; click it to see
+ * all episodes on the details page.
+ *
+ * Rows are grouped by TMDB id when enriched. A row that never got enrichment
+ * still joins the enriched show with the same title, and duplicate rows for
+ * the same show (e.g. an old sync from another host) never produce a second
+ * card. The representative prefers an enriched row, then the first episode.
+ */
+fun groupedShows(items: List<MediaItemEntity>): List<MediaItemEntity> {
+    val shows = items.filter { it.isTv }
+    val enriched = shows.filter { it.tmdbId != null }.groupBy { it.tmdbId }
+    val groups = LinkedHashMap<String, MutableList<MediaItemEntity>>()
+    enriched.forEach { (id, rows) -> groups["tmdb:$id"] = rows.toMutableList() }
+    shows.filter { it.tmdbId == null }.forEach { row ->
+        val norm = normalizeShowTitle(row.title)
+        val targetId = enriched.entries.firstOrNull { entry ->
+            normalizeShowTitle(entry.value.first().title) == norm
+        }?.key
+        val key = if (targetId != null) "tmdb:$targetId" else "title:$norm"
+        groups.getOrPut(key) { mutableListOf() }.add(row)
+    }
+    return groups.values
+        .map { rows ->
+            rows.sortedWith(
+                compareBy<MediaItemEntity> { it.tmdbId == null }
+                    .thenBy { it.season ?: 0 }
+            .thenBy { it.episode ?: 0 }
+            ).first()
+        }
         .sortedBy { it.title.lowercase() }
+}
+
+/** One card per distinct movie: rows sharing a TMDB id (or a title+year when
+ *  un-enriched) collapse, so duplicate rows from re-syncs across hosts don't
+ *  show copies in the Movies tab. */
+fun distinctMovies(items: List<MediaItemEntity>): List<MediaItemEntity> {
+    val movies = items.filter { !it.isTv }
+    val enriched = movies.filter { it.tmdbId != null }.groupBy { it.tmdbId }
+    val groups = LinkedHashMap<String, MutableList<MediaItemEntity>>()
+    enriched.forEach { (id, rows) -> groups["tmdb:$id"] = rows.toMutableList() }
+    movies.filter { it.tmdbId == null }.forEach { row ->
+        val norm = normalizeShowTitle(row.title)
+        val year = row.year ?: 0
+        val target = enriched.entries.firstOrNull { entry ->
+            normalizeShowTitle(entry.value.first().title) == norm &&
+                (entry.value.first().year ?: 0) == year
+        }
+        val key = if (target != null) "tmdb:${target.key}" else "title:$norm@$year"
+        groups.getOrPut(key) { mutableListOf() }.add(row)
+    }
+    return groups.values
+        .map { rows ->
+            rows.sortedWith(
+                compareBy<MediaItemEntity> { it.tmdbId == null }.thenBy { it.addedAt }
+            ).first()
+        }
+        .sortedBy { it.title.lowercase() }
+}
 
 /** One horizontal Discover row: TMDB results plus the media type to queue. */
 data class DiscoverRow(
