@@ -384,6 +384,7 @@ fun PlayerScreen(
     var pendingSubtitleTrackIndex by remember(item.id) { mutableIntStateOf(-1) }
     val streamSourceOptions by viewModel.streamSourceOptions.collectAsState()
     var showSources by remember(item.id) { mutableStateOf(false) }
+    var showAudio by remember(item.id) { mutableStateOf(false) }
     // External players detected on this device (Kodi, VLC app, etc.)
     var externalPlayersAvailable by remember(item.id) { mutableStateOf(emptyList<ExternalVideoPlayer>()) }
 
@@ -541,6 +542,64 @@ fun PlayerScreen(
         var vlcAttempt: VlcPlaybackSession? = null
         var lastError: String? = null
 
+        /** Try bundled LibVLC (software decode) on the same source after
+         *  ExoPlayer fails with a decoder/codec error (e.g. HEVC/AV1 this
+         *  phone cannot hardware-decode). Returns true if VLC took over. */
+        fun tryVlcAfterExoError(resumeMs: Long, carryAudio: Int,
+                                carrySubtitle: Int): Boolean {
+            releaseSessions()
+            try {
+                val s = VlcPlaybackSession(context, vlcTextureView,
+                    allowTenBitHw = tenBit)
+                s.onPositionChanged = { currentMs, _ ->
+                    lastPositionMs = currentMs
+                    healthyTicks = if (currentMs > 0) healthyTicks + 1 else 0
+                    if (healthyTicks >= 5) { healthyTicks = 0; autoRetryCount = 0 }
+                }
+                s.onStateChanged = { _ -> }
+                s.onError = { errorMsg ->
+                    if (vlcSession === s) {
+                        if (!tryFallback(errorMsg)) playbackError = errorMsg
+                    }
+                }
+                var vlcAudioRestored = carryAudio < 0
+                var vlcSubtitleRestored = carrySubtitle < 0
+                s.onTracksChanged = { audioNames, subtitleNames ->
+                    audioOptions = audioNames
+                    if (!vlcAudioRestored && audioNames.isNotEmpty()) {
+                        vlcAudioRestored = true
+                        if (carryAudio in audioNames.indices) {
+                            s.setAudioTrack(carryAudio)
+                        }
+                    }
+                    if (!vlcSubtitleRestored && subtitleNames.isNotEmpty()) {
+                        vlcSubtitleRestored = true
+                        if (carrySubtitle in subtitleNames.indices) {
+                            s.setSubtitleTrack(carrySubtitle)
+                        }
+                    }
+                }
+                s.prepare(
+                    streamUrl,
+                    tenBit = tenBit,
+                    headers = if (streamHeaders.isNotEmpty()) streamHeaders
+                    else null,
+                    subtitles = if (streamSubtitles.isNotEmpty())
+                    streamSubtitles else null
+                )
+                if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
+                s.play()
+                vlcSession = s
+                ActivePlayerRegistry.claim(s, instanceToken)
+                return true
+            } catch (e: Exception) {
+                android.util.Log.e(
+                    "PlayerScreen", "VLC fallback after Exo error failed", e)
+                lastError = e.message ?: lastError
+                return false
+            }
+        }
+
         // 1) Try ExoPlayer (Media3) first - hardware decode, best Range/seek
         try {
             val s = ExoPlayerSession(context, vlcTextureView)
@@ -555,7 +614,23 @@ fun PlayerScreen(
                 // A player error means this source is dead: jump to the next
                 // untried candidate. The session-identity guard ignores late
                 // errors from a source that was already switched away from.
+                // A decoder/hardware error (e.g. HEVC/AV1 this phone cannot
+                // hardware-decode) may still play via VLC software decode on
+                // the same source: try that before giving up on the source.
                 if (exoAttempt === s || exoSession === s) {
+                    val low = errorMsg.lowercase()
+                    val isDecoderErr = low.contains("decoder") ||
+                        low.contains("codec") ||
+                        low.contains("no_exceeds_capabilities") ||
+                        low.contains("mediacodec") ||
+                        low.contains("hevc") || low.contains("av1") ||
+                        low.contains("vp9")
+                    if (isDecoderErr && vlcSession == null) {
+                        if (tryVlcAfterExoError(resumeMs, carryAudio,
+                            carrySubtitle)) {
+                            return@onError
+                        }
+                    }
                     if (!tryFallback(errorMsg)) playbackError = errorMsg
                 }
             }
@@ -871,6 +946,48 @@ fun PlayerScreen(
                 color = YouTubeRed,
                 strokeWidth = 3.dp
             )
+        }
+
+        // Audio track selector (top right) when multiple audio tracks exist.
+        if (audioOptions.size > 1) {
+            Box(Modifier.align(Alignment.TopEnd).padding(16.dp)) {
+                Button(
+                    onClick = { showAudio = true },
+                    shape = RoundedCornerShape(24.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF2A2A2A),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.tvActivate { showAudio = true }
+                ) {
+                    Text("Audio ${audioOptions.size}", fontSize = 13.sp)
+                }
+                DropdownMenu(
+                    expanded = showAudio,
+                    onDismissRequest = { showAudio = false }
+                ) {
+                    audioOptions.forEachIndexed { idx, name ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (idx == (exoSession?.getCurrentAudioTrackIndex()
+                                        ?: vlcSession?.getCurrentAudioTrackIndex()
+                                        ?: -1)) "● $name" else name,
+                                    color = if (idx == (exoSession?.getCurrentAudioTrackIndex()
+                                        ?: vlcSession?.getCurrentAudioTrackIndex()
+                                        ?: -1)) Color(0xFF7CFFB2) else Color.White,
+                                    fontSize = 14.sp
+                                )
+                            },
+                            onClick = {
+                                showAudio = false
+                                exoSession?.setAudioTrack(idx)
+                                vlcSession?.setAudioTrack(idx)
+                            }
+                        )
+                    }
+                }
+            }
         }
 
         // Centre play/pause overlay when paused and not buffering.

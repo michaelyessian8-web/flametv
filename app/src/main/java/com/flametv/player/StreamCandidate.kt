@@ -14,7 +14,9 @@ data class StreamCandidate(
     val url: String? = null,
     val magnet: String? = null,
     val mime: String? = null,
-    val headers: Map<String, String> = emptyMap()
+    val headers: Map<String, String> = emptyMap(),
+    /** Resolved audio language hint ("en", "multi", ISO code, or ""). */
+    val language: String = "",
 ) {
     enum class Kind { LIBRARY, HOST_PLAY, LOCAL_TORRSERVER }
 }

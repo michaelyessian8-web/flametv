@@ -204,24 +204,53 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** Convert one /api/resolve candidate to the unified playback candidate. */
+    /** Convert one /api/resolve candidate to the unified playback candidate.
+     *  Non-English single-language candidates are dropped (blocked) unless the
+     *  quality text advertises multiple audio tracks. */
     private fun resolvedToStreamCandidate(c: ResolvedCandidate): StreamCandidate? {
         val label = describeStreamCandidate(c)
+        val lang = parseCandidateLanguage(c.quality)
+        // Block non-English single-language streams.
+        if (lang != "" && lang != "en" && lang != "multi") return null
         return when {
             c.url.isNotBlank() -> StreamCandidate(
                 label = label,
                 kind = StreamCandidate.Kind.HOST_PLAY,
                 url = c.url,
                 magnet = c.magnet.ifBlank { null },
-                headers = c.headers
+                headers = c.headers,
+                language = lang
             )
             c.magnet.isNotBlank() -> StreamCandidate(
                 label = label,
                 kind = StreamCandidate.Kind.LOCAL_TORRSERVER,
                 magnet = c.magnet,
-                headers = c.headers
+                headers = c.headers,
+                language = lang
             )
             else -> null
+        }
+    }
+
+    /** Heuristic language parse from a candidate's quality/title text. */
+    private fun parseCandidateLanguage(text: String): String {
+        val t = text.lowercase()
+        val multi = t.contains("multi") || t.contains("dual") ||
+            t.contains("ita eng") || t.contains("eng ita") ||
+            t.contains("eng rus") || t.contains("rus eng")
+        val hasEng = t.contains("eng") || t.contains("english")
+        val nonEng = listOf("ita", "rus", "cs", "cz", "spa", "por", "fra",
+            "deu", "jpn", "kor", "chn", "pol", "tur", "ara", "hin", "tam",
+            "tel")
+        val hasNonEng = nonEng.any { n ->
+            Regex("\\b$n\\b").containsMatchIn(t)
+        }
+        val cyrillic = t.contains(Regex("[а-яё]"))
+        return when {
+            multi -> "multi"
+            hasEng && !hasNonEng -> "en"
+            hasNonEng || cyrillic -> "non-en"
+            else -> ""
         }
     }
 
