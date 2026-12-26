@@ -17,6 +17,7 @@ import com.flametv.data.network.StreamClient
 import com.flametv.data.network.StreamClient.ResolvedCandidate
 import com.flametv.data.network.StreamStatus
 import com.flametv.player.StreamCandidate
+import com.flametv.player.StreamResolver
 import com.flametv.data.network.TmdbItem
 import com.flametv.data.repository.MediaRepository
 import com.flametv.data.repository.PreferencesRepository
@@ -119,6 +120,17 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private var streamJob: Job? = null
     private var candidateJob: Job? = null
+    private var playbackResolveJob: Job? = null
+
+    private data class PlaybackMeta(
+        val title: String,
+        val tmdbId: Int,
+        val mediaType: String,
+        val year: Int?,
+        val season: Int?,
+        val episode: Int?
+    )
+    private var playbackMeta: PlaybackMeta? = null
 
     // Playback sources from /api/resolve (or the local library): ordered
     // list + current index. Playback starts at 0 and auto-advances when a
@@ -177,22 +189,95 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun resetStreamFallbacks() {
+        playbackResolveJob?.cancel()
+        playbackResolveJob = null
         internetStreamCandidates = emptyList()
         streamCurrentIndex = 0
         streamIsInternet = false
         _streamSourceOptions.value = emptyList()
     }
 
+    private fun stopStreamSessionAsync(id: String) {
+        if (id.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { StreamClient.stop(preferences.settings.first(), id) }
+        }
+    }
+
     private fun applyStreamCandidate(c: StreamCandidate) {
         val current = _streamPlayback.value ?: return
         val url = c.url?.takeIf { it.isNotBlank() } ?: return
+        if (current.sessionId.isNotBlank()) stopStreamSessionAsync(current.sessionId)
         _streamPlayback.value = current.copy(
+            sessionId = "",
             url = url,
             fileName = url.substringAfterLast('/').substringBefore('?'),
             headers = c.headers,
+            mime = c.mime,
             sourceLabel = "Internet stream · " + c.label.ifBlank { "alternate" }
         )
         refreshStreamSourceOptions()
+    }
+
+    private fun applyResolvedCandidate(c: StreamCandidate, playable: StreamResolver.Resolved) {
+        val current = _streamPlayback.value ?: return
+        if (current.sessionId.isNotBlank() && current.sessionId != playable.sessionId) {
+            stopStreamSessionAsync(current.sessionId)
+        }
+        _streamPlayback.value = current.copy(
+            sessionId = playable.sessionId,
+            url = playable.url,
+            fileName = playable.fileName.ifBlank {
+                playable.url.substringAfterLast('/').substringBefore('?')
+            },
+            headers = playable.headers,
+            mime = playable.mime ?: c.mime,
+            sourceLabel = "Internet stream · " + c.label.ifBlank { "source" }
+        )
+        refreshStreamSourceOptions()
+    }
+
+    /** Resolve one candidate (lazily contacting TorrServer for LOCAL_TORRSERVER). */
+    suspend fun resolvePlaybackCandidate(
+        candidate: StreamCandidate,
+        onStatus: ((StreamStatus) -> Unit)? = null
+    ): StreamResolver.Resolved {
+        val meta = playbackMeta
+        val current = _streamPlayback.value
+        return StreamResolver.resolve(
+            settings = preferences.settings.first(),
+            candidate = candidate,
+            title = meta?.title ?: current?.title ?: "",
+            tmdbId = meta?.tmdbId ?: current?.tmdbId ?: 0,
+            mediaType = meta?.mediaType ?: current?.mediaType ?: "movie",
+            year = meta?.year,
+            season = meta?.season,
+            episode = meta?.episode,
+            onStatus = { status -> onStatus?.invoke(status) }
+        )
+    }
+
+    private fun launchPlaybackResolution(candidate: StreamCandidate, title: String) {
+        playbackResolveJob?.cancel()
+        playbackResolveJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                _streamStatus.value = StreamStatus(
+                    title = title,
+                    state = "starting",
+                    detail = "Connecting to TorrServer…"
+                )
+                val playable = resolvePlaybackCandidate(candidate) { status ->
+                    _streamStatus.value = status
+                }
+                _streamStatus.value = null
+                applyResolvedCandidate(candidate, playable)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _streamStatus.value = null
+                _streamMessage.value = "Could not play source: ${e.message}"
+            }
+        }
     }
 
     // ---- Full-catalog Discover pagination --------------------------------
@@ -828,7 +913,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
      *  enable the Sources dropdown. */
     fun hasRemainingStreamFallbacks(): Boolean =
         streamIsInternet &&
-            _streamPlayback.value?.sessionId.isNullOrBlank() == true &&
+            internetStreamCandidates.isNotEmpty() &&
             streamCurrentIndex < internetStreamCandidates.lastIndex
 
     /** Move to the next best candidate (called automatically when the
@@ -836,14 +921,21 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun advanceStreamCandidate() {
         if (!streamIsInternet) return
         val current = _streamPlayback.value ?: return
-        if (!current.sessionId.isBlank()) return
         if (streamCurrentIndex >= internetStreamCandidates.lastIndex) {
             _streamMessage.value =
                 "None of the ${internetStreamCandidates.size} streams worked for “${current.title}”."
             return
         }
         streamCurrentIndex++
-        applyStreamCandidate(internetStreamCandidates[streamCurrentIndex])
+        refreshStreamSourceOptions()
+        val candidate = internetStreamCandidates[streamCurrentIndex]
+        if (candidate.kind == StreamCandidate.Kind.LOCAL_TORRSERVER &&
+            candidate.url.isNullOrBlank()
+        ) {
+            launchPlaybackResolution(candidate, current.title)
+        } else {
+            applyStreamCandidate(candidate)
+        }
     }
 
     /** User picked a source in the PlayerScreen dropdown. */
@@ -851,9 +943,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         if (!streamIsInternet) return
         if (index !in internetStreamCandidates.indices) return
         val current = _streamPlayback.value ?: return
-        if (!current.sessionId.isBlank()) return
         streamCurrentIndex = index
-        applyStreamCandidate(internetStreamCandidates[index])
+        refreshStreamSourceOptions()
+        val candidate = internetStreamCandidates[index]
+        if (candidate.kind == StreamCandidate.Kind.LOCAL_TORRSERVER &&
+            candidate.url.isNullOrBlank()
+        ) {
+            launchPlaybackResolution(candidate, current.title)
+        } else {
+            applyStreamCandidate(candidate)
+        }
     }
 
     /**
@@ -867,6 +966,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val title = item.displayTitle
         if (title.isBlank() || item.id == 0) return
         val year = (item.releaseDate ?: item.firstAirDate)?.take(4)?.toIntOrNull()
+        playbackMeta = PlaybackMeta(
+            title = title, tmdbId = item.id, mediaType = mediaType,
+            year = year, season = season, episode = episode
+        )
         _streamMessage.value = ""
         _streamCandidates.value = null
         _streamCandidatesLoading.value = false
@@ -925,45 +1028,104 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 }
                 val resolved = resolvedResult
                     ?: throw (lastError ?: IllegalStateException("no stream found"))
-                // Prefer direct URL candidates (the addon returns TorrServer
-                // /play URLs); the remaining ones are auto-fallback entries.
-                // A pure magnet result uses the host's TorrServer flow.
-                val unified = resolved.candidates.mapNotNull(::resolvedToStreamCandidate)
-                val urlCandidates = unified.filter {
-                    it.kind == StreamCandidate.Kind.HOST_PLAY && !it.url.isNullOrBlank()
-                }
-                if (urlCandidates.isEmpty()) {
+                // All /api/resolve candidates become unified sources: direct
+                // /play URLs play immediately, magnet-only entries are
+                // resolved lazily through the host TorrServer when selected.
+                val candidates = resolved.candidates.mapNotNull(::resolvedToStreamCandidate)
+                if (candidates.isEmpty()) {
                     val magnet = resolved.candidates.firstOrNull { it.magnet.isNotBlank() }?.magnet
                         ?: resolved.magnet
                     if (magnet.isBlank()) throw IllegalStateException("no stream found")
-                    beginStream(
-                        title = title, tmdbId = item.id, mediaType = mediaType,
-                        year = year, season = season, episode = episode, hash = null,
-                        posterUrl = item.posterUrl(), overview = item.overview,
+                    val label = resolved.provider.ifBlank { "TorrServer" }
+                    val fallbackCandidate = StreamCandidate(
+                        label = label,
+                        kind = StreamCandidate.Kind.LOCAL_TORRSERVER,
                         magnet = magnet
+                    )
+                    streamIsInternet = true
+                    streamCurrentIndex = 0
+                    internetStreamCandidates = listOf(fallbackCandidate)
+                    refreshStreamSourceOptions()
+                    val playable = StreamResolver.resolve(
+                        settings = settings,
+                        candidate = fallbackCandidate,
+                        title = title,
+                        tmdbId = item.id,
+                        mediaType = mediaType,
+                        year = year,
+                        season = season,
+                        episode = episode,
+                        onStatus = { status -> _streamStatus.value = status }
+                    )
+                    _streamStatus.value = null
+                    _streamPlayback.value = StreamPlayback(
+                        sessionId = playable.sessionId,
+                        title = title,
+                        url = playable.url,
+                        fileName = playable.fileName.ifBlank {
+                            playable.url.substringAfterLast('/').substringBefore('?')
+                        },
+                        posterUrl = item.posterUrl(),
+                        overview = item.overview,
+                        tmdbId = item.id,
+                        mediaType = mediaType,
+                        sizeBytes = 0L,
+                        sourceLabel = "Internet stream · $label",
+                        headers = playable.headers,
+                        subtitles = resolved.subtitles,
+                        mime = playable.mime,
+                        isInternet = true
                     )
                     return@launch
                 }
                 streamIsInternet = true
                 streamCurrentIndex = 0
-                internetStreamCandidates = urlCandidates
+                internetStreamCandidates = candidates
                 refreshStreamSourceOptions()
+                val first = candidates[0]
+                val playable = if (first.kind == StreamCandidate.Kind.LOCAL_TORRSERVER &&
+                    first.url.isNullOrBlank()
+                ) {
+                    StreamResolver.resolve(
+                        settings = settings,
+                        candidate = first,
+                        title = title,
+                        tmdbId = item.id,
+                        mediaType = mediaType,
+                        year = year,
+                        season = season,
+                        episode = episode,
+                        onStatus = { status -> _streamStatus.value = status }
+                    )
+                } else {
+                    StreamResolver.resolve(
+                        settings = settings,
+                        candidate = first,
+                        title = title,
+                        tmdbId = item.id,
+                        mediaType = mediaType,
+                        year = year,
+                        season = season,
+                        episode = episode
+                    )
+                }
                 _streamStatus.value = null
-                val first = urlCandidates[0]
-                val firstUrl = first.url.orEmpty()
                 _streamPlayback.value = StreamPlayback(
-                    sessionId = "",
+                    sessionId = playable.sessionId,
                     title = title,
-                    url = firstUrl,
-                    fileName = firstUrl.substringAfterLast('/').substringBefore('?'),
+                    url = playable.url,
+                    fileName = playable.fileName.ifBlank {
+                        playable.url.substringAfterLast('/').substringBefore('?')
+                    },
                     posterUrl = item.posterUrl(),
                     overview = item.overview,
                     tmdbId = item.id,
                     mediaType = mediaType,
                     sizeBytes = 0L,
                     sourceLabel = "Internet stream · " + first.label.ifBlank { "internet" },
-                    headers = first.headers,
+                    headers = playable.headers,
                     subtitles = resolved.subtitles,
+                    mime = playable.mime ?: first.mime,
                     isInternet = true
                 )
             } catch (e: CancellationException) {
@@ -1010,6 +1172,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         magnet: String? = null,
         torrentUrl: String? = null
     ) {
+        playbackMeta = PlaybackMeta(
+            title = title, tmdbId = tmdbId, mediaType = mediaType,
+            year = year, season = season, episode = episode
+        )
         _streamMessage.value = ""
         _streamCandidates.value = null
         _streamCandidatesLoading.value = false
@@ -1800,6 +1966,9 @@ data class StreamPlayback(
     /** Side-loaded subtitle tracks (url/label/language maps) for
      *  external internet streams returned by /api/resolve. */
     val subtitles: List<Map<String, String>> = emptyList(),
+    /** Optional explicit MIME type for a selected source (override for the
+     *  player's filename-based guess; null = derive from filename/URL). */
+    val mime: String? = null,
     /** True when this is a /api/resolve internet stream (multiple
      *  candidates, auto-fallback + PlayerScreen source picker). */
     val isInternet: Boolean = false
