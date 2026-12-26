@@ -871,7 +871,7 @@ fun PlayerScreen(
     // Container focus for initial focus
     val containerFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { containerFocus.requestFocus() } }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(300); runCatching { containerFocus.requestFocus() } }
     val nextFocus = remember { FocusRequester() }
 
     // Show the Up Next card as the closing credits start (last ~2 min).
