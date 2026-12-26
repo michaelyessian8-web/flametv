@@ -123,7 +123,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     // index. Playback starts at 0 and auto-advances when a torrent is dead
     // (no data / player error); the PlayerScreen "Sources" dropdown lets
     // the user pick any of them.
-    private var streamCandidates: List<ResolvedCandidate> = emptyList()
+    private var internetStreamCandidates: List<ResolvedCandidate> = emptyList()
     private var streamCurrentIndex = 0
     private var streamIsInternet = false
 
@@ -137,7 +137,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val streamSourceOptions: StateFlow<List<StreamSourceOption>> = _streamSourceOptions
 
     private fun refreshStreamSourceOptions() {
-        _streamSourceOptions.value = streamCandidates.mapIndexed { i, c ->
+        _streamSourceOptions.value = internetStreamCandidates.mapIndexed { i, c ->
             StreamSourceOption(i, describeStreamCandidate(c), i == streamCurrentIndex)
         }
     }
@@ -155,7 +155,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun resetStreamFallbacks() {
-        streamCandidates = emptyList()
+        internetStreamCandidates = emptyList()
         streamCurrentIndex = 0
         streamIsInternet = false
         _streamSourceOptions.value = emptyList()
@@ -807,7 +807,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun hasRemainingStreamFallbacks(): Boolean =
         streamIsInternet &&
             _streamPlayback.value?.sessionId.isNullOrBlank() == true &&
-            streamCurrentIndex < streamCandidates.lastIndex
+            streamCurrentIndex < internetStreamCandidates.lastIndex
 
     /** Move to the next best candidate (called automatically when the
      *  current torrent is dead / the player errors). */
@@ -815,23 +815,23 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         if (!streamIsInternet) return
         val current = _streamPlayback.value ?: return
         if (!current.sessionId.isBlank()) return
-        if (streamCurrentIndex >= streamCandidates.lastIndex) {
+        if (streamCurrentIndex >= internetStreamCandidates.lastIndex) {
             _streamMessage.value =
-                "None of the ${streamCandidates.size} streams worked for “${current.title}”."
+                "None of the ${internetStreamCandidates.size} streams worked for “${current.title}”."
             return
         }
         streamCurrentIndex++
-        applyStreamCandidate(streamCandidates[streamCurrentIndex])
+        applyStreamCandidate(internetStreamCandidates[streamCurrentIndex])
     }
 
     /** User picked a source in the PlayerScreen dropdown. */
     fun selectStreamCandidate(index: Int) {
         if (!streamIsInternet) return
-        if (index !in streamCandidates.indices) return
+        if (index !in internetStreamCandidates.indices) return
         val current = _streamPlayback.value ?: return
         if (!current.sessionId.isBlank()) return
         streamCurrentIndex = index
-        applyStreamCandidate(streamCandidates[index])
+        applyStreamCandidate(internetStreamCandidates[index])
     }
 
     /**
@@ -923,7 +923,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 }
                 streamIsInternet = true
                 streamCurrentIndex = 0
-                streamCandidates = urlCandidates
+                internetStreamCandidates = urlCandidates
                 refreshStreamSourceOptions()
                 _streamStatus.value = null
                 val first = urlCandidates[0]
