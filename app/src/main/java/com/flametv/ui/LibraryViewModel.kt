@@ -16,6 +16,7 @@ import com.flametv.data.network.ExternalCatalog
 import com.flametv.data.network.StreamClient
 import com.flametv.data.network.StreamClient.ResolvedCandidate
 import com.flametv.data.network.StreamStatus
+import com.flametv.player.StreamCandidate
 import com.flametv.data.network.TmdbItem
 import com.flametv.data.repository.MediaRepository
 import com.flametv.data.repository.PreferencesRepository
@@ -119,11 +120,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private var streamJob: Job? = null
     private var candidateJob: Job? = null
 
-    // Internet-stream candidates from /api/resolve: ordered list + current
-    // index. Playback starts at 0 and auto-advances when a torrent is dead
-    // (no data / player error); the PlayerScreen "Sources" dropdown lets
-    // the user pick any of them.
-    private var internetStreamCandidates: List<ResolvedCandidate> = emptyList()
+    // Playback sources from /api/resolve (or the local library): ordered
+    // list + current index. Playback starts at 0 and auto-advances when a
+    // torrent is dead (no data / player error); the PlayerScreen "Sources"
+    // dropdown lets the user pick any of them.
+    private var internetStreamCandidates: List<StreamCandidate> = emptyList()
     private var streamCurrentIndex = 0
     private var streamIsInternet = false
 
@@ -138,7 +139,28 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private fun refreshStreamSourceOptions() {
         _streamSourceOptions.value = internetStreamCandidates.mapIndexed { i, c ->
-            StreamSourceOption(i, describeStreamCandidate(c), i == streamCurrentIndex)
+            StreamSourceOption(i, c.label.ifBlank { "Source ${i + 1}" }, i == streamCurrentIndex)
+        }
+    }
+
+    /** Convert one /api/resolve candidate to the unified playback candidate. */
+    private fun resolvedToStreamCandidate(c: ResolvedCandidate): StreamCandidate? {
+        val label = describeStreamCandidate(c)
+        return when {
+            c.url.isNotBlank() -> StreamCandidate(
+                label = label,
+                kind = StreamCandidate.Kind.HOST_PLAY,
+                url = c.url,
+                magnet = c.magnet.ifBlank { null },
+                headers = c.headers
+            )
+            c.magnet.isNotBlank() -> StreamCandidate(
+                label = label,
+                kind = StreamCandidate.Kind.LOCAL_TORRSERVER,
+                magnet = c.magnet,
+                headers = c.headers
+            )
+            else -> null
         }
     }
 
@@ -161,14 +183,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         _streamSourceOptions.value = emptyList()
     }
 
-    private fun applyStreamCandidate(c: ResolvedCandidate) {
+    private fun applyStreamCandidate(c: StreamCandidate) {
         val current = _streamPlayback.value ?: return
+        val url = c.url?.takeIf { it.isNotBlank() } ?: return
         _streamPlayback.value = current.copy(
-            url = c.url,
-            fileName = c.url.substringAfterLast('/').substringBefore('?'),
+            url = url,
+            fileName = url.substringAfterLast('/').substringBefore('?'),
             headers = c.headers,
-            sourceLabel = "Internet stream · " + c.provider.ifBlank { "alternate" } +
-                (if (c.quality.isNotBlank()) " · ${c.quality.substringBefore('\n')}" else "")
+            sourceLabel = "Internet stream · " + c.label.ifBlank { "alternate" }
         )
         refreshStreamSourceOptions()
     }
@@ -906,8 +928,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 // Prefer direct URL candidates (the addon returns TorrServer
                 // /play URLs); the remaining ones are auto-fallback entries.
                 // A pure magnet result uses the host's TorrServer flow.
-                val urlCandidates = resolved.candidates.filter {
-                    it.magnet.isBlank() && it.url.isNotBlank()
+                val unified = resolved.candidates.mapNotNull(::resolvedToStreamCandidate)
+                val urlCandidates = unified.filter {
+                    it.kind == StreamCandidate.Kind.HOST_PLAY && !it.url.isNullOrBlank()
                 }
                 if (urlCandidates.isEmpty()) {
                     val magnet = resolved.candidates.firstOrNull { it.magnet.isNotBlank() }?.magnet
@@ -927,19 +950,18 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 refreshStreamSourceOptions()
                 _streamStatus.value = null
                 val first = urlCandidates[0]
+                val firstUrl = first.url.orEmpty()
                 _streamPlayback.value = StreamPlayback(
                     sessionId = "",
                     title = title,
-                    url = first.url,
-                    fileName = first.url.substringAfterLast('/').substringBefore('?'),
+                    url = firstUrl,
+                    fileName = firstUrl.substringAfterLast('/').substringBefore('?'),
                     posterUrl = item.posterUrl(),
                     overview = item.overview,
                     tmdbId = item.id,
                     mediaType = mediaType,
                     sizeBytes = 0L,
-                    sourceLabel = "Internet stream · " + first.provider.ifBlank { "internet" } +
-                        (if (first.quality.isNotBlank())
-                            " · ${first.quality.substringBefore('\n')}" else ""),
+                    sourceLabel = "Internet stream · " + first.label.ifBlank { "internet" },
                     headers = first.headers,
                     subtitles = resolved.subtitles,
                     isInternet = true
