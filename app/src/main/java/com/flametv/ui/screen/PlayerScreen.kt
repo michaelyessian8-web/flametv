@@ -59,6 +59,8 @@ import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.LocalContext
+import android.app.PictureInPictureParams
+import android.util.Rational
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.viewinterop.AndroidView
@@ -272,6 +274,16 @@ fun PlayerScreen(
     itemOverride: MediaItemEntity? = null
 ) {
     val context = LocalContext.current
+    val activity = context as? android.app.Activity
+    val pipSupported = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
+    fun enterPip() {
+        if (pipSupported && activity != null) {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .build()
+            activity.enterPictureInPictureMode(params)
+        }
+    }
     val all by viewModel.allItems.collectAsState()
     val streamState by viewModel.streamStatus.collectAsState()
     val streamMessage by viewModel.streamMessage.collectAsState()
