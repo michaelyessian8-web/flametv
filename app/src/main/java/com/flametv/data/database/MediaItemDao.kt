@@ -13,6 +13,9 @@ interface MediaItemDao {
     @Query("SELECT * FROM media_items ORDER BY lastPlayedAt DESC, addedAt DESC")
     fun observeAll(): Flow<List<MediaItemEntity>>
 
+    @Query("SELECT * FROM media_items")
+    suspend fun getAll(): List<MediaItemEntity>
+
     @Query("SELECT * FROM media_items WHERE isTv = 0 ORDER BY title ASC")
     fun observeMovies(): Flow<List<MediaItemEntity>>
 

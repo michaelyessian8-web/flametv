@@ -1862,10 +1862,53 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             _isSyncing.value = true
             try {
                 performSync(settings, mirrorForHosting)
+                // Enrich library items missing posters/TMDB IDs via TMDB search
+                viewModelScope.launch(Dispatchers.IO) {
+                    enrichMissingPosters(settings)
+                }
             } catch (e: Exception) {
                 _syncStatus.value = "Sync failed: ${e.message}"
             } finally {
                 _isSyncing.value = false
+            }
+        }
+    }
+
+    /** Search TMDB for library items missing posterUrl or tmdbId and fill them in. */
+    private suspend fun enrichMissingPosters(settings: ServerSettings) {
+        val key = settings.tmdbApiKey.trim()
+        if (key.isBlank()) return
+        val items = database.mediaItemDao().getAll()
+        val missing = items.filter { it.posterUrl.isBlank() || it.tmdbId == null || it.tmdbId == 0 }
+        for (item in missing) {
+            try {
+                val title = item.title.trim()
+                if (title.isBlank()) continue
+                val year = item.year
+                val hits = runCatching {
+                    if (item.isTv) TmdbClient.api.searchTv(key, title).results
+                    else TmdbClient.api.searchMovies(key, title, year = year).results
+                }.getOrNull().orEmpty()
+                val exact = hits.firstOrNull {
+                    val hitTitle = if (item.isTv) it.name ?: "" else it.title ?: ""
+                    hitTitle.equals(title, ignoreCase = true) &&
+                        (year == null || (if (item.isTv) it.firstAirDate else it.releaseDate)?.startsWith(year.toString()) == true)
+                }
+                val hit = exact ?: hits.firstOrNull()
+                if (hit == null) continue
+                val tmdbId = hit.id
+                val posterPath = if (item.isTv) hit.posterPath ?: hit.backdropPath else hit.posterPath
+                val backdropPath = if (item.isTv) hit.backdropPath else hit.backdropPath
+                val updated = item.copy(
+                    tmdbId = tmdbId,
+                    posterUrl = posterPath.ifBlank { item.posterUrl },
+                    backdropUrl = backdropPath.ifBlank { item.backdropUrl },
+                    overview = item.overview.ifBlank { hit.overview ?: "" },
+                    rating = if (item.rating == 0f) hit.voteAverage else item.rating
+                )
+                database.mediaItemDao().update(updated)
+            } catch (e: Exception) {
+                // Skip items that fail to enrich
             }
         }
     }
