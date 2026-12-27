@@ -243,7 +243,7 @@ fun TvDropdownMenu(
 ) {
     if (!expanded || items.isEmpty()) return
 
-    var focusIndex by remember { mutableIntStateOf(coerceIn(0, 0, items.lastIndex)) }
+    var focusIndex by remember { mutableIntStateOf(0) }
     val menuFocus = remember { FocusRequester() }
 
     // Focus the menu when it opens so D-pad navigation works immediately.
