@@ -69,6 +69,10 @@ import com.flametv.player.StreamCandidate
 import com.flametv.ui.LibraryViewModel
 import com.flametv.ui.nextEpisodeAfter
 import com.flametv.ui.tvActivate
+import com.flametv.ui.player.PlaybackErrorMapper
+import com.flametv.ui.player.PlaybackErrorOverlay
+import com.flametv.ui.player.PlaybackErrorUiState
+import com.flametv.ui.player.PlaybackStatusBanner
 import java.io.File
 import kotlin.math.roundToInt
 import com.flametv.player.ExoPlayerSession
@@ -297,6 +301,9 @@ fun PlayerScreen(
     var showNext by remember(item.id) { mutableStateOf(false) }
     var hint by remember { mutableStateOf("") }
     var playbackError by remember(item.id) { mutableStateOf("") }
+    var lastFallbackReason by remember(item.id) { mutableStateOf<String?>(null) }
+    var retryBusy by remember(item.id) { mutableStateOf(false) }
+    var playbackRetryNonce by remember(item.id) { mutableIntStateOf(0) }
     var isBuffering by remember(item.id) { mutableStateOf(true) }
     // Bottom control bar: hidden by default; shown on any interaction, auto-hides
     // after 3s without interaction.
@@ -503,8 +510,10 @@ fun PlayerScreen(
                     ?: activeVlc?.getCurrentSubtitleTrackIndex()?.takeIf { it >= 0 }
                     ?: -1
             playbackError = ""
+            retryBusy = false
             isBuffering = true
             streamStalledSince = 0L
+            lastFallbackReason = null
             releaseSessions()
             viewModel.selectStreamCandidate(candidate)
         }
@@ -515,7 +524,10 @@ fun PlayerScreen(
     val tryFallback: (String?) -> Boolean = { reason ->
         val next = viewModel.nextFallbackCandidate()
         if (next != null) {
-            if (!reason.isNullOrBlank()) hint = reason
+            if (!reason.isNullOrBlank()) {
+                lastFallbackReason = reason
+                hint = "Switching to backup source…"
+            }
             switchTo(next)
             true
         } else {
@@ -525,7 +537,7 @@ fun PlayerScreen(
 
     // Create/recreate session when streamUrl changes or first time.
     // Auto-select: try ExoPlayer first, fall back to VLC if Exo cannot prepare.
-    LaunchedEffect(streamUrl, startFromBeginning, streamHeaders, streamMime) {
+    LaunchedEffect(streamUrl, startFromBeginning, streamHeaders, streamMime, playbackRetryNonce) {
         playbackError = ""
         // Release any previous session first
         releaseSessions()
@@ -561,7 +573,10 @@ fun PlayerScreen(
                 s.onStateChanged = { _ -> }
                 s.onError = { errorMsg ->
                     if (vlcSession === s) {
-                        if (!tryFallback(errorMsg)) playbackError = errorMsg
+                        if (!tryFallback(errorMsg)) {
+                            lastFallbackReason = errorMsg
+                            playbackError = errorMsg
+                        }
                     }
                 }
                 var vlcAudioRestored = carryAudio < 0
@@ -633,7 +648,10 @@ fun PlayerScreen(
                             return@l
                         }
                     }
-                    if (!tryFallback(errorMsg)) playbackError = errorMsg
+                    if (!tryFallback(errorMsg)) {
+                        lastFallbackReason = errorMsg
+                        playbackError = errorMsg
+                    }
                 }
             }
             var exoAudioRestored = carryAudio < 0
@@ -677,7 +695,10 @@ fun PlayerScreen(
                 s.onStateChanged = { _ -> }
                 s.onError = { errorMsg ->
                     if (vlcAttempt === s || vlcSession === s) {
-                        if (!tryFallback(errorMsg)) playbackError = errorMsg
+                        if (!tryFallback(errorMsg)) {
+                            lastFallbackReason = errorMsg
+                            playbackError = errorMsg
+                        }
                     }
                 }
                 var vlcAudioRestored = carryAudio < 0
@@ -803,7 +824,10 @@ fun PlayerScreen(
                                 }
                                 s.onError = { errorMsg ->
                                     if (vlcSession === s) {
-                                        if (!tryFallback(errorMsg)) playbackError = errorMsg
+                                        if (!tryFallback(errorMsg)) {
+                            lastFallbackReason = errorMsg
+                            playbackError = errorMsg
+                        }
                                     }
                                 }
                                 var vlcAudioRestored = carryAudio < 0
@@ -1143,6 +1167,14 @@ fun PlayerScreen(
             }
         }
 
+        // Recoverable source-switch status.
+        if (lastFallbackReason != null && playbackError.isBlank() && isBuffering) {
+            PlaybackStatusBanner(
+                text = "Switching to a backup source…",
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 72.dp).padding(horizontal = 20.dp)
+            )
+        }
+
         // Hint toast (e.g. ±10s, volume).
         if (hint.isNotBlank()) {
             Text(
@@ -1183,66 +1215,86 @@ fun PlayerScreen(
             }
         }
 
-        // Simple error panel (centre) with Retry only.
+        // Error overlay (centre) with plain-language mapping and actions.
         if (playbackError.isNotBlank()) {
-            Column(
-                Modifier.align(Alignment.Center).padding(24.dp)
-                    .background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    "Playback failed", color = Color.White, fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    playbackError, color = Color(0xFFB3B3B3), fontSize = 14.sp,
-                    modifier = Modifier.padding(top = 10.dp)
-                )
-                Button(
-                    onClick = {
-                        playbackError = ""
-                        autoRetryCount = 0
-                        val pos = lastPositionMs
-                        seekTo(pos.coerceAtLeast(0))
-                        togglePlay()
-                    },
-                    shape = RoundedCornerShape(8),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = YouTubeRedDim, contentColor = Color.White
-                    ),
-                    modifier = Modifier.focusRequester(retryFocus).padding(top = 14.dp)
-                        .tvActivate {
+            LaunchedEffect(playbackError) { runCatching { retryFocus.requestFocus() } }
+            val backendLabel = when {
+                vlcSession != null -> "VLC"
+                exoSession != null -> "ExoPlayer"
+                else -> "Player"
+            }
+            val errorState = PlaybackErrorMapper.map(
+                raw = playbackError,
+                backend = backendLabel,
+                activeUrl = streamUrl,
+                sourceCount = streamSourceOptions.size.coerceAtLeast(1),
+                triedCount = 0,
+                lastFallbackReason = lastFallbackReason
+            )
+            Box(Modifier.align(Alignment.Center).padding(24.dp)) {
+                PlaybackErrorOverlay(
+                    state = errorState,
+                    busy = retryBusy,
+                    primaryFocus = retryFocus,
+                    onRetry = {
+                        if (!retryBusy) {
+                            retryBusy = true
                             playbackError = ""
                             autoRetryCount = 0
-                            val pos = lastPositionMs
-                            seekTo(pos.coerceAtLeast(0))
-                            togglePlay()
+                            pendingSeekMs = lastPositionMs
+                            playbackRetryNonce++
+                            retryBusy = false
                         }
-                ) { Text("↺  Retry", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
-
-                // External player fallback: opens the stream in the best
-                // installed external player (VLC app, Kodi, etc.) when the
-                // built-in players cannot play this video.
-                if (externalPlayersAvailable.isNotEmpty()) {
-                    Column(Modifier.padding(top = 12.dp)) {
-                        Text("Or open in:", color = Color(0xFFB3B3B3), fontSize = 13.sp)
-                        externalPlayersAvailable.forEach { player ->
-                            Button(
-                                onClick = {
-                                    playbackError = ""
-                                    ExternalPlayerDetector.openInBestInstalledPlayer(context, streamUrl)
-                                },
-                                shape = RoundedCornerShape(8),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF3F51B5), contentColor = Color.White
-                                ),
-                                modifier = Modifier.tvActivate {
-                                    playbackError = ""
-                                    ExternalPlayerDetector.openInBestInstalledPlayer(context, streamUrl)
-                                }
-                            ) { Text("📱  ${player.displayName}", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                    },
+                    onNextSource = {
+                        val next = viewModel.nextFallbackCandidate()
+                        if (next != null) {
+                            lastFallbackReason = playbackError
+                            switchTo(next)
+                        } else {
+                            hint = "No other source available."
                         }
+                    },
+                    onSwitchBackend = {
+                        // Recreate on same URL; LaunchedEffect will try Exo then VLC.
+                        playbackError = ""
+                        autoRetryCount = 0
+                        pendingSeekMs = lastPositionMs
+                        hint = "Switching player…"
+                        playbackRetryNonce++
+                    },
+                    onOpenSources = {
+                        showSources = streamSourceOptions.size > 1
+                        controlsVisible = true
+                        if (streamSourceOptions.size <= 1) {
+                            hint = "No other sources available for this title."
+                        }
+                    },
+                    onBack = {
+                        playbackError = ""
+                        releaseSessions()
+                        onBack()
+                    }
+                )
+            }
+            if (externalPlayersAvailable.isNotEmpty()) {
+                Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp)) {
+                    Text("Or open in:", color = Color(0xFFB3B3B3), fontSize = 13.sp)
+                    externalPlayersAvailable.forEach { player ->
+                        Button(
+                            onClick = {
+                                playbackError = ""
+                                ExternalPlayerDetector.openInBestInstalledPlayer(context, streamUrl)
+                            },
+                            shape = RoundedCornerShape(8),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF3F51B5), contentColor = Color.White
+                            ),
+                            modifier = Modifier.tvActivate {
+                                playbackError = ""
+                                ExternalPlayerDetector.openInBestInstalledPlayer(context, streamUrl)
+                            }
+                        ) { Text("📱  ${player.displayName}", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
             }
