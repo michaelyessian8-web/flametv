@@ -59,6 +59,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
+    private val appContext = application.applicationContext
 
     private val database = FlameDatabase.get(application)
     private val repository = MediaRepository(database.mediaItemDao())
@@ -1382,7 +1383,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 // three every time), then the saved server, then the prewired
                 // Debian hosts. If the hotspot has no torrent the LAN host
                 // may still have it (and vice versa).
-                val isTv = DeviceRole.isTelevision(application)
+                val isTv = DeviceRole.isTelevision(appContext)
                 val baseUrl = if (isTv) {
                     FlameServer.DEBIAN_HOTSPOT_BASE
                 } else {
