@@ -236,17 +236,20 @@ private fun FlameTvApp() {
                 val merged = remember(allItems, discoverRows) {
                     val movies = allItems.filter { !it.isTv }
                     val shows = allItems.filter { it.isTv }
-                    val extra = discoverRows.mapNotNull { r ->
-                        com.flametv.data.model.MediaItemEntity(
-                            id = r.id,
-                            tmdbId = r.id,
-                            title = r.displayTitle,
-                            isTv = r.mediaType == "tv",
-                            posterUrl = r.posterUrl,
-                            backdropUrl = r.backdropUrl,
-                            overview = r.overview,
-                            year = r.releaseDate?.take(4)?.toIntOrNull()
-                        )
+                    val extra = discoverRows.flatMap { row ->
+                        row.items.map { item ->
+                            com.flametv.data.model.MediaItemEntity(
+                                id = item.id,
+                                url = "", fileName = "", subtitleUrl = null,
+                                title = item.displayTitle,
+                                tmdbId = item.id,
+                                isTv = row.mediaType == "tv",
+                                posterUrl = item.posterUrl,
+                                backdropUrl = item.backdropUrl,
+                                overview = item.overview,
+                                year = item.releaseDate?.take(4)?.toIntOrNull()
+                            )
+                        }
                     }
                     movies + shows + extra
                 }
