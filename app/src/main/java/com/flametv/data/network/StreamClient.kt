@@ -305,7 +305,7 @@ object StreamClient {
         season: Int? = null,
         episode: Int? = null,
         imdbId: String? = null,
-        timeoutSec: Long = 20
+        timeoutSec: Long = 60
     ): ResolvedStream {
         val json = resolveExternalRaw(
             settings, title, tmdbId, mediaType, year, season, episode, imdbId, timeoutSec

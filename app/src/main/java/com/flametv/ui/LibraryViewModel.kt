@@ -147,6 +147,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     )
     private var playbackMeta: PlaybackMeta? = null
 
+    /** Last base that successfully resolved a title via /api/resolve; tried
+     *  first on the next resolve to avoid walking all bases every time. */
+    private var lastSuccessfulBase: String = ""
+
     // Playback sources from /api/resolve (or the local library): ordered
     // list + current index. Playback starts at 0 and auto-advances when a
     // torrent is dead (no data / player error); the PlayerScreen "Sources"
@@ -1374,14 +1378,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }.getOrNull()
                 } else null
-                // Try the saved server first, then the prewired Debian hosts:
-                // if the hotspot has no torrent for this episode the LAN
-                // host may still have it (and vice versa).
+                // Base order: last successful base first (avoids walking all
+                // three every time), then the saved server, then the prewired
+                // Debian hosts. If the hotspot has no torrent the LAN host
+                // may still have it (and vice versa).
                 val bases = buildList {
+                    add(lastSuccessfulBase)
                     add(settings.serverUrl)
                     add(FlameServer.DEBIAN_HOTSPOT_BASE)
                     add(FlameServer.LIBRARY_BASE)
-                }.distinct().filter { it.isNotBlank() }
+                }.filter { it.isNotBlank() }.distinct()
                 var resolvedResult: StreamClient.ResolvedStream? = null
                 var lastError: Exception? = null
                 for (base in bases) {
@@ -1398,6 +1404,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         )
                         if (candidate.candidates.any { it.url.isNotBlank() || it.magnet.isNotBlank() }) {
                             resolvedResult = candidate
+                            lastSuccessfulBase = base
                             break
                         }
                     } catch (e: Exception) {
