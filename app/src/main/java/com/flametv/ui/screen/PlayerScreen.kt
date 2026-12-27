@@ -1455,6 +1455,7 @@ fun PlayerScreen(
                     onNextSource = {
                         if (viewModel.hasRemainingStreamFallbacks()) {
                             lastFallbackReason = playbackError
+                            pendingSeekMs = 0L  // start over on new source
                             viewModel.advanceStreamCandidate()
                         } else {
                             hint = "No other source available."
