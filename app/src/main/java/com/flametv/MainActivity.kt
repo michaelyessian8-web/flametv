@@ -238,7 +238,7 @@ private fun FlameTvApp() {
                     val shows = allItems.filter { it.isTv }
                     val extra = discoverRows.flatMap { row ->
                         row.items.map { item ->
-                            com.flametv.data.model.MediaItemEntity(
+                            com.flametv.data.database.MediaItemEntity(
                                 id = item.id,
                                 url = "", fileName = "", subtitleUrl = null,
                                 title = item.displayTitle,
