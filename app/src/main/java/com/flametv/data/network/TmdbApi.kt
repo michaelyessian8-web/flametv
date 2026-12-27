@@ -108,6 +108,8 @@ interface TmdbApi {
         @Query("sort_by") sortBy: String = "popularity.desc",
         @Query("page") page: Int = 1,
         @Query("vote_count.gte") voteCountGte: Int = 50,
+        @Query("with_watch_providers") withWatchProviders: String? = null,
+        @Query("watch_region") watchRegion: String? = null,
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("language") language: String = "en-US"
     ): TmdbSearchResponse
@@ -118,6 +120,8 @@ interface TmdbApi {
         @Query("sort_by") sortBy: String = "popularity.desc",
         @Query("page") page: Int = 1,
         @Query("vote_count.gte") voteCountGte: Int = 50,
+        @Query("with_watch_providers") withWatchProviders: String? = null,
+        @Query("watch_region") watchRegion: String? = null,
         @Query("language") language: String = "en-US"
     ): TmdbSearchResponse
 }

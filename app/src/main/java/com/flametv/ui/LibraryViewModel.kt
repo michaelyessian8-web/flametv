@@ -772,6 +772,29 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     /** Max UI pages per category: 20 × 100 = 2000 titles. */
     private const val DISCOVER_MAX_UI_PAGES = 20
 
+    /** TMDB watch-provider IDs per streaming platform (US region).
+     *  See https://developers.themoviedb.org/3/watch-providers/get-available-regions
+     *  for the full list. */
+    private object StreamPlatform {
+        data class Provider(
+            val name: String,
+            val providerId: Int,
+            val mediaTypes: List<String> // "movie", "tv", or both
+        )
+        val all = listOf(
+            Provider("Netflix", 8, listOf("movie", "tv")),
+            Provider("Amazon Prime Video", 9, listOf("movie", "tv")),
+            Provider("Hulu", 15, listOf("movie", "tv")),
+            Provider("Disney+", 337, listOf("movie", "tv")),
+            Provider("HBO Max", 384, listOf("movie", "tv")),
+            Provider("Apple TV+", 350, listOf("movie", "tv")),
+            Provider("Paramount+", 531, listOf("movie", "tv")),
+            Provider("Peacock", 356, listOf("movie", "tv")),
+            Provider("Crunchyroll", 299, listOf("tv")),
+            Provider("Starz", 352, listOf("movie", "tv"))
+        )
+    }
+
     private var discoverMovieUiPage = 1
     private var discoverTvUiPage = 1
     private var discoverMovieDone = false
@@ -988,6 +1011,31 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 }
                 add("Trending TV Shows", "tv") {
                     TmdbClient.api.trendingTv(key).results
+                }
+                // Streaming-platform rows: TMDB titles available on each
+                // platform (watch-provider filter, US region). Kept small
+                // (one API page each) so the screen stays snappy.
+                for (plat in StreamPlatform.all) {
+                    if ("movie" in plat.mediaTypes) {
+                        add("${plat.name} Movies", "movie") {
+                            TmdbClient.api.discoverMovies(
+                                key,
+                                page = 1,
+                                withWatchProviders = plat.providerId.toString(),
+                                watchRegion = "US"
+                            ).results
+                        }
+                    }
+                    if ("tv" in plat.mediaTypes) {
+                        add("${plat.name} TV Shows", "tv") {
+                            TmdbClient.api.discoverTv(
+                                key,
+                                page = 1,
+                                withWatchProviders = plat.providerId.toString(),
+                                watchRegion = "US"
+                            ).results
+                        }
+                    }
                 }
                 add("All Movies", "movie") {
                     val items = mutableListOf<TmdbItem>()
