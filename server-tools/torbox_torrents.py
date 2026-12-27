@@ -33,7 +33,7 @@ TORBOX_API = "https://api.torbox.app"
 REQUEST_TIMEOUT = 10  # seconds per request
 
 # API key from environment (set via repo secret / env var on the host)
-TORBOX_API_KEY = os.environ.get("TORBOX_API_KEY", "").strip()
+TORBOX_API_KEY = (os.environ.get("TORBOX_API_KEY") or os.environ.get("TOR_BOX_KEY") or "").strip()
 
 # In-memory cache: infoHash -> (expiry_epoch, cached_bool)
 _cache: dict = {}
