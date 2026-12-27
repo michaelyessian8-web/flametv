@@ -767,10 +767,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     /** How many titles a single Discover "page" shows. TMDB returns ~20
      *  results per API page, so we fetch 5 API pages per UI page (~100 titles). */
-    private const val DISCOVER_TITLES_PER_PAGE = 100
-    private const val DISCOVER_TMDB_PAGES_PER_UI_PAGE = 5
+    private val DISCOVER_TITLES_PER_PAGE = 100
+    private val DISCOVER_TMDB_PAGES_PER_UI_PAGE = 5
     /** Max UI pages per category: 20 × 100 = 2000 titles. */
-    private const val DISCOVER_MAX_UI_PAGES = 20
+    private val DISCOVER_MAX_UI_PAGES = 20
 
     /** TMDB watch-provider IDs per streaming platform (US region).
      *  See https://developers.themoviedb.org/3/watch-providers/get-available-regions
@@ -1046,7 +1046,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         val pageResults = page?.results.orEmpty()
                             .filter { it.id != 0 && it.displayTitle.isNotBlank() }
                         items.addAll(pageResults)
-                        catalogSize += page.totalResults
+                        catalogSize += page?.totalResults ?: 0
                         if (pageResults.isEmpty()) break
                     }
                     discoverMovieUiPage = DISCOVER_TMDB_PAGES_PER_UI_PAGE
@@ -1062,7 +1062,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         val pageResults = page?.results.orEmpty()
                             .filter { it.id != 0 && it.displayTitle.isNotBlank() }
                         items.addAll(pageResults)
-                        catalogSize += page.totalResults
+                        catalogSize += page?.totalResults ?: 0
                         if (pageResults.isEmpty()) break
                     }
                     discoverTvUiPage = DISCOVER_TMDB_PAGES_PER_UI_PAGE
