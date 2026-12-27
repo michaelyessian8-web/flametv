@@ -58,6 +58,13 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
+# TorBox debrid (lazy-tolerant import).
+try:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import torbox_torrents as _torbox_torrents
+except Exception:  # noqa: BLE001
+    _torbox_torrents = None
+
 HOME = "/data/data/com.termux/files/home"
 DEFAULT_MEDIA = os.environ.get("FLAMETV_MEDIA_DIR", "/storage/emulated/0/FlameTV")
 DEFAULT_CONFIG_PATH = os.path.join(HOME, "flametv-automation.json")
@@ -799,6 +806,17 @@ def resolve_request(request, cfg, feed_cache, transmission):
                 "no source matched the title closely enough (or within the size cap)",
             )
             return "no-source"
+
+    # TorBox: if the magnet is cached, use the direct download link
+    # instead of Transmission (faster, no torrent seeding needed).
+    if _torbox_torrents is not None and _torbox_torrents.TORBOX_API_KEY and link.startswith("magnet:"):
+        try:
+            dl = _torbox_torrents.get_download_link(link)
+            if dl:
+                link = dl
+                detail += " (TorBox cached)"
+        except Exception:  # noqa: BLE001
+            pass
 
     result, info = transmission.add(link, cfg["media_dir"])
     state = "duplicate" if result == "duplicate" else "downloading"
