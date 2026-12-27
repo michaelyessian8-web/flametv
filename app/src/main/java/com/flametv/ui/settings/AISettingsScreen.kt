@@ -2,19 +2,20 @@ package com.flametv.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.height
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.weight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
@@ -48,6 +49,9 @@ fun AISettingsScreen(
     onBack: () -> Unit
 ) {
     val aiStatus by viewModel.aiStatus.collectAsState()
+    // Capture delegated properties into local vals so smart casts work
+    val lastError = aiStatus.lastError
+    val latencyMs = aiStatus.latencyMs
 
     androidx.compose.foundation.layout.Box(
         modifier = Modifier.fillMaxSize().background(BackgroundBlack).padding(16.dp)
@@ -91,9 +95,9 @@ fun AISettingsScreen(
                         color = TextSecondary, fontSize = 12.sp
                     )
                 }
-                if (aiStatus.lastError != null && aiStatus.lastError.isNotBlank()) {
+                if (lastError != null && lastError.isNotBlank()) {
                     Text(
-                        "Error: ${aiStatus.lastError.take(60)}",
+                        "Error: ${lastError.take(60)}",
                         color = Color(0xFFFF8A80), fontSize = 11.sp,
                         modifier = Modifier.padding(vertical = 4.dp)
                     )
@@ -103,7 +107,7 @@ fun AISettingsScreen(
             // Status detail row
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 StatusChip(
                     label = "Enabled",
@@ -117,8 +121,8 @@ fun AISettingsScreen(
                 )
                 StatusChip(
                     label = "Latency",
-                    value = aiStatus.latencyMs?.let { "$it ms" } ?: "—",
-                    ok = aiStatus.latencyMs != null && aiStatus.latencyMs > 0
+                    value = latencyMs?.let { "$it ms" } ?: "—",
+                    ok = latencyMs != null && latencyMs > 0
                 )
                 StatusChip(
                     label = "Failures",

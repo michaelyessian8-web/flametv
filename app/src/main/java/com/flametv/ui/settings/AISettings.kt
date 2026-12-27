@@ -39,22 +39,21 @@ data class AIStatus(
         health == "degraded" -> Color(0xFFFF9800)
         else -> Color(0xFF9AA0A6)
     }
+}
 
-    companion {
-        fun fromJson(json: JSONObject): AIStatus {
-            return AIStatus(
-                provider = json.optString("provider", "local-only"),
-                enabled = json.optBoolean("enabled", false),
-                model = json.optString("model", "(provider default)"),
-                health = json.optString("health", "healthy"),
-                failureCount = json.optInt("failure_count", 0),
-                cooldownUntil = json.optLong("cooldown_until", 0L).takeIf { it > 0 },
-                lastError = json.optString("last_error").takeIf { it.isNotBlank() },
-                lastOk = json.optLong("last_ok", 0L).takeIf { it > 0 },
-                latencyMs = json.optLong("latency_ms", -1L).takeIf { it >= 0 },
-                timeoutSec = json.optDouble("timeout_sec", 2.5).toFloat(),
-                apiUrl = json.optString("api_url", "")
-            )
-        }
-    }
+/** Parses AIStatus from a JSON object returned by GET /api/ai/status. */
+fun AIStatus.fromJson(json: JSONObject): AIStatus {
+    return AIStatus(
+        provider = json.optString("provider", "local-only"),
+        enabled = json.optBoolean("enabled", false),
+        model = json.optString("model", "(provider default)"),
+        health = json.optString("health", "healthy"),
+        failureCount = json.optInt("failure_count", 0),
+        cooldownUntil = json.optLong("cooldown_until", 0L).takeIf { it > 0 },
+        lastError = json.optString("last_error").takeIf { it.isNotBlank() },
+        lastOk = json.optLong("last_ok", 0L).takeIf { it > 0 },
+        latencyMs = json.optLong("latency_ms", -1L).takeIf { it >= 0 },
+        timeoutSec = json.optDouble("timeout_sec", 2.5).toFloat(),
+        apiUrl = json.optString("api_url", "")
+    )
 }
