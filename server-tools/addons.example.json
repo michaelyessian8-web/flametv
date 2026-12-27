@@ -1,0 +1,44 @@
+{
+  "addons": [
+    {
+      "id": "torrentio",
+      "name": "Torrentio",
+      "manifest_url": "https://torrentio.strem.fun/manifest.json",
+      "enabled": true,
+      "priority": 100,
+      "timeout_sec": 6
+    },
+    {
+      "id": "fen",
+      "name": "Fen",
+      "manifest_url": "https://fen-stremio-api.glitch.me/manifest.json",
+      "enabled": true,
+      "priority": 90,
+      "timeout_sec": 6
+    },
+    {
+      "id": "riot",
+      "name": "Riot",
+      "manifest_url": "https://riot-debrids-api.vercel.app/manifest.json",
+      "enabled": true,
+      "priority": 80,
+      "timeout_sec": 6
+    },
+    {
+      "id": "beetlejuice",
+      "name": "Beetlejuice",
+      "manifest_url": "https://beetlejuice.strem.fun/manifest.json",
+      "enabled": true,
+      "priority": 70,
+      "timeout_sec": 6
+    }
+  ],
+  "addon_fanout": {
+    "max_workers": 6,
+    "global_deadline_sec": 10,
+    "max_results_total": 25,
+    "max_per_addon": 5,
+    "circuit_breaker_failures": 3,
+    "cooldown_sec": 300
+  }
+}
