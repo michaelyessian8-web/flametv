@@ -1092,41 +1092,45 @@ fun PlayerScreen(
                 )
             }
             .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown) pokeControls()
+                val wasVisible = controlsVisible
+                if (event.type == KeyEventType.KeyDown && !wasVisible) pokeControls()
                 if (playbackError.isNotBlank()) {
                     false
-                } else if (controlsVisible) {
-                    // When controls are visible, let D-pad navigate focus
-                    // (don't consume left/right/up/down so focus moves).
-                    // Center/Enter activates the focused element.
+                } else if (event.key in setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)) {
+                    // Center always toggles play/pause.
+                    if (event.type == KeyEventType.KeyDown) togglePlay()
+                    true
+                } else if (wasVisible) {
+                    // Controls visible: let D-pad navigate focus (return false).
+                    // Volume keys still adjust volume.
                     when (event.key) {
-                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                            togglePlay(); true
-                        }
-                        Key.VolumeUp -> { adjustVolume(1); true }
-                        Key.VolumeDown -> { adjustVolume(-1); true }
+                        Key.VolumeUp -> { if (event.type == KeyEventType.KeyDown) adjustVolume(1); true }
+                        Key.VolumeDown -> { if (event.type == KeyEventType.KeyDown) adjustVolume(-1); true }
                         else -> false
                     }
                 } else {
                     // Controls hidden: D-pad seeks / controls volume.
                     when (event.key) {
                         Key.DirectionLeft -> {
-                            val step = playerSettings.seekSeconds * 1000L
-                            seekTo((currentPosition() - step).coerceAtLeast(0))
-                            hint = "-${playerSettings.seekSeconds}s"; true
+                            if (event.type == KeyEventType.KeyDown) {
+                                val step = playerSettings.seekSeconds * 1000L
+                                seekTo((currentPosition() - step).coerceAtLeast(0))
+                                hint = "-${playerSettings.seekSeconds}s"
+                            }
+                            true
                         }
                         Key.DirectionRight -> {
-                            val step = playerSettings.seekSeconds * 1000L
-                            seekTo((currentPosition() + step).coerceAtMost(duration()))
-                            hint = "+${playerSettings.seekSeconds}s"; true
+                            if (event.type == KeyEventType.KeyDown) {
+                                val step = playerSettings.seekSeconds * 1000L
+                                seekTo((currentPosition() + step).coerceAtMost(duration()))
+                                hint = "+${playerSettings.seekSeconds}s"
+                            }
+                            true
                         }
-                        Key.DirectionUp -> { adjustVolume(1); true }
-                        Key.DirectionDown -> { adjustVolume(-1); true }
-                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                            togglePlay(); true
-                        }
-                        Key.VolumeUp -> { adjustVolume(1); true }
-                        Key.VolumeDown -> { adjustVolume(-1); true }
+                        Key.DirectionUp -> { if (event.type == KeyEventType.KeyDown) adjustVolume(1); true }
+                        Key.DirectionDown -> { if (event.type == KeyEventType.KeyDown) adjustVolume(-1); true }
+                        Key.VolumeUp -> { if (event.type == KeyEventType.KeyDown) adjustVolume(1); true }
+                        Key.VolumeDown -> { if (event.type == KeyEventType.KeyDown) adjustVolume(-1); true }
                         else -> false
                     }
                 }
