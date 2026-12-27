@@ -1122,7 +1122,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val settings = preferences.settings.first()
-                val json = StreamClient().aiStatus(settings)
+                val json = StreamClient.aiStatus(settings)
                 _aiStatus.value = AIStatus.fromJson(json)
             } catch (e: Exception) {
                 _aiStatus.value = AIStatus(

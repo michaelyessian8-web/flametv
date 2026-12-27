@@ -1,5 +1,6 @@
 package com.flametv.ui.settings
 
+import androidx.compose.ui.graphics.Color
 import org.json.JSONObject
 
 /**
@@ -31,12 +32,12 @@ data class AIStatus(
         else -> "Kilo Gateway • Unknown"
     }
 
-    val statusColor: Int get() = when {
-        !enabled -> 0xFF9AA0A6
-        health == "healthy" -> 0xFF4CAF50
-        health == "cooldown" -> 0xFFF44336
-        health == "degraded" -> 0xFFFF9800
-        else -> 0xFF9AA0A6
+    val statusColor: Color get() = when {
+        !enabled -> Color(0xFF9AA0A6)
+        health == "healthy" -> Color(0xFF4CAF50)
+        health == "cooldown" -> Color(0xFFF44336)
+        health == "degraded" -> Color(0xFFFF9800)
+        else -> Color(0xFF9AA0A6)
     }
 
     companion {
