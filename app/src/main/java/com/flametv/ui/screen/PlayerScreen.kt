@@ -1041,33 +1041,40 @@ fun PlayerScreen(
                 if (event.type == KeyEventType.KeyDown) pokeControls()
                 if (playbackError.isNotBlank()) {
                     false
-                } else when (event.key) {
-                    Key.DirectionLeft -> {
-                        val step = playerSettings.seekSeconds * 1000L
-                        seekTo((currentPosition() - step).coerceAtLeast(0))
-                        hint = "-${playerSettings.seekSeconds}s"; true
+                } else if (controlsVisible) {
+                    // When controls are visible, let D-pad navigate focus
+                    // (don't consume left/right/up/down so focus moves).
+                    // Center/Enter activates the focused element.
+                    when (event.key) {
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                            togglePlay(); true
+                        }
+                        Key.VolumeUp -> { adjustVolume(1); true }
+                        Key.VolumeDown -> { adjustVolume(-1); true }
+                        else -> false
                     }
-                    Key.DirectionRight -> {
-                        val step = playerSettings.seekSeconds * 1000L
-                        seekTo((currentPosition() + step).coerceAtMost(duration()))
-                        hint = "+${playerSettings.seekSeconds}s"; true
+                } else {
+                    // Controls hidden: D-pad seeks / controls volume.
+                    when (event.key) {
+                        Key.DirectionLeft -> {
+                            val step = playerSettings.seekSeconds * 1000L
+                            seekTo((currentPosition() - step).coerceAtLeast(0))
+                            hint = "-${playerSettings.seekSeconds}s"; true
+                        }
+                        Key.DirectionRight -> {
+                            val step = playerSettings.seekSeconds * 1000L
+                            seekTo((currentPosition() + step).coerceAtMost(duration()))
+                            hint = "+${playerSettings.seekSeconds}s"; true
+                        }
+                        Key.DirectionUp -> { adjustVolume(1); true }
+                        Key.DirectionDown -> { adjustVolume(-1); true }
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                            togglePlay(); true
+                        }
+                        Key.VolumeUp -> { adjustVolume(1); true }
+                        Key.VolumeDown -> { adjustVolume(-1); true }
+                        else -> false
                     }
-                    Key.DirectionUp -> {
-                        adjustVolume(1); true
-                    }
-                    Key.DirectionDown -> {
-                        adjustVolume(-1); true
-                    }
-                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                        togglePlay(); true
-                    }
-                    Key.VolumeUp -> {
-                        adjustVolume(1); true
-                    }
-                    Key.VolumeDown -> {
-                        adjustVolume(-1); true
-                    }
-                    else -> false
                 }
             }
     ) {
