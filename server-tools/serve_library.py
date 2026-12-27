@@ -93,6 +93,15 @@ except Exception as _tc_error:  # noqa: BLE001
         "[serve_library] TorrentClaw torrents disabled: %s\n" % _tc_error
     )
 
+# TorBox debrid (lazy-tolerant import).
+try:
+    import torbox_torrents as _torbox_torrents
+except Exception as _tb_error:  # noqa: BLE001
+    _torbox_torrents = None
+    sys.stderr.write(
+        "[serve_library] TorBox debrid disabled: %s\n" % _tb_error
+    )
+
 # AI optimization layer via Kilo Gateway (lazy-tolerant import).
 try:
     import ai_assistant as _ai
@@ -1570,6 +1579,21 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                         _tc_candidates = []
                 _arch_candidates = _arch_candidates + _tc_candidates
 
+                # TorBox: upgrade magnet links to direct download links if cached.
+                # This makes ExoPlayer work better (direct HTTP vs torrent stream).
+                if _torbox_torrents is not None and _torbox_torrents.TORBOX_API_KEY:
+                    try:
+                        for _c in _arch_candidates:
+                            _url = _c.get("url", "")
+                            if _url.startswith("magnet:"):
+                                _dl = _torbox_torrents.get_download_link(_url)
+                                if _dl:
+                                    _c["url"] = _dl
+                                    _c["torbox"] = True
+                                    _c["provider"] = _c.get("provider", "") + " (TorBox)"
+                    except Exception:  # noqa: BLE001
+                        pass
+
                 if not imdb_id:
                     if _arch_candidates:
                         _client_host = (self.headers.get("Host") or "192.168.50.1").split(":")[0]
@@ -1602,6 +1626,19 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                             "episode": episode,
                         }
                         _addon_streams = _stremio_addons.fetch_streams_cached(req)
+                        # TorBox: upgrade magnet links to direct download links if cached.
+                        if _torbox_torrents is not None and _torbox_torrents.TORBOX_API_KEY:
+                            try:
+                                for _s in _addon_streams:
+                                    _url = _s.get("url", "")
+                                    if _url.startswith("magnet:"):
+                                        _dl = _torbox_torrents.get_download_link(_url)
+                                        if _dl:
+                                            _s["url"] = _dl
+                                            _s["torbox"] = True
+                                            _s["provider"] = _s.get("provider", "") + " (TorBox)"
+                            except Exception:  # noqa: BLE001
+                                pass
                         if not _addon_streams:
                             # Fallback: try YTS (Yify) movie torrents by title
                             # when no Stremio addon returned results.
@@ -1626,6 +1663,18 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                         })
                                 except Exception:  # noqa: BLE001
                                     _yts_fallback = []
+                            # TorBox: upgrade YTS magnets to direct links if cached.
+                            if _torbox_torrents is not None and _torbox_torrents.TORBOX_API_KEY:
+                                try:
+                                    for _y in _yts_fallback:
+                                        _yl = _y.get("url", "")
+                                        if _yl.startswith("magnet:"):
+                                            _ydl = _torbox_torrents.get_download_link(_yl)
+                                            if _ydl:
+                                                _y["url"] = _ydl
+                                                _y["torbox"] = True
+                                except Exception:  # noqa: BLE001
+                                    pass
                             if _yts_fallback:
                                 self._send_json({
                                     "streamUrl": _yts_fallback[0]["url"],
