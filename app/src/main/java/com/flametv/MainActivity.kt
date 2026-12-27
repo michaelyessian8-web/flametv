@@ -62,6 +62,7 @@ import com.flametv.ui.screen.LibraryScreen
 import com.flametv.ui.screen.PlayerScreen
 import com.flametv.ui.screen.SearchScreen
 import com.flametv.ui.screen.AddTorrentScreen
+import com.flametv.ui.settings.AISettingsScreen
 // removed: ServerSetupScreen (auto-discovery only, no manual server setup UI)
 
 import com.flametv.ui.theme.BackgroundBlack
@@ -103,6 +104,8 @@ private fun railDestinationsFor(isTelevision: Boolean): List<RailDestination> = 
     add(RailDestination("sync", "Sync Library", "⟳"))
     // Magnet/torrent adder moved off Discover into its own phone-only tab
     if (!isTelevision) add(RailDestination("addtorrent", "Add Torrent", "◆"))
+    // AI & Playback Optimization settings (phone and TV)
+    add(RailDestination("settings", "Settings", "⚙"))
 }
 
 @Composable
@@ -172,6 +175,7 @@ private fun FlameTvApp() {
         // manual Reconnect button lives in Server Setup.
         DirectLink.autoStart(serverContext, hostEnabled)
         viewModel.autoSetupAndSync()
+        viewModel.refreshAIStatus()
         // Library auto-refresh: newly finished downloads appear within a
         // minute without reopening the app or visiting Server Setup.
         while (true) {
@@ -260,6 +264,12 @@ private fun FlameTvApp() {
                 // Magnet/torrent adder lives on its own phone-only tab,
                 // keeping Discover a pure browse page.
                 AddTorrentScreen(viewModel = viewModel)
+            }
+            composable("settings") {
+                AISettingsScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() }
+                )
             }
             composable("discover") {
                 // Poster tap opens a TMDB detail page (Play from library /

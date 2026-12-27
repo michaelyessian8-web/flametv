@@ -16,6 +16,7 @@ import com.flametv.data.network.ExternalCatalog
 import com.flametv.data.network.PrivateHosts
 import com.flametv.data.network.StreamClient
 import com.flametv.data.network.TitleStreamCrawler
+import com.flametv.ui.settings.AIStatus
 import com.flametv.data.parser.TorrentFilenameParser
 import com.flametv.data.network.StreamClient.ResolvedCandidate
 import com.flametv.data.network.StreamStatus
@@ -131,6 +132,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private val _streamCandidatesLoading = MutableStateFlow(false)
     val streamCandidatesLoading: StateFlow<Boolean> = _streamCandidatesLoading
+
+    // AI provider status (Kilo Gateway / local-only fallback)
+    private val _aiStatus = MutableStateFlow(com.flametv.ui.settings.AIStatus())
+    val aiStatus: StateFlow<com.flametv.ui.settings.AIStatus> = _aiStatus
 
     private var streamJob: Job? = null
     private var candidateJob: Job? = null
@@ -1108,6 +1113,23 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 _discoverStatus.value = "Could not load TMDB: ${e.message}"
             } finally {
                 _discoverLoading.value = false
+            }
+        }
+    }
+
+    /** Refresh AI provider status from the host (GET /api/ai/status). Fail-safe: never blocks UI. */
+    fun refreshAIStatus() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val settings = preferences.settings.first()
+                val json = StreamClient().aiStatus(settings)
+                _aiStatus.value = AIStatus.fromJson(json)
+            } catch (e: Exception) {
+                _aiStatus.value = AIStatus(
+                    provider = "local-only",
+                    enabled = false,
+                    lastError = e.message
+                )
             }
         }
     }

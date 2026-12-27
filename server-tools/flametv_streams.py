@@ -469,40 +469,44 @@ def search_candidates(request):
             cap = min(cap, int(cfg_cap))
         if addons and not request.get("imdbId") and request.get("tmdbId"):
             request = dict(request, imdbId=stremio_addons.imdb_for(request, tmdb_key))
-        if addons and request.get("imdbId"):
-            base["candidates"] = stremio_addons.fetch_streams(request, addons)
-            # Convert raw streams to candidates using the existing _candidate helper
+        # Stremio addon fan-out: query all enabled addons in parallel via the
+        # registry, deduplicate, cap, rank. Never blocks on one bad addon.
+        if _stremio_addons is not None and request.get("imdbId"):
+            _raw = _stremio_addons.fetch_streams_cached(request)
             converted = []
-            for s in base["candidates"]:
-                link = s["magnet"] or s["httpUrl"]
+            for _s in _raw:
+                link = _s.get("magnet") or _s.get("httpUrl")
                 if not link:
                     continue
                 c = _candidate(
-                    s["title"], link, s["addon"], s.get("score", 90),
-                    s["size"] if isinstance(s["size"], int) and s["size"] > 0 else 0, cap,
+                    _s["title"], link, _s.get("addon", "addon"),
+                    _s.get("score", 90),
+                    _s["size"] if isinstance(_s["size"], int) and _s["size"] > 0 else 0,
+                    cap,
                 )
-                c["fileIdx"] = s["fileIdx"]
-                c["httpUrl"] = s["httpUrl"]
+                c["fileIdx"] = _s["fileIdx"]
+                c["httpUrl"] = _s["httpUrl"]
                 converted.append(c)
             base["candidates"] = converted
             if base["candidates"]:
                 return base
-        # Even without imdbId, try addons by title-only search (some addons
-        # support title-based lookups).
-        if addons and not request.get("imdbId"):
+        # Even without imdbId, try addons by title-only search.
+        if _stremio_addons is not None and not request.get("imdbId"):
             req_by_title = dict(request, imdbId="", tmdbId=0)
-            base["candidates"] = stremio_addons.fetch_streams(req_by_title, addons)
+            _raw = _stremio_addons.fetch_streams_cached(req_by_title)
             converted = []
-            for s in base["candidates"]:
-                link = s["magnet"] or s["httpUrl"]
+            for _s in _raw:
+                link = _s.get("magnet") or _s.get("httpUrl")
                 if not link:
                     continue
                 c = _candidate(
-                    s["title"], link, s["addon"], s.get("score", 85),
-                    s["size"] if isinstance(s["size"], int) and s["size"] > 0 else 0, cap,
+                    _s["title"], link, _s.get("addon", "addon"),
+                    _s.get("score", 85),
+                    _s["size"] if isinstance(_s["size"], int) and _s["size"] > 0 else 0,
+                    cap,
                 )
-                c["fileIdx"] = s["fileIdx"]
-                c["httpUrl"] = s["httpUrl"]
+                c["fileIdx"] = _s["fileIdx"]
+                c["httpUrl"] = _s["httpUrl"]
                 converted.append(c)
             base["candidates"] = converted
             if base["candidates"]:
