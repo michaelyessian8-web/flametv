@@ -1,20 +1,20 @@
 {
   "addons": [
     {
-      "id": "yarr",
-      "name": "YARR! (Yet Another Rapid Retriever)",
-      "manifest_url": "http://127.0.0.1:58827/manifest.json",
-      "enabled": false,
-      "priority": 98,
-      "timeout_sec": 10
-    },
-    {
       "id": "torrentio",
       "name": "Torrentio",
       "manifest_url": "https://torrentio.strem.fun/manifest.json",
       "enabled": true,
       "priority": 100,
       "timeout_sec": 6
+    },
+    {
+      "id": "yarr",
+      "name": "YARR! (Yet Another Rapid Retriever)",
+      "manifest_url": "http://127.0.0.1:58827/manifest.json",
+      "enabled": true,
+      "priority": 98,
+      "timeout_sec": 10
     },
     {
       "id": "orion",
@@ -31,6 +31,54 @@
       "enabled": true,
       "priority": 90,
       "timeout_sec": 8
+    },
+    {
+      "id": "notorrent",
+      "name": "NoTorrent",
+      "manifest_url": "https://addon.notorrent2.workers.dev/manifest.json",
+      "enabled": true,
+      "priority": 88,
+      "timeout_sec": 8
+    },
+    {
+      "id": "hdhub",
+      "name": "HdHub",
+      "manifest_url": "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiI0ZDg2NGFjNi1mNTI3LTRlMTItOTE5My1hNDBlNGQ0M2JkYmYiLCJxdWFsaXRpZXMiOiIxMDgwcCw3MjBwLDQ4MHAiLCJzb3J0IjoiZGVzYyIsIm1xIjoxMCwibXAiOjEwLCJjYXRhbG9ncyI6ImZlYXR1cmVkLHBvcHVsYXIifQ/manifest.json",
+      "enabled": true,
+      "priority": 86,
+      "timeout_sec": 8
+    },
+    {
+      "id": "scplus",
+      "name": "SCPlus",
+      "manifest_url": "https://scplus.duckdns.org/c.12fd22ca096257f9d9a5cbab51314058a85e7014/manifest.json",
+      "enabled": true,
+      "priority": 85,
+      "timeout_sec": 10
+    },
+    {
+      "id": "thepiratebay",
+      "name": "ThePirateBay Catalog",
+      "manifest_url": "https://5db836ec3ef8-thepiratebay-ctl.baby-beamup.club/manifest.json",
+      "enabled": true,
+      "priority": 84,
+      "timeout_sec": 10
+    },
+    {
+      "id": "cinetorrent",
+      "name": "CineTorrent",
+      "manifest_url": "https://150203dd784e-cinetorrent-addon.baby-beamup.club/manifest.json",
+      "enabled": true,
+      "priority": 82,
+      "timeout_sec": 10
+    },
+    {
+      "id": "pipe",
+      "name": "Pipe",
+      "manifest_url": "https://pipe.boringways.workers.dev/eyJyIjpbIjhLIiwiMjE2MHAiLCIxNDQwcCIsIjM2MHAiLCIyNDBwIiwiMTQ0cCIsIlVua25vd24iXSwicSI6WyJDQU0iLCJUUyIsIlRDIiwiU0NSIiwiVW5rbm93biJdLCJ0cyI6InNlZWRlcnMiLCJtcyI6MTAsInMiOjEwLCJ1IjoxLCJ0YiI6IjRkODY0YWM2LWY1MjctNGUxMi05MTkzLWE0MGU0ZDQzYmRiZiJ9/manifest.json",
+      "enabled": true,
+      "priority": 80,
+      "timeout_sec": 10
     },
     {
       "id": "fen",
@@ -58,55 +106,6 @@
       "priority": 70,
       "timeout_sec": 6,
       "_note": "DISABLED: manifest URL no longer resolves (DNS/404)"
-    },
-    {
-      "id": "notorrent",
-      "name": "NoTorrent",
-      "manifest_url": "https://addon.notorrent2.workers.dev/manifest.json",
-      "enabled": true,
-      "priority": 88,
-      "timeout_sec": 8
-    },
-    {
-      "id": "hdhub",
-      "name": "HdHub",
-      "manifest_url": "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiI0ZDg2NGFjNi1mNTI3LTRlMTItOTE5My1hNDBlNGQ0M2JkYmYiLCJxdWFsaXRpZXMiOiIxMDgwcCw3MjBwLDQ4MHAiLCJzb3J0IjoiZGVzYyIsIm1xIjoxMCwibXAiOjEwLCJjYXRhbG9ncyI6ImZlYXR1cmVkLHBvcHVsYXIifQ/manifest.json",
-      "enabled": true,
-      "priority": 86,
-      "timeout_sec": 8
-    },
-    {
-      "id": "thepiratebay",
-      "name": "ThePirateBay Catalog",
-      "manifest_url": "https://5db836ec3ef8-thepiratebay-ctl.baby-beamup.club/manifest.json",
-      "enabled": true,
-      "priority": 84,
-      "timeout_sec": 10
-    },
-    {
-      "id": "cinetorrent",
-      "name": "CineTorrent",
-      "manifest_url": "https://150203dd784e-cinetorrent-addon.baby-beamup.club/manifest.json",
-      "enabled": true,
-      "priority": 82,
-      "timeout_sec": 10
-    },
-    {
-      "id": "pipe",
-      "name": "Pipe",
-      "manifest_url": "https://pipe.boringways.workers.dev/eyJyIjpbIjhLIiwiMjE2MHAiLCIxNDQwcCIsIjM2MHAiLCIyNDBwIiwiMTQ0cCIsIlVua25vd24iXSwicSI6WyJDQU0iLCJUUyIsIlRDIiwiU0NSIiwiVW5rbm93biJdLCJ0cyI6InNlZWRlcnMiLCJtcyI6MTAsInMiOjEwLCJ1IjoxLCJ0YiI6IjRkODY0YWM2LWY1MjctNGUxMi05MTkzLWE0MGU0ZDQzYmRiZiJ9/manifest.json",
-      "enabled": true,
-      "priority": 80,
-      "timeout_sec": 10
-    },
-    {
-      "id": "scplus",
-      "name": "SCPlus",
-      "manifest_url": "https://scplus.duckdns.org/c.12fd22ca096257f9d9a5cbab51314058a85e7014/manifest.json",
-      "enabled": false,
-      "priority": 75,
-      "timeout_sec": 10,
-      "_note": "Disabled by default - enable in ~/addons.json (or FLAMETV_ADDONS_CONFIG) once the manifest is confirmed reachable."
     }
   ],
   "addon_fanout": {
