@@ -1,6 +1,14 @@
 {
   "addons": [
     {
+      "id": "yarr",
+      "name": "YARR! (Yet Another Rapid Retriever)",
+      "manifest_url": "http://127.0.0.1:58827/manifest.json",
+      "enabled": false,
+      "priority": 98,
+      "timeout_sec": 10
+    },
+    {
       "id": "torrentio",
       "name": "Torrentio",
       "manifest_url": "https://torrentio.strem.fun/manifest.json",
