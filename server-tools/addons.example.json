@@ -98,6 +98,15 @@
       "enabled": true,
       "priority": 80,
       "timeout_sec": 10
+    },
+    {
+      "id": "scplus",
+      "name": "SCPlus",
+      "manifest_url": "https://scplus.duckdns.org/c.12fd22ca096257f9d9a5cbab51314058a85e7014/manifest.json",
+      "enabled": false,
+      "priority": 75,
+      "timeout_sec": 10,
+      "_note": "Disabled by default - enable in ~/addons.json (or FLAMETV_ADDONS_CONFIG) once the manifest is confirmed reachable."
     }
   ],
   "addon_fanout": {

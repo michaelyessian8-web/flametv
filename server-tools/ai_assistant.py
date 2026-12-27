@@ -246,6 +246,52 @@ def ai_rewrite_query(title: str, year: Optional[int] = None) -> str:
     return query
 
 
+def ai_parse_search_query(query: str) -> dict:
+    """Parse a natural-language search query into structured parameters.
+
+    Example: "a movie from 2008 featuring adam sandler"
+    Returns: {"year": 2008, "actor": "adam sandler", "media_type": "movie", ...}
+
+    Falls back to empty dict on any failure.
+    """
+    if not _ai_available():
+        return {}
+
+    cache_key = _ai_cache_key({"op": "parse_search_query", "query": query})
+    cached = _ai_cache_get(cache_key)
+    if cached is not None:
+        return cached.get("params", {})
+
+    instruction = ("Parse this natural-language media search request into structured parameters. "
+                   "Extract: media_type (movie/tv/show/series), year (int), actor (string), "
+                   "genre (string), keyword (string), title (string). "
+                   'Output {"media_type": "movie|tv", "year": 2008, "actor": "adam sandler", ...}. '
+                   "Only include fields that are clearly specified.")
+    messages = [
+        {"role": "system", "content": "You are a media search query parser. Return JSON only."},
+        {"role": "user", "content": json.dumps({
+            "task": "parse_search_query",
+            "query": query,
+            "instruction": instruction,
+        })},
+    ]
+    result = _chat_completions(messages)
+    params = {}
+    if result:
+        choice = (result.get("choices") or [{}])[0]
+        content = choice.get("message", {}).get("content", "")
+        parsed = _extract_json_text(content)
+        if parsed and isinstance(parsed, dict):
+            params = {k: v for k, v in parsed.items() if v is not None and v != ""}
+            if "year" in params:
+                try:
+                    params["year"] = int(params["year"])
+                except (ValueError, TypeError):
+                    params.pop("year", None)
+    _ai_cache_put(cache_key, {"params": params})
+    return params
+
+
 def ai_rank_streams(streams: list, title: str) -> list:
     """Ask the AI to re-rank candidate streams.
 

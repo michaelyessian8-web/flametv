@@ -2,6 +2,7 @@ package com.flametv.ui.component
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,19 +12,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,6 +44,7 @@ import com.flametv.data.database.MediaItemEntity
 import com.flametv.ui.isCompactWidth
 import com.flametv.ui.pagePadding
 import com.flametv.ui.tvClickable
+import com.flametv.ui.tvActivate
 import com.flametv.ui.theme.FlameRed
 import com.flametv.ui.theme.FocusYellow
 import com.flametv.ui.theme.SurfaceDark
@@ -198,4 +208,114 @@ fun SectionTitle(text: String) {
         fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(start = pagePadding(), top = 24.dp, bottom = 12.dp)
     )
+}
+
+/** A single selectable item in a [TvDropdownMenu]. */
+data class TvDropdownItem(
+    val label: String,
+    val badge: String = "",
+    val onClick: () -> Unit
+)
+
+/**
+ * D-pad navigable dropdown overlay for TV remotes.
+ *
+ * Material3 [DropdownMenu][androidx.compose.material3.DropdownMenu] does not
+ * deliver D-pad Up/Down to its items on Android TV, so once opened the audio
+ * track and source pickers were unreachable by remote. This replaces them:
+ * a single focusable box handles DirectionUp/Down (moves the highlight),
+ * DirectionCenter/Enter (selects the highlighted item) and Back (dismisses).
+ * Items are also touch-friendly.
+ *
+ * @param expanded whether the menu is shown
+ * @param onDismissRequest called to close the menu
+ * @param items the selectable items
+ * @param selectedIndex the currently-active item (drawn with the accent color)
+ * @param modifier positioning/sizing (e.g. align + padding relative to the anchor)
+ */
+@Composable
+fun TvDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    items: List<TvDropdownItem>,
+    selectedIndex: Int = -1,
+    modifier: Modifier = Modifier,
+) {
+    if (!expanded || items.isEmpty()) return
+
+    var focusIndex by remember { mutableIntStateOf(coerceIn(0, 0, items.lastIndex)) }
+    val menuFocus = remember { FocusRequester() }
+
+    // Focus the menu when it opens so D-pad navigation works immediately.
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            kotlinx.coroutines.delay(60)
+            runCatching { menuFocus.requestFocus() }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .background(Color(0xFF16161C), RoundedCornerShape(8.dp))
+            .padding(4.dp)
+            .focusable()
+            .focusRequester(menuFocus)
+            .onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                when (event.key) {
+                    Key.DirectionUp -> {
+                        focusIndex = (focusIndex - 1).coerceAtLeast(0)
+                        true
+                    }
+                    Key.DirectionDown -> {
+                        focusIndex = (focusIndex + 1).coerceAtMost(items.lastIndex)
+                        true
+                    }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                        items[focusIndex].onClick()
+                        onDismissRequest()
+                        true
+                    }
+                    Key.Back -> {
+                        onDismissRequest()
+                        true
+                    }
+                    else -> false
+                }
+            },
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            items.forEachIndexed { idx, item ->
+                val isCurrent = idx == selectedIndex
+                val isFocused = idx == focusIndex
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 7.dp, horizontal = 10.dp)
+                        .background(
+                            if (isFocused || isCurrent) Color(0xFFD32F2F) else Color.Transparent,
+                            RoundedCornerShape(6.dp)
+                        )
+                        .clickable { item.onClick(); onDismissRequest() },
+                ) {
+                    Column(horizontalAlignment = Alignment.Start) {
+                        Text(
+                            text = item.label,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            maxLines = 2
+                        )
+                        if (item.badge.isNotBlank()) {
+                            Text(
+                                text = item.badge,
+                                color = Color(0xFFA8A8B5),
+                                fontSize = 11.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

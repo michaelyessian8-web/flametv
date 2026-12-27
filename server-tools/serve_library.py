@@ -1702,39 +1702,6 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                     "ai_used": _ai_used,
                                 })
                             else:
-                                # Fallback: try PopcornMovies.st by title
-                                _pm_fallback = []
-                                if _popcornmovies_torrents is not None and _title:
-                                    try:
-                                        _pm = _popcornmovies_torrents.search_popcornmovies(
-                                            title=_title, max_results=8
-                                        )
-                                        for _c in _pm:
-                                            _link = _c.get("magnet") or _c.get("torrent_url") or ""
-                                            if not _link:
-                                                continue
-                                            _pm_fallback.append({
-                                                "url": _link,
-                                                "provider": "PopcornMovies",
-                                                "quality": (_c.get("label") or "") + (
-                                                    f" [{_c.get('size') // (1024*1024)} MB]"
-                                                    if _c.get("size") else ""
-                                                ),
-                                                "popcornmovies": True,
-                                            })
-                                    except Exception:  # noqa: BLE001
-                                        _pm_fallback = []
-                                if _pm_fallback:
-                                    self._send_json({
-                                        "streamUrl": _pm_fallback[0]["url"],
-                                        "provider": _pm_fallback[0]["provider"],
-                                        "quality": _pm_fallback[0]["quality"],
-                                        "streams": _pm_fallback,
-                                        "query_raw": _query_raw,
-                                        "query_normalized": _query_normalized,
-                                        "ai_used": _ai_used,
-                                    })
-                                else:
                                     # Fallback: try TorrentClaw by title
                                     _tc_fallback = []
                                     if _torrentclaw_torrents is not None and _title:

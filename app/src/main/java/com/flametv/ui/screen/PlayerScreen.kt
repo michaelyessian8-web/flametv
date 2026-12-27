@@ -29,8 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -81,6 +79,8 @@ import com.flametv.ui.player.PlayerOptionsSheet
 import com.flametv.data.repository.PlayerSettingsRepository
 import com.flametv.player.PlayerController
 import com.flametv.player.PlaybackStateUtils
+import com.flametv.ui.component.TvDropdownItem
+import com.flametv.ui.component.TvDropdownMenu
 import java.io.File
 import kotlin.math.roundToInt
 import com.flametv.player.ExoPlayerSession
@@ -1187,6 +1187,8 @@ fun PlayerScreen(
 
         // Audio track selector (top right) when multiple audio tracks exist.
         if (audioOptions.size > 1) {
+            val currentAudioIdx = exoSession?.getCurrentAudioTrackIndex()
+                ?: vlcSession?.getCurrentAudioTrackIndex() ?: -1
             Box(Modifier.align(Alignment.TopEnd).padding(16.dp)) {
                 Button(
                     onClick = { showAudio = true },
@@ -1199,31 +1201,24 @@ fun PlayerScreen(
                 ) {
                     Text("Audio ${audioOptions.size}", fontSize = 13.sp)
                 }
-                DropdownMenu(
+                TvDropdownMenu(
                     expanded = showAudio,
-                    onDismissRequest = { showAudio = false }
-                ) {
-                    audioOptions.forEachIndexed { idx, name ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (idx == (exoSession?.getCurrentAudioTrackIndex()
-                                        ?: vlcSession?.getCurrentAudioTrackIndex()
-                                        ?: -1)) "● $name" else name,
-                                    color = if (idx == (exoSession?.getCurrentAudioTrackIndex()
-                                        ?: vlcSession?.getCurrentAudioTrackIndex()
-                                        ?: -1)) Color(0xFF7CFFB2) else Color.White,
-                                    fontSize = 14.sp
-                                )
-                            },
+                    onDismissRequest = { showAudio = false },
+                    items = audioOptions.mapIndexed { idx, name ->
+                        TvDropdownItem(
+                            label = if (idx == currentAudioIdx) "● $name" else name,
                             onClick = {
                                 showAudio = false
                                 exoSession?.setAudioTrack(idx)
                                 vlcSession?.setAudioTrack(idx)
                             }
                         )
-                    }
-                }
+                    },
+                    selectedIndex = currentAudioIdx,
+                    modifier = Modifier.align(Alignment.TopEnd)
+                        .padding(top = 44.dp, end = 16.dp)
+                        .widthIn(max = 260.dp)
+                )
             }
         }
 
@@ -1322,31 +1317,13 @@ fun PlayerScreen(
                             ) {
                                 Text("Sources ${streamSourceOptions.size}", fontSize = 13.sp)
                             }
-                            DropdownMenu(
+                            TvDropdownMenu(
                                 expanded = showSources,
-                                onDismissRequest = { showSources = false }
-                            ) {
-                                streamSourceOptions.forEach { opt ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Text(
-                                                    if (opt.current) "● ${opt.label}" else opt.label,
-                                                    color = if (opt.current) Color(0xFF7CFFB2)
-                                                    else Color.White,
-                                                    fontSize = 14.sp,
-                                                    maxLines = 2
-                                                )
-                                                if (opt.badge.isNotBlank()) {
-                                                    Text(
-                                                        opt.badge,
-                                                        color = Color(0xFFA8A8B3),
-                                                        fontSize = 11.sp,
-                                                        maxLines = 2
-                                                    )
-                                                }
-                                            }
-                                        },
+                                onDismissRequest = { showSources = false },
+                                items = streamSourceOptions.map { opt ->
+                                    TvDropdownItem(
+                                        label = if (opt.current) "● ${opt.label}" else opt.label,
+                                        badge = opt.badge,
                                         onClick = {
                                             showSources = false
                                             opt.candidate?.let { candidate ->
@@ -1354,8 +1331,12 @@ fun PlayerScreen(
                                             } ?: viewModel.selectStreamCandidate(opt.index)
                                         }
                                     )
-                                }
-                            }
+                                },
+                                selectedIndex = streamSourceOptions.indexOfFirst { it.current },
+                                modifier = Modifier.align(Alignment.Center)
+                                    .padding(top = 8.dp)
+                                    .widthIn(max = 300.dp)
+                            )
                         }
                     }
                     Button(
