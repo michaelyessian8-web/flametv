@@ -412,6 +412,31 @@ fun PlayerScreen(
 
     /** The session currently active (ExoPlayer preferred, else VLC). */
     val activeSession: Any? = exoSession ?: vlcSession
+
+    /** Human-readable label for the active player backend (shown prominently). */
+    val playerBackend: String = when {
+        exoSession != null -> "ExoPlayer"
+        vlcSession != null -> "VLC"
+        else -> "—"
+    }
+
+    /** Announces "Player changed to VLC" etc. when the backend switches. */
+    var lastBackend by remember(item.id) { mutableStateOf("") }
+    var playerChangedHint by remember(item.id) { mutableStateOf("") }
+
+    LaunchedEffect(playerBackend) {
+        if (lastBackend.isNotBlank() && lastBackend != playerBackend) {
+            playerChangedHint = "Player changed to $playerBackend"
+        }
+        lastBackend = playerBackend
+    }
+
+    LaunchedEffect(playerChangedHint) {
+        if (playerChangedHint.isNotBlank()) {
+            kotlinx.coroutines.delay(2_500)
+            playerChangedHint = ""
+        }
+    }
     val currentPosition: () -> Long = { exoSession?.getCurrentPosition() ?: vlcSession?.getCurrentPosition() ?: 0L }
     val duration: () -> Long = { exoSession?.getDuration() ?: vlcSession?.getDuration() ?: 0L }
     val isPlaying: () -> Boolean = { exoSession?.isPlaying() == true || vlcSession?.isPlaying() == true }
@@ -467,10 +492,19 @@ fun PlayerScreen(
     // otherwise the selected source URL (library alternative or server URL).
     val streamUrl = remember(
         item.url, item.fileName,
+        streamPlayback?.url, streamPlayback?.fileName,
         activeSource?.url, activeSource?.fileName, activeSource?.kind
     ) {
-        val rawUrl = activeSource?.url?.takeIf { it.isNotBlank() } ?: item.url
-        val rawName = activeSource?.fileName?.takeIf { it.isNotBlank() } ?: item.fileName
+        val rawUrl = if (libraryRoute) {
+            activeSource?.url?.takeIf { it.isNotBlank() } ?: item.url
+        } else {
+            streamPlayback?.url?.takeIf { it.isNotBlank() } ?: item.url
+        }
+        val rawName = if (libraryRoute) {
+            activeSource?.fileName?.takeIf { it.isNotBlank() } ?: item.fileName
+        } else {
+            streamPlayback?.fileName?.takeIf { it.isNotBlank() } ?: item.fileName
+        }
         val allowLocal = activeSource == null ||
             activeSource.kind == StreamCandidate.Kind.LIBRARY
         if (allowLocal) {
