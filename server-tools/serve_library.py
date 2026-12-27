@@ -32,6 +32,7 @@ import html
 import http.client
 import json
 import os
+import socket
 import select
 import shutil
 import socketserver
@@ -1345,6 +1346,15 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 pass
 
     def do_POST(self):
+        try:
+            self._do_post_body()
+        except Exception as error:  # noqa: BLE001
+            try:
+                self._send_json({"ok": False, "error": str(error)}, 500)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _do_post_body(self):
         if self._is_absolute_uri():
             self._proxy_http()
             return
@@ -1391,6 +1401,16 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             self._do_stream_post()
 
     def do_GET(self):
+        try:
+            self._do_get_body()
+        except Exception as error:  # noqa: BLE001
+            try:
+                self._send_json({"ok": False, "error": str(error)}, 500)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _do_get_body(self):
+        global _streams
         if self._is_absolute_uri():
             self._proxy_http()
             return
@@ -1433,11 +1453,21 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 episode = (qp.get("episode") or [""])[0].strip()
                 if not imdb_id:
                     _title = (qp.get("title") or [""])[0].strip()
+                    _query_raw = _title
+                    _query_normalized = _title
+                    _ai_used = False
+                    if _title and _ai is not None:
+                        try:
+                            _query_normalized = _ai.ai_rewrite_query(_title) or _title
+                            if _query_normalized != _title:
+                                _ai_used = True
+                        except Exception:  # noqa: BLE001
+                            _query_normalized = _title
                     if _title:
                         try:
                             import urllib.request as _ur, urllib.parse as _up
                             _ctype = "series" if media_type in ("tv", "series") else "movie"
-                            _c_url = f"https://v3-cinemeta.strem.io/catalog/{_ctype}/top/search={_up.quote(_title)}.json"
+                            _c_url = f"https://v3-cinemeta.strem.io/catalog/{_ctype}/top/search={_up.quote(_query_normalized)}.json"
                             with _ur.urlopen(_c_url, timeout=10) as _cr:
                                 _metas = (json.loads(_cr.read().decode("utf-8", errors="replace")).get("metas") or [])
                             if _metas:
@@ -1447,10 +1477,11 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 # Archive.org public-domain torrents: searched by title alone
                 # (no imdbId needed). Fail-fast: never blocks other sources.
                 _arch_candidates = []
-                if _title and _arch_torrents is not None:
+                _arch_query = (locals().get('_query_normalized') or locals().get('_title') or locals().get('title') or (qs.get('title', [''])[0] if 'qs' in locals() else '')).strip()
+                if _arch_query and _arch_torrents is not None:
                     try:
                         _arch = _arch_torrents.search_archive_org_torrents(
-                            title=_title, max_results=8
+                            title=_arch_query, max_results=8
                         )
                         _arch_candidates = [
                             {
@@ -1473,6 +1504,9 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                             "provider": _arch_candidates[0]["provider"],
                             "quality": _arch_candidates[0]["quality"],
                             "streams": _arch_candidates,
+                            "query_raw": _query_raw,
+                            "query_normalized": _query_normalized,
+                            "ai_used": _ai_used,
                         })
                     else:
                         self._send_json({"error": "missing imdbId"}, 400)
@@ -1493,8 +1527,8 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                             "season": season,
                             "episode": episode,
                         }
-                        _streams = _stremio_addons.fetch_streams_cached(req)
-                        if not _streams:
+                        _addon_streams = _stremio_addons.fetch_streams_cached(req)
+                        if not _addon_streams:
                             self._send_json({"error": "no stream found"}, 404)
                         else:
                             def _rewrite_addon_host(_url):
@@ -1511,7 +1545,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                 return _url
 
                             _candidates = []
-                            for _s in _streams:
+                            for _s in _addon_streams:
                                 _link = _s.get("magnet") or _s.get("httpUrl") or ""
                                 if not _link:
                                     continue
@@ -1530,6 +1564,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                     _ranked = _ai.ai_rank_streams(_candidates, _title)
                                     if _ranked:
                                         _candidates = _ranked
+                                        _ai_used = True
                                 except Exception:  # noqa: BLE001
                                     pass
                             self._send_json({
@@ -1537,6 +1572,9 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                 "provider": _candidates[0]["provider"],
                                 "quality": _candidates[0]["quality"],
                                 "streams": _candidates,
+                                "query_raw": _query_raw,
+                                "query_normalized": _query_normalized,
+                                "ai_used": _ai_used,
                             })
                 except Exception as error:  # noqa: BLE001
                     self._send_json({"error": str(error)}, 502)
