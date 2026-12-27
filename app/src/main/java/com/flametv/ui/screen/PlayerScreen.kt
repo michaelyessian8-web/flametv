@@ -644,7 +644,7 @@ fun PlayerScreen(
                 s.onPositionChanged = { currentMs, _ ->
                     lastPositionMs = currentMs
                     healthyTicks = if (currentMs > 0) healthyTicks + 1 else 0
-                    if (healthyTicks >= 5) { healthyTicks = 0; autoRetryCount = 0 }
+                    if (healthyTicks >= 5) { healthyTicks = 0; autoRetryCount = 0; viewModel.saveWorkingSource(streamUrl) }
                 }
                 s.onStateChanged = { _ -> }
                 s.onError = { errorMsg ->

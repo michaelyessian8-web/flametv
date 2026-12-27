@@ -33,7 +33,8 @@ data class PlayerSettings(
     val volumeBoost: Boolean = false,
     val wifiOnly: Boolean = false,
     val prebufferSec: Int = 30,
-    val downloadSpeedCapKbps: Int = 0
+    val downloadSpeedCapKbps: Int = 0,
+    val lastWorkingSource: String = ""
 )
 
 class PlayerSettingsRepository(context: Context) {
@@ -60,7 +61,8 @@ class PlayerSettingsRepository(context: Context) {
             volumeBoost = p[VOLUME_BOOST] ?: false,
             wifiOnly = p[WIFI_ONLY] ?: false,
             prebufferSec = p[PREBUFFER_SEC] ?: 30,
-            downloadSpeedCapKbps = p[SPEED_CAP_KBPS] ?: 0
+            downloadSpeedCapKbps = p[SPEED_CAP_KBPS] ?: 0,
+            lastWorkingSource = p[LAST_WORKING_SOURCE] ?: ""
         )
     }
 
@@ -86,7 +88,8 @@ class PlayerSettingsRepository(context: Context) {
                     volumeBoost = p[VOLUME_BOOST] ?: false,
                     wifiOnly = p[WIFI_ONLY] ?: false,
                     prebufferSec = p[PREBUFFER_SEC] ?: 30,
-                    downloadSpeedCapKbps = p[SPEED_CAP_KBPS] ?: 0
+                    downloadSpeedCapKbps = p[SPEED_CAP_KBPS] ?: 0,
+                    lastWorkingSource = p[LAST_WORKING_SOURCE] ?: ""
                 )
             )
             p[PREFERRED_QUALITY] = s.preferredQuality
@@ -108,6 +111,7 @@ class PlayerSettingsRepository(context: Context) {
             p[WIFI_ONLY] = s.wifiOnly
             p[PREBUFFER_SEC] = s.prebufferSec
             p[SPEED_CAP_KBPS] = s.downloadSpeedCapKbps
+            p[LAST_WORKING_SOURCE] = s.lastWorkingSource
         }
     }
 
@@ -131,5 +135,6 @@ class PlayerSettingsRepository(context: Context) {
         val WIFI_ONLY = booleanPreferencesKey("player_wifi_only")
         val PREBUFFER_SEC = intPreferencesKey("player_prebuffer_sec")
         val SPEED_CAP_KBPS = intPreferencesKey("player_download_speed_cap_kbps")
+    val LAST_WORKING_SOURCE = stringPreferencesKey("player_last_working_source")
     }
 }

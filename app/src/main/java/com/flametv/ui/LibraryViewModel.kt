@@ -1430,6 +1430,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
      *  the player's error/stall auto-fallback for every stream type. */
     fun hasRemainingStreamFallbacks(): Boolean = nextUntriedCandidateIndex() >= 0
 
+    /** Persist the last working source URL for cross-session reuse. */
+    fun saveWorkingSource(url: String) {
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            try {
+                playerPreferences.update { it.copy(lastWorkingSource = url) }
+            } catch (_: Exception) { }
+        }
+    }
+
     /** Next untried candidate for auto-fallback, or null when all were tried. */
     fun nextFallbackCandidate(): StreamCandidate? {
         val idx = nextUntriedCandidateIndex()
