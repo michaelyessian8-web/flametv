@@ -55,6 +55,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -891,18 +892,28 @@ fun PlayerScreen(
         Modifier.fillMaxSize().background(Color.Black)
             .focusRequester(containerFocus)
             .focusable()
-            // Any touch-down shows the control bar.
+            // Touch: single tap shows controls; double-tap on the left
+            // third rewinds 30s, right third forwards 30s, centre toggles play.
             .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (event.changes.any { it.changedToDown() }) {
-                            pokeControls()
-                            // Centre tap toggles play/pause.
-                            if (event.changes.any { it.changedToDown() }) togglePlay()
+                detectTapGestures(
+                    onTap = { pokeControls() },
+                    onDoubleTap = { offset ->
+                        pokeControls()
+                        val w = size.width
+                        when {
+                            w <= 0 -> togglePlay()
+                            offset.x < w / 3f -> {
+                                seekTo((currentPosition() - 30_000).coerceAtLeast(0))
+                                hint = "-30s"
+                            }
+                            offset.x > 2f * w / 3f -> {
+                                seekTo((currentPosition() + 30_000).coerceAtMost(duration()))
+                                hint = "+30s"
+                            }
+                            else -> togglePlay()
                         }
                     }
-                }
+                )
             }
             .onKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) pokeControls()
