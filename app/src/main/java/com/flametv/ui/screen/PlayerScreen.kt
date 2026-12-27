@@ -274,14 +274,14 @@ fun PlayerScreen(
     itemOverride: MediaItemEntity? = null
 ) {
     val context = LocalContext.current
-    val activity = context as? android.app.Activity
+    val pipActivity = context as? android.app.Activity
     val pipSupported = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
     fun enterPip() {
-        if (pipSupported && activity != null) {
+        if (pipSupported && pipActivity != null) {
             val params = PictureInPictureParams.Builder()
                 .setAspectRatio(Rational(16, 9))
                 .build()
-            activity.enterPictureInPictureMode(params)
+            pipActivity.enterPictureInPictureMode(params)
         }
     }
     val all by viewModel.allItems.collectAsState()
