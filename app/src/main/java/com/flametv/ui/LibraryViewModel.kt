@@ -1901,8 +1901,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 val backdropPath = if (item.isTv) hit.backdropPath else hit.backdropPath
                 val updated = item.copy(
                     tmdbId = tmdbId,
-                    posterUrl = posterPath.ifBlank { item.posterUrl },
-                    backdropUrl = backdropPath.ifBlank { item.backdropUrl },
+                    posterUrl = posterPath?.ifBlank { item.posterUrl } ?: item.posterUrl,
+                    backdropUrl = backdropPath?.ifBlank { item.backdropUrl } ?: item.backdropUrl,
                     overview = item.overview.ifBlank { hit.overview ?: "" },
                     rating = if (item.rating == 0f) hit.voteAverage else item.rating
                 )
