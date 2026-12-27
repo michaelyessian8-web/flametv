@@ -657,7 +657,8 @@ private fun TmdbDetailView(
                 }
             }
         }
-        if (mediaType == "tv" && (seasons.isNotEmpty() || episodesLoading)) {
+        if (mediaType == "tv" &&
+            (seasons.isNotEmpty() || episodes.isNotEmpty() || episodesLoading)) {
             item {
                 Column(
                     Modifier.padding(start = pagePad, end = overviewEndPad, top = 14.dp),

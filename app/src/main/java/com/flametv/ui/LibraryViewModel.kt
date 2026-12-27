@@ -610,6 +610,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     .orEmpty()
                     .filter { it.seasonNumber > 0 }
                     .sortedBy { it.seasonNumber }
+                // Keep the season list populated too: the detail screen hides
+                // the episode section when seasons is empty.
+                _discoverTvSeasons.value = seasons
                 seasons.flatMap { s ->
                     runCatching { TmdbClient.api.getSeason(key, item.id, s.seasonNumber).episodes }
                         .getOrNull().orEmpty()
