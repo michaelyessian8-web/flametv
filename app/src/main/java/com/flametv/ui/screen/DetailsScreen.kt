@@ -171,7 +171,7 @@ private fun TvShowDetails(
         if (start.tmdbId != null && start.tmdbId > 0) viewModel.loadLibraryShowEpisodes(start.tmdbId)
     }
     val seasons = remember(tmdbEpisodes, episodes) {
-        (tmdbEpisodes.map { it.seasonNumber } + episodes.map { it.season ?: 0 })
+        (tmdbEpisodes.map { it.seasonNumber } + episodes.map { it.season ?: 1 })
             .filter { it > 0 }.distinct().sorted()
     }
     var selectedSeason by remember(start.id) { mutableIntStateOf(start.season ?: seasons.firstOrNull() ?: 1) }
@@ -199,7 +199,7 @@ private fun TvShowDetails(
     val seasonEpisodes: List<ShowEpisode> = remember(selectedSeason, tmdbEpisodes, episodes) {
         val tmdbSeason = tmdbEpisodes.filter { it.seasonNumber == selectedSeason }
             .sortedBy { it.episodeNumber }
-        val librarySeason = episodes.filter { (it.season ?: 0) == selectedSeason }
+        val librarySeason = episodes.filter { (it.season ?: 1) == selectedSeason }
             .sortedBy { it.episode ?: 0 }
         val libraryByNumber = librarySeason.associateBy { it.episode ?: 0 }
         val tmdbNumbers = tmdbSeason.map { it.episodeNumber }.toSet()
