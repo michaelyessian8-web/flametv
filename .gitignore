@@ -12,6 +12,7 @@ docker/library/
 .DS_Store
 .env
 .env.*
+!server-tools/multi-torrserver/.env.example
 .env.local
 .externalNativeBuild/
 flametv-release.p12

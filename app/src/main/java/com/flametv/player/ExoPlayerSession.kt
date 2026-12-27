@@ -5,6 +5,7 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.util.Log
 import android.view.TextureView
+import android.view.View
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -64,6 +65,25 @@ class ExoPlayerSession(
     private var lastVideoWidth = 0
     private var lastVideoHeight = 0
     private var lastPixelRatio = 1f
+    private var pendingSeekMs: Long? = null
+    private var layoutListenerAttached = false
+    private val layoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+        applyAspectFit(right - left, bottom - top)
+    }
+
+    private fun attachLayoutListener() {
+        if (!layoutListenerAttached) {
+            textureView.addOnLayoutChangeListener(layoutListener)
+            layoutListenerAttached = true
+        }
+    }
+
+    private fun detachLayoutListener() {
+        if (layoutListenerAttached) {
+            textureView.removeOnLayoutChangeListener(layoutListener)
+            layoutListenerAttached = false
+        }
+    }
 
     private fun applyAspectFit(viewWidth: Int, viewHeight: Int) {
         if (lastVideoWidth <= 0 || lastVideoHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return
@@ -84,9 +104,7 @@ class ExoPlayerSession(
     }
 
     init {
-        textureView.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
-            applyAspectFit(right - left, bottom - top)
-        }
+        attachLayoutListener()
     }
 
     private val playerListener = object : Player.Listener {
@@ -96,6 +114,12 @@ class ExoPlayerSession(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             onBufferingChanged?.invoke(playbackState == Player.STATE_BUFFERING)
+            if (playbackState == Player.STATE_READY) {
+                pendingSeekMs?.let { pos ->
+                    pendingSeekMs = null
+                    if (pos > 0L) exoPlayer?.seekTo(pos)
+                }
+            }
         }
 
         override fun onTracksChanged(tracks: Tracks) {
@@ -126,8 +150,14 @@ class ExoPlayerSession(
      *  so external https:// streams (e.g. from /api/resolve) work with
      *  proper authentication/referer headers.
      */
-    fun prepare(mediaUrl: String, headers: Map<String, String>? = null, subtitles: List<Map<String, String>>? = null) {
+    fun prepare(
+        mediaUrl: String,
+        headers: Map<String, String>? = null,
+        subtitles: List<Map<String, String>>? = null,
+        mimeType: String? = null
+    ) {
         release()
+        attachLayoutListener()
         try {
             // HttpDataSource with cross-protocol redirects + browser UA;
             // custom request headers (Referer/Authorization/Cookie/UA from
@@ -170,7 +200,10 @@ class ExoPlayerSession(
             player.setVideoTextureView(textureView)
 
             val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(mediaUrl))
-            mimeTypeForFile(mediaUrl)?.let(mediaItemBuilder::setMimeType)
+            (mimeType?.takeIf { it.isNotBlank() } ?: mimeTypeForFile(mediaUrl))
+                ?.let(mediaItemBuilder::setMimeType)
+            subtitleConfigurations(subtitles).takeIf { it.isNotEmpty() }
+                ?.let(mediaItemBuilder::setSubtitleConfigurations)
             player.setMediaItem(mediaItemBuilder.build())
             player.prepare()
             Log.d(TAG, "Prepared media: $mediaUrl")
@@ -194,9 +227,20 @@ class ExoPlayerSession(
         onStateChanged?.invoke(exoPlayer?.isPlaying == true)
     }
 
-    /** Seek to [positionMs] position. Only effective after preparation. */
-    fun seekTo(positionMs: Long) {
-        exoPlayer?.seekTo(positionMs)
+    /** Seek to [positionMs] position. When [whenReady] is true, a seek issued
+     *  before the player reaches READY is deferred until then (preroll seeks
+     *  before READY are silently dropped by Media3). */
+    fun seekTo(positionMs: Long, whenReady: Boolean = false) {
+        val player = exoPlayer
+        if (player == null) {
+            pendingSeekMs = positionMs
+            return
+        }
+        if (whenReady && player.playbackState != Player.STATE_READY) {
+            pendingSeekMs = positionMs
+        } else {
+            player.seekTo(positionMs)
+        }
     }
 
     /** Get current playback position in milliseconds. */
@@ -234,12 +278,20 @@ class ExoPlayerSession(
 
     /** Get current subtitle track index, or -1 if none. */
     fun getCurrentSubtitleTrackIndex(): Int {
-        return -1 // ExoPlayer external subtitle handling
+        return textTrackEntries().indexOfFirst { (group, trackIndex) ->
+            group.isTrackSelected(trackIndex)
+        }
     }
 
     /** Select subtitle track by [index]. */
     fun setSubtitleTrack(index: Int) {
-        // ExoPlayer handles subtitles via track selection
+        if (index < 0) return
+        val player = exoPlayer ?: return
+        val (group, trackIndex) = textTrackEntries().getOrNull(index) ?: return
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+            .build()
         enumerateTracks()
     }
 
@@ -251,7 +303,13 @@ class ExoPlayerSession(
                     ?.takeIf { it.isNotBlank() }
                     ?: "Audio track ${index + 1}"
             }
-            onTracksChanged?.invoke(audioNames, emptyList())
+            val subtitleNames = textTrackEntries().mapIndexed { index, (group, trackIndex) ->
+                val format = group.getTrackFormat(trackIndex)
+                format.label?.takeIf { it.isNotBlank() }
+                    ?: format.language?.takeIf { it.isNotBlank() }
+                    ?: "Subtitle track ${index + 1}"
+            }
+            onTracksChanged?.invoke(audioNames, subtitleNames)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to enumerate tracks", e)
             onTracksChanged?.invoke(emptyList(), emptyList())
@@ -270,6 +328,8 @@ class ExoPlayerSession(
             }
         }
         exoPlayer = null
+        pendingSeekMs = null
+        detachLayoutListener()
         Log.d(TAG, "Released")
     }
 
@@ -294,6 +354,55 @@ class ExoPlayerSession(
             (0 until group.length)
                 .filter { group.isTrackSupported(it) }
                 .map { trackIndex -> group to trackIndex }
+        }
+    }
+
+    private fun textTrackEntries(): List<Pair<Tracks.Group, Int>> {
+        return exoPlayer?.currentTracks?.groups.orEmpty().flatMap { group ->
+            if (group.type != C.TRACK_TYPE_TEXT) return@flatMap emptyList()
+            (0 until group.length)
+                .filter { group.isTrackSupported(it) }
+                .map { trackIndex -> group to trackIndex }
+        }
+    }
+
+    /** Build side-loaded subtitle configurations from /api/resolve maps. */
+    private fun subtitleConfigurations(
+        subtitles: List<Map<String, String>>?
+    ): List<MediaItem.SubtitleConfiguration> {
+        return subtitles.orEmpty().mapNotNull { map ->
+            val url = map["url"]?.takeIf { it.isNotBlank() }
+                ?: map["src"]?.takeIf { it.isNotBlank() }
+                ?: map["file"]?.takeIf { it.isNotBlank() }
+                ?: map["href"]?.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            val label = map["label"] ?: map["name"] ?: map["title"].orEmpty()
+            val language = map["language"] ?: map["lang"].orEmpty()
+            val mime = map["mimeType"]?.takeIf { it.isNotBlank() }
+                ?: map["mime"]?.takeIf { it.isNotBlank() }
+                ?: map["type"]?.takeIf { it.isNotBlank() }
+                ?: subtitleMimeForUrl(url)
+                ?: "application/x-subrip"
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(url))
+                .setMimeType(mime)
+                .apply {
+                    if (label.isNotBlank()) setLabel(label)
+                    if (language.isNotBlank()) setLanguage(language)
+                }
+                .build()
+        }.distinctBy { it.uri.toString() }
+    }
+
+    private fun subtitleMimeForUrl(url: String): String? {
+        val ext = Uri.parse(url).lastPathSegment
+            ?.substringAfterLast('.', "")
+            ?.lowercase()
+        return when (ext) {
+            "vtt" -> "text/vtt"
+            "srt" -> "application/x-subrip"
+            "ass", "ssa" -> "text/x-ssa"
+            "ttml", "xml" -> "application/ttml+xml"
+            else -> null
         }
     }
 }

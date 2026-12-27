@@ -1,6 +1,6 @@
 import json, urllib.parse, urllib.request
 MAX_BYTES = 2 * 1024 * 1024
-TIMEOUT = 6
+TIMEOUT = 20
 _manifests = {}
 
 def _get_json(url):

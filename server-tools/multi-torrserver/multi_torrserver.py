@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Multi-source torrent -> TorrServer Stremio addon (lightweight Flask).
 
-Queries Torrentio, MediaFusion and TorrentsDB concurrently (8s per-source
-budget), optionally falls back to Orion when they return nothing, dedupes
-identical torrents by infoHash, ranks by resolution -> seeders -> HEVC,
-and wraps every magnet in a local TorrServer playback URL:
+Queries Torrentio, MediaFusion, TorrentsDB and Orion concurrently (8s per-source
+budget), dedupes identical torrents by infoHash, ranks by resolution -> seeders
+-> HEVC, and wraps every magnet in a local TorrServer playback URL. Every
+candidate from every source is returned (capped only by MAX_STREAMS, default
+60) so the client can play the best one and fall through to the next when a
+torrent is dead:
 
     http://127.0.0.1:8090/stream/<file>?link=<magnet>&index=<n>&play
 
@@ -21,6 +23,9 @@ Config (environment or ./.env):
     TORRENTSDb_BASE    default https://torrentsdb.com
     MAX_RESOLUTION     optional cap (e.g. 1080 or 1080p)
     MAX_STREAMS        default 30
+    MAX_TORRENT_SIZE_MB  optional cap on torrent/file size (0 = no cap)
+    MIN_SEEDERS        optional cap on low-seeder torrents (0 = no filter)
+    PREFER_SMALLER     default 1 (rank smaller files first within a resolution)
     ADDON_BIND/PORT    default 0.0.0.0:7000
 """
 
@@ -28,11 +33,13 @@ import json
 import os
 import re
 import time
+import threading
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 from flask import Flask, Response, jsonify, request, stream_with_context
+from werkzeug.serving import make_server
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -88,7 +95,27 @@ TORRENTSDB_URL = _clean_base(cfg("TORRENTSDb_BASE") or cfg("TORRENTSDb_URL"),
 ORION_API_KEY = cfg("ORION_API_KEY")
 ORION_API = "https://orionoid.com/api"
 SOURCE_TIMEOUT = float(cfg("SOURCE_TIMEOUT", "8") or 8)
-MAX_STREAMS = int(cfg("MAX_STREAMS", "30") or 30)
+ORION_TIMEOUT = float(cfg("ORION_TIMEOUT", "4") or 4)
+MAX_STREAMS = int(cfg("MAX_STREAMS", "60") or 60)
+# Keep the best N matches per source before merging, so a single loud
+# source can't crowd out the others; the client gets up to
+# PER_SOURCE_LIMIT * (number of configured sources) candidates.
+PER_SOURCE_LIMIT = int(cfg("PER_SOURCE_LIMIT", "5") or 5)
+# Optional torrent-size cap (MB). Candidates with a known parsed size above
+# the cap are dropped; unknown sizes are kept. 0 = no cap.
+try:
+    MAX_TORRENT_SIZE_MB = float(cfg("MAX_TORRENT_SIZE_MB", "0") or 0)
+except ValueError:
+    MAX_TORRENT_SIZE_MB = 0.0
+try:
+    MIN_SEEDERS = int(cfg("MIN_SEEDERS", "0") or 0)
+except ValueError:
+    MIN_SEEDERS = 0
+# Prefer smaller torrents within the same resolution tier so playback starts
+# faster and TorrServer's sliding cache stays small.
+PREFER_SMALLER = cfg("PREFER_SMALLER", "1").strip().lower() not in (
+    "0", "false", "no", "off"
+)
 ADDON_BIND = cfg("ADDON_BIND", "0.0.0.0")
 ADDON_PORT = int(cfg("ADDON_PORT", "7000") or 7000)
 
@@ -136,26 +163,33 @@ def _keyword_url(base, stream_type, media_id):
     return "%s/stream/%s/%s.json" % (base, stream_type, media_id)
 
 
-def query_fast_sources(stream_type, media_id):
-    """Query the three fast sources concurrently; never raises."""
-    jobs = {name: base for name, base in (
-        ("Torrentio", TORRENTIO_URL),
-        ("MediaFusion", MEDIAFUSION_URL),
-        ("TorrentsDB", TORRENTSDB_URL),
-    )}
+def query_all_sources(stream_type, media_id):
+    """Query every source concurrently (Torrentio, MediaFusion, TorrentsDB
+    and Orion when configured); never raises. Orion is a peer, not a
+    fallback: its magnets are merged with the fast sources so the client
+    sees the full list instead of whichever source answered first."""
+    jobs = [("Torrentio", TORRENTIO_URL),
+            ("MediaFusion", MEDIAFUSION_URL),
+            ("TorrentsDB", TORRENTSDB_URL)]
+    if ORION_API_KEY:
+        jobs.append(("Orion", None))
     results = []
+    collected = set()
     with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-        futures = {
-            pool.submit(
-                _fetch_json,
-                _keyword_url(base, stream_type, media_id),
-                SOURCE_TIMEOUT,
-            ): name
-            for name, base in jobs.items()
-        }
+        futures = {}
+        for name, base in jobs:
+            if name == "Orion":
+                futures[pool.submit(query_orion, stream_type, media_id)] = name
+            else:
+                futures[pool.submit(
+                    _fetch_json,
+                    _keyword_url(base, stream_type, media_id),
+                    SOURCE_TIMEOUT,
+                )] = name
         deadline = time.time() + SOURCE_TIMEOUT + 2
         try:
             for fut in as_completed(futures, timeout=max(0.1, deadline - time.time())):
+                collected.add(fut)
                 name = futures[fut]
                 try:
                     results.append((name, fut.result()))
@@ -163,10 +197,10 @@ def query_fast_sources(stream_type, media_id):
                     print("source %s failed: %r" % (name, exc), flush=True)
                     results.append((name, []))
         except Exception as exc:
-            print("fast sources hit deadline: %r" % (exc,), flush=True)
+            print("sources hit deadline: %r" % (exc,), flush=True)
             # One slow source must never block the others.
             for fut, name in futures.items():
-                if fut.done():
+                if fut.done() and fut not in collected:
                     try:
                         results.append((name, fut.result()))
                     except Exception:
@@ -187,7 +221,7 @@ def query_orion(stream_type, media_id):
         "id": {"imdb": imdb},
         "streamtype": "torrent",
         "sortvalue": "seeds",
-        "limit": {"count": 15},
+        "limit": {"count": 5},
     }
     if season is not None and episode is not None:
         data["number"] = {"season": int(season), "episode": int(episode)}
@@ -202,7 +236,7 @@ def query_orion(stream_type, media_id):
         resp = requests.post(
             ORION_API,
             data=json.dumps(payload),
-            timeout=SOURCE_TIMEOUT,
+            timeout=ORION_TIMEOUT,
             headers={
                 "Content-Type": "application/json",
                 "User-Agent": UA,
@@ -242,7 +276,8 @@ def query_orion(stream_type, media_id):
             size = 0
         quality = str(video.get("quality") or "").strip()
         size_txt = ("%.2f GB" % (size / 1e9)) if size else ""
-        title_bits = [str(f.get("name") or "Orion stream")]
+        fname = str(f.get("name") or "").strip()
+        title_bits = [fname or "Orion stream"]
         if quality:
             title_bits.append("[%s]" % quality)
         title_bits.append("👤 %d" % seeds)
@@ -255,6 +290,10 @@ def query_orion(stream_type, media_id):
             "fileIdx": 0,
             "url": magnet,
             "sources": [],
+            # TorrServer's /play/<file> needs the real file name; Orion
+            # reports it in file.name, otherwise the placeholder would
+            # make TorrServer look for a file that isn't in the torrent.
+            "behaviorHints": {"filename": fname} if fname else {},
         })
     return out
 
@@ -283,7 +322,32 @@ def _parse_seeders(text):
     m = re.search(r"(?:seeds?|seeders?)\s*[:=]?\s*(\d+)", text or "", re.I)
     if m:
         return int(m.group(1))
-    return 0
+    return -1  # unknown, not explicitly zero
+
+
+_SIZE_RE = re.compile(
+    r"(?:💾|\b(?:size|file\s*size)\b)?\s*"
+    r"([0-9]+(?:\.[0-9]+)?)\s*(TB|TiB|GB|GiB|MB|MiB|KB|KiB)\b",
+    re.I,
+)
+_SIZE_UNITS = {
+    "tb": 1024 ** 4, "tib": 1024 ** 4,
+    "gb": 1024 ** 3, "gib": 1024 ** 3,
+    "mb": 1024 ** 2, "mib": 1024 ** 2,
+    "kb": 1024, "kib": 1024,
+}
+
+
+def _parse_size(text):
+    """Parse Torrentio/Orion `💾 548.12 MB` style sizes into bytes (0 if absent)."""
+    m = _SIZE_RE.search(text or "")
+    if not m:
+        return 0
+    try:
+        value = float(m.group(1))
+    except ValueError:
+        return 0
+    return int(value * _SIZE_UNITS.get(m.group(2).lower(), 0))
 
 
 _HASH_RE = re.compile(r"btih:([0-9a-fA-F]{40})")
@@ -343,6 +407,7 @@ def _collect(results):
             text = " ".join((name_txt, title_txt, filename))
             res = _parse_resolution(text)
             seeds = _parse_seeders(text)
+            size = _parse_size(text)
             codec = 1 if re.search(r"\b(hevc|h\.?265|x265)\b", text, re.I) else 0
             try:
                 file_idx = int(s.get("fileIdx") or 0)
@@ -353,6 +418,7 @@ def _collect(results):
                 "title": title_txt or name_txt or filename or "Torrent",
                 "filename": filename,
                 "seeders": seeds,
+                "size": size,
                 "res": res,
                 "codec": codec,
                 "fileIdx": file_idx,
@@ -371,11 +437,14 @@ def _collect(results):
                 old["magnet"] = cand["magnet"]
             if not old["filename"] and cand["filename"]:
                 old["filename"] = cand["filename"]
+            if cand["size"] and not old.get("size"):
+                old["size"] = cand["size"]
             if (cand["res"], cand["seeders"], cand["codec"]) > \
                     (old["res"], old["seeders"], old["codec"]):
                 old.update({
                     "title": cand["title"],
                     "seeders": cand["seeders"],
+                    "size": cand["size"] or old.get("size") or 0,
                     "res": cand["res"],
                     "codec": cand["codec"],
                 })
@@ -421,19 +490,41 @@ def _torr_base():
 
 
 def build_streams(stream_type, media_id):
-    results = query_fast_sources(stream_type, media_id)
+    # All sources are queried in parallel and merged by infoHash; Orion is
+    # included even when the fast sources return hits (never a fallback).
+    # Keep the top PER_SOURCE_LIMIT matches from each source before the
+    # merge so every source gets a fair shot in the returned list.
+    results = [
+        (name, streams[:PER_SOURCE_LIMIT])
+        for name, streams in query_all_sources(stream_type, media_id)
+    ]
     cands = _collect(results)
-    if not cands:
-        # Orion is only a fallback when the fast sources returned nothing.
-        orion = query_orion(stream_type, media_id)
-        if orion:
-            cands = _collect([("Orion", orion)])
 
     if MAX_RES_TIER is not None:
         cands = [c for c in cands if c["res"] <= MAX_RES_TIER]
+    if MAX_TORRENT_SIZE_MB > 0:
+        max_bytes = int(MAX_TORRENT_SIZE_MB * 1024 * 1024)
+        cands = [c for c in cands
+                 if not c.get("size") or c["size"] <= max_bytes]
+    if MIN_SEEDERS > 0:
+        cands = [c for c in cands
+                 if c["seeders"] < 0 or c["seeders"] >= MIN_SEEDERS]
 
-    # Resolution desc -> seeders desc -> HEVC/x265 preference.
-    cands.sort(key=lambda c: (c["res"], c["seeders"], c["codec"]), reverse=True)
+    # Resolution desc -> smaller size first (known sizes before unknown) ->
+    # seeders desc -> HEVC/x265 preference.
+    if PREFER_SMALLER:
+        cands.sort(
+            key=lambda c: (
+                c["res"],
+                -(c.get("size") or 0) if c.get("size") else -10 ** 15,
+                c["seeders"],
+                c["codec"],
+            ),
+            reverse=True,
+        )
+    else:
+        cands.sort(key=lambda c: (c["res"], c["seeders"], c["codec"]),
+                   reverse=True)
     cands = cands[:MAX_STREAMS]
 
     base = _addon_base()
@@ -452,7 +543,7 @@ def build_streams(stream_type, media_id):
         title = c["title"].strip()
         if title:
             title += "\n"
-        title += "👤 %d seeders" % c["seeders"]
+        title += "👤 %d seeders" % max(0, c["seeders"])
         out.append({
             "name": "[%s] %s" % (tag, RES_LABEL.get(c["res"], "Unknown")),
             "title": title,
@@ -503,9 +594,11 @@ def play_proxy(filename):
         urllib.parse.quote(link, safe=""),
         index,
     )
-    headers = {"User-Agent": UA}
-    if request.headers.get("Range"):
-        headers["Range"] = request.headers["Range"]
+    client_range = request.headers.get("Range")
+    # Always request an explicit range from TorrServer: its no-Range full
+    # stream path is much slower (~150-700 KB/s) and deprioritises the first
+    # pieces, while Range playback prioritises the read window (MB/s).
+    headers = {"User-Agent": UA, "Range": client_range or "bytes=0-"}
     try:
         upstream = requests.get(target, headers=headers, stream=True,
                                 timeout=(10, 120))
@@ -515,9 +608,14 @@ def play_proxy(filename):
 
     keep = ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges")
     out_headers = {k: upstream.headers[k] for k in keep if k in upstream.headers}
+    status = upstream.status_code
+    if not client_range and status == 206:
+        # Client asked for the whole file: answer 200 with the full body.
+        status = 200
+        out_headers.pop("Content-Range", None)
     if request.method == "HEAD":
         upstream.close()
-        return Response(b"", status=upstream.status_code, headers=out_headers)
+        return Response(b"", status=status, headers=out_headers)
 
     def gen():
         try:
@@ -527,7 +625,7 @@ def play_proxy(filename):
         finally:
             upstream.close()
 
-    return Response(stream_with_context(gen()), status=upstream.status_code,
+    return Response(stream_with_context(gen()), status=status,
                     headers=out_headers)
 
 
@@ -547,7 +645,24 @@ def healthz():
     return jsonify({"ok": True})
 
 
+def _run_addon_server(host, port):
+    server = make_server(host, port, app, threaded=True)
+    server.serve_forever()
+
+
 if __name__ == "__main__":
-    print("Multi-Source TorrServer addon on %s:%s" % (ADDON_BIND, ADDON_PORT),
-          flush=True)
-    app.run(host=ADDON_BIND, port=ADDON_PORT, threaded=True)
+    # ADDON_BIND may be a comma-separated list of explicit addresses (e.g.
+    # 127.0.0.1,192.168.50.1,192.168.12.209) so the addon never listens on
+    # 0.0.0.0. Multiple listeners share one process/app.
+    hosts = [h.strip() for h in ADDON_BIND.replace(";", ",").split(",") if h.strip()]
+    if len(hosts) > 1:
+        print("Multi-Source TorrServer addon on %s:%s" % (",".join(hosts), ADDON_PORT),
+              flush=True)
+        for host in hosts:
+            threading.Thread(target=_run_addon_server, args=(host, ADDON_PORT),
+                             daemon=True).start()
+        threading.Event().wait()
+    else:
+        print("Multi-Source TorrServer addon on %s:%s" % (hosts[0], ADDON_PORT),
+              flush=True)
+        app.run(host=hosts[0], port=ADDON_PORT, threaded=True)

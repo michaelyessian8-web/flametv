@@ -74,11 +74,12 @@ object FlameServer {
     const val LOOPBACK_BASE = "http://127.0.0.1:$PORT"
 
     /** Prewired server bases, tried in order whenever no saved server
-     *  answers (setup, update checks, downloads). Direct first: with no
-     *  router the direct link is the only path, and the probe fails fast
-     *  when it is down. */
+     *  answers (setup, update checks, downloads). Points straight at the
+     *  Debian library host: its hotspot AP first (devices joined to it),
+     *  then its LAN address, then the phone's Wi-Fi Direct link as a last
+     *  resort. Probes fail fast when a base is down. */
     val PREWIRED_BASES: List<String> =
-        listOf(DIRECT_BASE)
+        listOf(DEBIAN_HOTSPOT_BASE, LIBRARY_BASE, DIRECT_BASE)
 
     /** http://<host>:8000 for a bare host/IP (IPv6 bracketed). */
     fun baseForHost(host: String): String {

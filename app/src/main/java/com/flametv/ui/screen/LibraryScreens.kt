@@ -32,6 +32,7 @@ import com.flametv.data.database.MediaItemEntity
 import com.flametv.ui.LibraryViewModel
 import com.flametv.ui.component.PosterCard
 import com.flametv.ui.groupedShows
+import com.flametv.ui.distinctMovies
 import com.flametv.ui.pagePadding
 import com.flametv.ui.theme.BackgroundBlack
 import com.flametv.ui.theme.TextSecondary
@@ -77,7 +78,7 @@ fun LibraryScreen(
     isShows: Boolean,
     onOpenDetails: (MediaItemEntity) -> Unit
 ) {
-    val display = if (isShows) groupedShows(items.filter { it.isTv }) else items.filter { !it.isTv }
+    val display = if (isShows) groupedShows(items.filter { it.isTv }) else distinctMovies(items)
     val pagePad = pagePadding()
     Column(Modifier.fillMaxSize().background(BackgroundBlack)) {
         Text(
@@ -113,8 +114,9 @@ fun SearchScreen(
                 it.episodeTitle.contains(query, ignoreCase = true)
         }
     }
-    val display = groupedShows(results.filter { it.isTv }) +
-        results.filter { !it.isTv }.sortedBy { it.title.lowercase() }
+    val tvResults = results.filter { it.isTv }
+    val movieResults = results.filter { !it.isTv }
+    val display = groupedShows(tvResults) + distinctMovies(movieResults)
     val pagePad = pagePadding()
 
     Column(Modifier.fillMaxSize().background(BackgroundBlack)) {

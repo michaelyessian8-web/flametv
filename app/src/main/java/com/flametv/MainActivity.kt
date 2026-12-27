@@ -38,10 +38,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -146,6 +149,20 @@ private fun FlameTvApp() {
     // serves an empty folder and does not advertise) and run zero-setup
     // auto-discovery + index sync so a fresh install works immediately.
     val serverContext = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumeTick by remember { mutableStateOf(0) }
+    var canInstall by remember { mutableStateOf(UpdateChecker.canInstall(serverContext)) }
+    LaunchedEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+                canInstall = UpdateChecker.canInstall(serverContext)
+                viewModel.checkForUpdates(force = true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+    }
+
     LaunchedEffect(Unit) {
         // Respect a Stop chosen in Server Setup (persisted across restarts).
         val hostEnabled = viewModel.hostServerEnabled()
@@ -368,9 +385,9 @@ private fun FlameTvApp() {
     val lanRelease = latestRelease?.takeIf {
         it.fromLanMirror && !isPlayer && dismissedUpdateTag != it.tagName
     }
-    LaunchedEffect(lanRelease?.tagName, isPlayer) {
+    LaunchedEffect(lanRelease?.tagName, isPlayer, canInstall) {
         val rel = lanRelease ?: return@LaunchedEffect
-        if (updateProgress == null && UpdateChecker.canInstall(serverContext)) {
+        if (updateProgress == null && canInstall) {
             viewModel.downloadAndInstallUpdate(rel)
         }
     }
@@ -384,7 +401,8 @@ private fun FlameTvApp() {
                     Column {
                         Text(
                             if (release.fromLanMirror)
-                                "A newer version is available from the phone server and downloads automatically over your local/direct link. Only the final system Install confirmation needs a tap. Your library settings and watch progress are kept."
+                                "A newer version is being downloaded over your local/direct link. " +
+                                "Once it finishes, tap Install to confirm. Your library settings and watch progress are kept."
                             else
                                 "A newer version was downloaded from the internet. Install it now? Your library settings and watch progress are kept."
                         )
@@ -406,12 +424,12 @@ private fun FlameTvApp() {
                     } else {
                         Button(
                             onClick = { viewModel.downloadAndInstallUpdate(release) },
-                            enabled = updateProgress == null
-                        ) { Text(if (updateProgress != null) "Updating…" else "Update now") }
+                            enabled = updateProgress == null && canInstall
+                        ) { Text(if (updateProgress != null) "Updating…" else if (release.fromLanMirror) "Install now" else "Update now") }
                     }
                 },
                 dismissButton = {
-                    if (!updateNeedsReinstall) {
+                    if (!release.fromLanMirror && !updateNeedsReinstall) {
                         TextButton(onClick = { dismissedUpdateTag = release.tagName }) { Text("Later") }
                     }
                 }
