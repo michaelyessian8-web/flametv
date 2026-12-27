@@ -83,6 +83,15 @@ except Exception as _yt_error:  # noqa: BLE001
         "[serve_library] YTS torrents disabled: %s\n" % _yt_error
     )
 
+# PopcornMovies.st torrents (lazy-tolerant import).
+try:
+    import popcornmovies_torrents as _popcornmovies_torrents
+except Exception as _pm_error:  # noqa: BLE001
+    _popcornmovies_torrents = None
+    sys.stderr.write(
+        "[serve_library] PopcornMovies torrents disabled: %s\n" % _pm_error
+    )
+
 # AI optimization layer via Kilo Gateway (lazy-tolerant import).
 try:
     import ai_assistant as _ai
@@ -1535,6 +1544,31 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 # Merge YTS into arch candidates for the no-imdbId path.
                 _arch_candidates = _arch_candidates + _yts_candidates
 
+                # PopcornMovies.st: searched by title alone (no imdbId needed).
+                # Fail-fast: never blocks other sources.
+                _pm_candidates = []
+                if _arch_query and _popcornmovies_torrents is not None:
+                    try:
+                        _pm = _popcornmovies_torrents.search_popcornmovies(
+                            title=_arch_query, max_results=8
+                        )
+                        for _c in _pm:
+                            _link = _c.get("magnet") or _c.get("torrent_url") or ""
+                            if not _link:
+                                continue
+                            _pm_candidates.append({
+                                "url": _link,
+                                "provider": "PopcornMovies",
+                                "quality": (_c.get("label") or "") + (
+                                    f" [{_c.get('size') // (1024*1024)} MB]"
+                                    if _c.get("size") else ""
+                                ),
+                                "popcornmovies": True,
+                            })
+                    except Exception:  # noqa: BLE001
+                        _pm_candidates = []
+                _arch_candidates = _arch_candidates + _pm_candidates
+
                 if not imdb_id:
                     if _arch_candidates:
                         _client_host = (self.headers.get("Host") or "192.168.50.1").split(":")[0]
@@ -1602,7 +1636,40 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                     "ai_used": _ai_used,
                                 })
                             else:
-                                self._send_json({"error": "no stream found"}, 404)
+                                # Fallback: try PopcornMovies.st by title
+                                _pm_fallback = []
+                                if _popcornmovies_torrents is not None and _title:
+                                    try:
+                                        _pm = _popcornmovies_torrents.search_popcornmovies(
+                                            title=_title, max_results=8
+                                        )
+                                        for _c in _pm:
+                                            _link = _c.get("magnet") or _c.get("torrent_url") or ""
+                                            if not _link:
+                                                continue
+                                            _pm_fallback.append({
+                                                "url": _link,
+                                                "provider": "PopcornMovies",
+                                                "quality": (_c.get("label") or "") + (
+                                                    f" [{_c.get('size') // (1024*1024)} MB]"
+                                                    if _c.get("size") else ""
+                                                ),
+                                                "popcornmovies": True,
+                                            })
+                                    except Exception:  # noqa: BLE001
+                                        _pm_fallback = []
+                                if _pm_fallback:
+                                    self._send_json({
+                                        "streamUrl": _pm_fallback[0]["url"],
+                                        "provider": _pm_fallback[0]["provider"],
+                                        "quality": _pm_fallback[0]["quality"],
+                                        "streams": _pm_fallback,
+                                        "query_raw": _query_raw,
+                                        "query_normalized": _query_normalized,
+                                        "ai_used": _ai_used,
+                                    })
+                                else:
+                                    self._send_json({"error": "no stream found"}, 404)
                         else:
                             def _rewrite_addon_host(_url):
                                 try:

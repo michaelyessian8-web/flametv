@@ -56,6 +56,10 @@ try:
     import yts_torrents as _yts_torrents
 except Exception as _yts_err:  # noqa: BLE001
     _yts_torrents = None
+try:
+    import popcornmovies_torrents as _popcornmovies_torrents
+except Exception as _pm_err:  # noqa: BLE001
+    _popcornmovies_torrents = None
 
 HOME = os.environ.get("FLAMETV_HOME") or "/data/data/com.termux/files/home"
 if not os.path.isdir(HOME):
@@ -557,6 +561,27 @@ def search_candidates(request):
                     link,
                     "YTS",
                     75,  # score: above archive.org, below addons
+                    _c.get("size") or 0,
+                    cap,
+                ))
+        # PopcornMovies.st: fail-fast, never blocks other sources.
+        if _popcornmovies_torrents is not None:
+            try:
+                _pm = _popcornmovies_torrents.search_popcornmovies(
+                    title=title,
+                    max_results=8,
+                )
+            except Exception:  # noqa: BLE001
+                _pm = []
+            for _c in _pm:
+                link = _c.get("magnet") or _c.get("torrent_url") or ""
+                if not link:
+                    continue
+                base["candidates"].append(_candidate(
+                    _c.get("title") or title,
+                    link,
+                    "PopcornMovies",
+                    72,  # score: between YTS (75) and archive.org (70)
                     _c.get("size") or 0,
                     cap,
                 ))
