@@ -334,14 +334,18 @@ class ExoPlayerSession(
     /** Determine MIME type from file URL/path for proper ExoPlayer configuration. */
     private fun mimeTypeForFile(mediaUrl: String): String? {
         return when (Uri.parse(mediaUrl).lastPathSegment?.substringAfterLast('.', "")?.lowercase()) {
-            "mkv" -> "video/x-matroska"
-            "mp4", "m4v" -> "video/mp4"
+            "mkv", "mka" -> "video/x-matroska"
+            "mp4", "m4v", "m4a" -> "video/mp4"
             "avi" -> "video/x-msvideo"
             "webm" -> "video/webm"
             "mov" -> "video/quicktime"
-            "3gp" -> "video/3gpp"
-            "ts" -> "video/mp2t"
-            "mpg", "mpeg" -> "video/mpeg"
+            "3gp", "3g2" -> "video/3gpp"
+            "ts", "mts", "m2ts" -> "video/mp2t"
+            "mpg", "mpeg", "m2v" -> "video/mpeg"
+            "wmv", "asf" -> "video/x-ms-wmv"
+            "flv", "f4v" -> "video/x-flv"
+            "ogv", "ogg" -> "video/ogg"
+            "vob" -> "video/mp2t"
             else -> null
         }
     }
