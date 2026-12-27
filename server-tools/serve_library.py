@@ -83,14 +83,6 @@ except Exception as _yt_error:  # noqa: BLE001
         "[serve_library] YTS torrents disabled: %s\n" % _yt_error
     )
 
-# PopcornMovies.st torrents (lazy-tolerant import).
-try:
-    import popcornmovies_torrents as _popcornmovies_torrents
-except Exception as _pm_error:  # noqa: BLE001
-    _popcornmovies_torrents = None
-    sys.stderr.write(
-        "[serve_library] PopcornMovies torrents disabled: %s\n" % _pm_error
-    )
 
 # TorrentClaw torrents (lazy-tolerant import).
 try:
@@ -1552,31 +1544,6 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                         _yts_candidates = []
                 # Merge YTS into arch candidates for the no-imdbId path.
                 _arch_candidates = _arch_candidates + _yts_candidates
-
-                # PopcornMovies.st: searched by title alone (no imdbId needed).
-                # Fail-fast: never blocks other sources.
-                _pm_candidates = []
-                if _arch_query and _popcornmovies_torrents is not None:
-                    try:
-                        _pm = _popcornmovies_torrents.search_popcornmovies(
-                            title=_arch_query, max_results=8
-                        )
-                        for _c in _pm:
-                            _link = _c.get("magnet") or _c.get("torrent_url") or ""
-                            if not _link:
-                                continue
-                            _pm_candidates.append({
-                                "url": _link,
-                                "provider": "PopcornMovies",
-                                "quality": (_c.get("label") or "") + (
-                                    f" [{_c.get('size') // (1024*1024)} MB]"
-                                    if _c.get("size") else ""
-                                ),
-                                "popcornmovies": True,
-                            })
-                    except Exception:  # noqa: BLE001
-                        _pm_candidates = []
-                _arch_candidates = _arch_candidates + _pm_candidates
 
                 # TorrentClaw: searched by title (no imdbId needed).
                 # Fail-fast: never blocks other sources.
