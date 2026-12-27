@@ -695,13 +695,10 @@ fun PlayerScreen(
                 // the same source: try that before giving up on the source.
                 if (exoAttempt === s || exoSession === s) {
                     val low = errorMsg.lowercase()
-                    val isDecoderErr = low.contains("decoder") ||
-                        low.contains("codec") ||
-                        low.contains("no_exceeds_capabilities") ||
-                        low.contains("mediacodec") ||
-                        low.contains("hevc") || low.contains("av1") ||
-                        low.contains("vp9")
-                    if (isDecoderErr && vlcSession == null) {
+                    // Try VLC for ANY ExoPlayer failure, not just decoder errors.
+                    // VLC handles more containers/codecs and may succeed where
+                    // ExoPlayer fails (e.g. HBO streams with unusual DRM/codec).
+                    if (vlcSession == null) {
                         if (tryVlcAfterExoError(resumeMs, carryAudio,
                             carrySubtitle)) {
                             return@l
