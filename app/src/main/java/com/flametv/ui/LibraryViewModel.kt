@@ -15,6 +15,7 @@ import com.flametv.data.network.TmdbClient
 import com.flametv.data.network.ExternalCatalog
 import com.flametv.data.network.PrivateHosts
 import com.flametv.data.network.StreamClient
+import com.flametv.data.network.TitleStreamCrawler
 import com.flametv.data.parser.TorrentFilenameParser
 import com.flametv.data.network.StreamClient.ResolvedCandidate
 import com.flametv.data.network.StreamStatus
@@ -151,6 +152,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     /** Last base that successfully resolved a title via /api/resolve; tried
      *  first on the next resolve to avoid walking all bases every time. */
     private var lastSuccessfulBase: String = ""
+
+    /** Client-side crawler that searches public torrent indexers for more
+     *  streams per title, in addition to the host's /api/resolve. */
+    private val titleStreamCrawler = TitleStreamCrawler()
 
     // Playback sources from /api/resolve (or the local library): ordered
     // list + current index. Playback starts at 0 and auto-advances when a
@@ -1420,17 +1425,28 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 val resolved = resolvedResult
-                    ?: throw (lastError ?: IllegalStateException("no stream found"))
-                // All /api/resolve candidates become unified sources: direct
-                // /play URLs play immediately, magnet-only entries are
-                // resolved lazily through the host TorrServer when selected.
-                val rawCandidates = resolved.candidates.mapNotNull(::resolvedToStreamCandidate)
-                val candidates = rankCandidates(rawCandidates, settings)
-                if (candidates.isEmpty()) {
-                    val magnet = resolved.candidates.firstOrNull { it.magnet.isNotBlank() }?.magnet
-                        ?: resolved.magnet
+                // Client-side crawler: search public torrent indexers for more
+                // streams per title, in parallel with the host's /api/resolve.
+                val crawlerCandidates = runCatching {
+                    titleStreamCrawler.searchForTitle(
+                        title = title,
+                        year = year,
+                        season = season,
+                        episode = episode,
+                        maxPerIndexer = 8
+                    )
+                }.getOrDefault(emptyList())
+
+                val resolvedCandidates = resolved?.candidates
+                    ?.mapNotNull(::resolvedToStreamCandidate)
+                    ?: emptyList()
+                val allRawCandidates = resolvedCandidates + crawlerCandidates
+                if (allRawCandidates.isEmpty()) {
+                    val magnet = resolved?.candidates
+                        ?.firstOrNull { it.magnet.isNotBlank() }?.magnet
+                        ?: resolved?.magnet
                     if (magnet.isBlank()) throw IllegalStateException("no stream found")
-                    val label = resolved.provider.ifBlank { "TorrServer" }
+                    val label = resolved?.provider.ifBlank { "TorrServer" } ?: "TorrServer"
                     val fallbackCandidate = StreamCandidate(
                         label = label,
                         kind = StreamCandidate.Kind.LOCAL_TORRSERVER,
@@ -1465,7 +1481,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         sizeBytes = 0L,
                         sourceLabel = "Internet stream · $label",
                         headers = playable.headers,
-                        subtitles = resolved.subtitles,
+                        subtitles = resolved?.subtitles.orEmpty(),
                         mime = playable.mime,
                         isInternet = true
                     )
@@ -1516,7 +1532,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     sizeBytes = 0L,
                     sourceLabel = "Internet stream · " + first.label.ifBlank { "internet" },
                     headers = playable.headers,
-                    subtitles = resolved.subtitles,
+                    subtitles = resolved?.subtitles.orEmpty(),
                     mime = playable.mime ?: first.mime,
                     isInternet = true
                 )
