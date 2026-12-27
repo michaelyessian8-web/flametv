@@ -6,13 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -213,7 +211,7 @@ private fun detailRows(ai: AIStatus): List<Triple<String, String, Boolean>> = li
 @Composable
 private fun StatusChip(label: String, value: String, ok: Boolean) {
     Column(
-        modifier = Modifier.weight(1f)
+        modifier = Modifier
             .padding(horizontal = 4.dp)
             .background(Color(0xFF1C1C22), RoundedCornerShape(6.dp))
             .padding(horizontal = 8.dp, vertical = 8.dp)
@@ -249,7 +247,7 @@ private fun DetailRow(
             value,
             color = if (ok) Color.White else Color(0xFFFF9800),
             fontSize = 13.sp, fontWeight = FontWeight.Medium,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }

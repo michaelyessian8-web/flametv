@@ -17,6 +17,7 @@ import com.flametv.data.network.PrivateHosts
 import com.flametv.data.network.StreamClient
 import com.flametv.data.network.TitleStreamCrawler
 import com.flametv.ui.settings.AIStatus
+import com.flametv.ui.settings.fromJson
 import com.flametv.data.parser.TorrentFilenameParser
 import com.flametv.data.network.StreamClient.ResolvedCandidate
 import com.flametv.data.network.StreamStatus
