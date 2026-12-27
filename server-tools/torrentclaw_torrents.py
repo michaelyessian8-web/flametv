@@ -7,6 +7,7 @@ via TorrServer.
 
 API key is read from environment variable:
   TORRENTCLAW_API_KEY  - free API key from https://torrentclaw.com/register
+  TORRENTCLAW_KEY      - alias for TORRENTCLAW_API_KEY
 
 The API returns search results without magnet links unless an API key is
 provided. Without a key, this module returns [] (fail-fast).
@@ -31,7 +32,7 @@ REQUEST_TIMEOUT = 10  # seconds per request
 CACHE_TTL_SECONDS = 600  # ~10 minutes
 
 # API key from environment (register free at https://torrentclaw.com/register)
-TORRENTCLAW_API_KEY = os.environ.get("TORRENTCLAW_API_KEY", "").strip()
+TORRENTCLAW_API_KEY = (os.environ.get("TORRENTCLAW_API_KEY") or os.environ.get("TORRENTCLAW_KEY") or "").strip()
 
 # In-memory cache: title -> (expiry_epoch, list of candidate dicts)
 _cache: dict = {}
