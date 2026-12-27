@@ -301,7 +301,6 @@ fun PlayerScreen(
 
     // Back (phone gesture or TV remote) must run the caller's exit hook so a
     // Play-now stream can delete its temporary copy on the host.
-    BackHandler { if (showOptions) showOptions = false else onExit() }
 
     // Library records played in the regular player route get the saved file
     // as source 0 plus /api/resolve addon streams as alternatives.
@@ -416,6 +415,7 @@ fun PlayerScreen(
     val streamSourceOptions by viewModel.streamSourceOptions.collectAsState()
     var showSources by remember(item.id) { mutableStateOf(false) }
     var showOptions by remember(item.id) { mutableStateOf(false) }
+    BackHandler { if (showOptions) showOptions = false else onExit() }
     var sleepDeadlineMs by remember(item.id) { mutableLongStateOf(0L) }
     var sleepAtEnd by remember(item.id) { mutableStateOf(false) }
     var showAudio by remember(item.id) { mutableStateOf(false) }
