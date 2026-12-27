@@ -291,9 +291,16 @@ class ExoPlayerSession(
     private fun enumerateTracks() {
         try {
             val audioNames = audioTrackEntries().mapIndexed { index, (group, trackIndex) ->
-                group.getTrackFormat(trackIndex).label
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "Audio track ${index + 1}"
+                val format = group.getTrackFormat(trackIndex)
+                val label = format.label?.takeIf { it.isNotBlank() }
+                val lang = format.language?.takeIf { it.isNotBlank() }
+                when {
+                    label != null && lang != null && !label.contains(lang, ignoreCase = true) ->
+                        "$label ($lang)"
+                    label != null -> label
+                    lang != null -> "Audio track ${index + 1} ($lang)"
+                    else -> "Audio track ${index + 1}"
+                }
             }
             val subtitleNames = textTrackEntries().mapIndexed { index, (group, trackIndex) ->
                 val format = group.getTrackFormat(trackIndex)

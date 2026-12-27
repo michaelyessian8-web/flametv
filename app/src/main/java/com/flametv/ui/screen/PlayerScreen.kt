@@ -667,7 +667,9 @@ fun PlayerScreen(
                         } else {
                             val enIdx = audioNames.indexOfFirst {
                                 it.contains("english", ignoreCase = true) ||
-                                it.contains("eng", ignoreCase = true)
+                                it.contains("eng", ignoreCase = true) ||
+                                it.contains("(en)", ignoreCase = true) ||
+                                it.contains("en)", ignoreCase = true)
                             }
                             if (enIdx >= 0) s.setAudioTrack(enIdx)
                         }
@@ -679,7 +681,9 @@ fun PlayerScreen(
                         } else {
                             val enSubIdx = subtitleNames.indexOfFirst {
                                 it.contains("english", ignoreCase = true) ||
-                                it.contains("eng", ignoreCase = true)
+                                it.contains("eng", ignoreCase = true) ||
+                                it.contains("(en)", ignoreCase = true) ||
+                                it.contains("en)", ignoreCase = true)
                             }
                             if (enSubIdx >= 0) s.setSubtitleTrack(enSubIdx)
                         }
@@ -753,7 +757,9 @@ fun PlayerScreen(
                         // Auto-select English audio if available
                         val enIdx = audioNames.indexOfFirst {
                             it.contains("english", ignoreCase = true) ||
-                            it.contains("eng", ignoreCase = true)
+                            it.contains("eng", ignoreCase = true) ||
+                            it.contains("(en)", ignoreCase = true) ||
+                            it.contains("en)", ignoreCase = true)
                         }
                         if (enIdx >= 0) s.setAudioTrack(enIdx)
                     }
@@ -766,7 +772,9 @@ fun PlayerScreen(
                         // Auto-select English subtitle if available
                         val enSubIdx = subtitleNames.indexOfFirst {
                             it.contains("english", ignoreCase = true) ||
-                            it.contains("eng", ignoreCase = true)
+                            it.contains("eng", ignoreCase = true) ||
+                            it.contains("(en)", ignoreCase = true) ||
+                            it.contains("en)", ignoreCase = true)
                         }
                         if (enSubIdx >= 0) s.setSubtitleTrack(enSubIdx)
                     }
@@ -816,7 +824,9 @@ fun PlayerScreen(
                         } else {
                             val enIdx = audioNames.indexOfFirst {
                                 it.contains("english", ignoreCase = true) ||
-                                it.contains("eng", ignoreCase = true)
+                                it.contains("eng", ignoreCase = true) ||
+                                it.contains("(en)", ignoreCase = true) ||
+                                it.contains("en)", ignoreCase = true)
                             }
                             if (enIdx >= 0) s.setAudioTrack(enIdx)
                         }
@@ -828,7 +838,9 @@ fun PlayerScreen(
                         } else {
                             val enSubIdx = subtitleNames.indexOfFirst {
                                 it.contains("english", ignoreCase = true) ||
-                                it.contains("eng", ignoreCase = true)
+                                it.contains("eng", ignoreCase = true) ||
+                                it.contains("(en)", ignoreCase = true) ||
+                                it.contains("en)", ignoreCase = true)
                             }
                             if (enSubIdx >= 0) s.setSubtitleTrack(enSubIdx)
                         }
@@ -960,7 +972,9 @@ fun PlayerScreen(
                                         } else {
                                             val enIdx = audioNames.indexOfFirst {
                                                 it.contains("english", ignoreCase = true) ||
-                                                it.contains("eng", ignoreCase = true)
+                                                it.contains("eng", ignoreCase = true) ||
+                                                it.contains("(en)", ignoreCase = true) ||
+                                                it.contains("en)", ignoreCase = true)
                                             }
                                             if (enIdx >= 0) s.setAudioTrack(enIdx)
                                         }
@@ -972,7 +986,9 @@ fun PlayerScreen(
                                         } else {
                                             val enSubIdx = subtitleNames.indexOfFirst {
                                                 it.contains("english", ignoreCase = true) ||
-                                                it.contains("eng", ignoreCase = true)
+                                                it.contains("eng", ignoreCase = true) ||
+                                                it.contains("(en)", ignoreCase = true) ||
+                                                it.contains("en)", ignoreCase = true)
                                             }
                                             if (enSubIdx >= 0) s.setSubtitleTrack(enSubIdx)
                                         }
