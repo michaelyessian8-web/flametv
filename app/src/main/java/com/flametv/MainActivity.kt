@@ -97,10 +97,9 @@ private data class RailDestination(val route: String, val label: String, val gly
  */
 private fun railDestinationsFor(isTelevision: Boolean): List<RailDestination> = buildList {
     add(RailDestination("search", "Search", "⌕"))
-    add(RailDestination("home", "Home", "⌂"))
-    add(RailDestination("discover", "Discover", "✦"))
-    add(RailDestination("movies", "Movies", "▦"))
-    add(RailDestination("tv", "TV Shows", "▤"))
+    add(RailDestination("home", "Library", "⌂"))
+    // Unified library: movies + TV shows + Discover merged into one grid
+    add(RailDestination("library", "Library", "▦"))
     // Manual Sync button on TV: rediscover host + re-sync library
     add(RailDestination("sync", "Sync Library", "⟳"))
     // Magnet/torrent adder moved off Discover into its own phone-only tab
@@ -231,13 +230,27 @@ private fun FlameTvApp() {
             composable("search") {
                 SearchScreen(viewModel = viewModel, onOpenDetails = ::openDetails)
             }
-            composable("movies") {
-                val movies by viewModel.movies.collectAsState()
-                LibraryScreen("Movies", movies, isShows = false, onOpenDetails = ::openDetails)
-            }
-            composable("tv") {
-                val episodes by viewModel.episodes.collectAsState()
-                LibraryScreen("TV Shows", episodes, isShows = true, onOpenDetails = ::openDetails)
+            composable("library") {
+                val allItems by viewModel.allItems.collectAsState()
+                val discoverRows by viewModel.discoverRows.collectAsState()
+                val merged = remember(allItems, discoverRows) {
+                    val movies = allItems.filter { !it.isTv }
+                    val shows = allItems.filter { it.isTv }
+                    val extra = discoverRows.mapNotNull { r ->
+                        com.flametv.data.model.MediaItemEntity(
+                            id = r.id,
+                            tmdbId = r.id,
+                            title = r.displayTitle,
+                            isTv = r.mediaType == "tv",
+                            posterUrl = r.posterUrl,
+                            backdropUrl = r.backdropUrl,
+                            overview = r.overview,
+                            year = r.releaseDate?.take(4)?.toIntOrNull()
+                        )
+                    }
+                    movies + shows + extra
+                }
+                LibraryScreen("Library", merged, isShows = false, onOpenDetails = ::openDetails)
             }
             composable("sync") {
                 // Manual Sync trigger: rediscover the host and re-sync the
@@ -275,20 +288,7 @@ private fun FlameTvApp() {
                     onBack = { navController.popBackStack() }
                 )
             }
-            composable("discover") {
-                // Poster tap opens a TMDB detail page (Play from library /
-                // Download / Stream). Stream works from phone and TV alike
-                // (the host streams via TorrServer); only permanent
-                // Download queueing is phone-only.
-                DiscoverScreen(
-                    viewModel = viewModel,
-                    onOpenStream = {
-                        navController.navigate("stream") { launchSingleTop = true }
-                    },
-                    onPlayLibrary = { play(it) },
-                    onOpenLibraryDetails = ::openDetails
-                )
-            }
+
             composable(
                 route = "details/{itemId}",
                 arguments = listOf(navArgument("itemId") { type = NavType.IntType })
