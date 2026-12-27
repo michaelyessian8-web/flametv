@@ -1593,6 +1593,8 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                     _c["provider"] = _c.get("provider", "") + " (TorBox)"
                     except Exception:  # noqa: BLE001
                         pass
+                # Sort: TorBox-cached direct sources first, then magnets, then others
+                _arch_candidates.sort(key=lambda c: (0 if c.get("torbox") else 1, 0 if not str(c.get("url","")).startswith("magnet:") else 1))
 
                 if not imdb_id:
                     if _arch_candidates:
@@ -1639,6 +1641,8 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                             _s["provider"] = _s.get("provider", "") + " (TorBox)"
                             except Exception:  # noqa: BLE001
                                 pass
+                        # Sort cached/direct first
+                        _addon_streams.sort(key=lambda c: (0 if c.get("torbox") else 1, 0 if not str(c.get("url","")).startswith("magnet:") else 1))
                         if not _addon_streams:
                             # Fallback: try YTS (Yify) movie torrents by title
                             # when no Stremio addon returned results.
