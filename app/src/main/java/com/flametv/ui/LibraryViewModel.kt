@@ -572,14 +572,29 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 _discoverTvEpisodes.value = emptyList()
                 return@launch
             }
-            val seasons = runCatching { TmdbClient.api.getTv(key, item.id).seasons }
-                .getOrNull()
-                .orEmpty()
-                .filter { it.seasonNumber > 0 }
-                .sortedBy { it.seasonNumber }
+            val tmdbId = resolveTmdbTvIdForDiscover(key, item)
+            val seasons = if (tmdbId <= 0) emptyList() else
+                runCatching { TmdbClient.api.getTv(key, tmdbId).seasons }
+                    .getOrNull()
+                    .orEmpty()
+                    .filter { it.seasonNumber > 0 }
+                    .sortedBy { it.seasonNumber }
             _discoverTvSeasons.value = seasons
             val first = seasons.firstOrNull()
-            if (first != null) loadDiscoverTvEpisodes(item, first.seasonNumber)
+            if (first != null) loadDiscoverTvEpisodesResolved(tmdbId, first.seasonNumber)
+        }
+    }
+
+    private fun loadDiscoverTvEpisodesResolved(tmdbId: Int, seasonNumber: Int) {
+        discoverTvEpisodesJob?.cancel()
+        discoverTvEpisodesJob = viewModelScope.launch(Dispatchers.IO) {
+            _discoverTvEpisodesLoading.value = true
+            val key = preferences.settings.first().tmdbApiKey.trim()
+            val episodes = if (key.isBlank() || tmdbId <= 0) emptyList() else
+                runCatching { TmdbClient.api.getSeason(key, tmdbId, seasonNumber).episodes }
+                    .getOrNull().orEmpty()
+            _discoverTvEpisodes.value = episodes
+            _discoverTvEpisodesLoading.value = false
         }
     }
 
@@ -588,8 +603,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         discoverTvEpisodesJob = viewModelScope.launch(Dispatchers.IO) {
             _discoverTvEpisodesLoading.value = true
             val key = preferences.settings.first().tmdbApiKey.trim()
-            val episodes = if (key.isBlank()) emptyList() else
-                runCatching { TmdbClient.api.getSeason(key, item.id, seasonNumber).episodes }
+            val tmdbId = resolveTmdbTvIdForDiscover(key, item)
+            val episodes = if (key.isBlank() || tmdbId <= 0) emptyList() else
+                runCatching { TmdbClient.api.getSeason(key, tmdbId, seasonNumber).episodes }
                     .getOrNull().orEmpty()
             _discoverTvEpisodes.value = episodes
             _discoverTvEpisodesLoading.value = false
@@ -605,22 +621,51 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             _discoverTvEpisodesLoading.value = true
             val key = preferences.settings.first().tmdbApiKey.trim()
             val allEpisodes = if (key.isBlank()) emptyList() else {
-                val seasons = runCatching { TmdbClient.api.getTv(key, item.id).seasons }
-                    .getOrNull()
-                    .orEmpty()
-                    .filter { it.seasonNumber > 0 }
-                    .sortedBy { it.seasonNumber }
-                // Keep the season list populated too: the detail screen hides
-                // the episode section when seasons is empty.
-                _discoverTvSeasons.value = seasons
-                seasons.flatMap { s ->
-                    runCatching { TmdbClient.api.getSeason(key, item.id, s.seasonNumber).episodes }
-                        .getOrNull().orEmpty()
-                }.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+                // External catalog items (YTS/TVmaze/Jikan/AniList/Archive) use
+                // namespaced fake IDs that TMDB doesn't know. Resolve to a real
+                // TMDB TV id by title so episode lists still work.
+                val tmdbId = resolveTmdbTvIdForDiscover(key, item)
+                if (tmdbId <= 0) {
+                    _discoverTvSeasons.value = emptyList()
+                    emptyList()
+                } else {
+                    val seasons = runCatching { TmdbClient.api.getTv(key, tmdbId).seasons }
+                        .getOrNull()
+                        .orEmpty()
+                        .filter { it.seasonNumber > 0 }
+                        .sortedBy { it.seasonNumber }
+                    // Keep the season list populated too: the detail screen hides
+                    // the episode section when seasons is empty.
+                    _discoverTvSeasons.value = seasons
+                    seasons.flatMap { s ->
+                        runCatching { TmdbClient.api.getSeason(key, tmdbId, s.seasonNumber).episodes }
+                            .getOrNull().orEmpty()
+                    }.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+                }
             }
             _discoverTvEpisodes.value = allEpisodes
             _discoverTvEpisodesLoading.value = false
         }
+    }
+
+    private suspend fun resolveTmdbTvIdForDiscover(
+        key: String,
+        item: com.flametv.data.network.TmdbItem
+    ): Int {
+        // Real TMDB IDs are small; our external catalogs use >= 1_400_000_000.
+        if (item.id > 0 && item.id < 1_400_000_000) return item.id
+        val title = item.displayTitle.trim()
+        if (title.isBlank()) return 0
+        val year = item.releaseDate?.take(4)?.toIntOrNull()
+            ?: item.firstAirDate?.take(4)?.toIntOrNull()
+        val hits = runCatching { TmdbClient.api.searchTv(key, title).results }.getOrNull().orEmpty()
+        val exact = hits.firstOrNull {
+            it.name.equals(title, ignoreCase = true) && (year == null || it.firstAirDate?.startsWith(year.toString()) == true)
+        }
+        val byYear = exact ?: hits.firstOrNull {
+            year != null && it.firstAirDate?.startsWith(year.toString()) == true
+        }
+        return (byYear ?: hits.firstOrNull())?.id ?: 0
     }
 
     // ---- All-episode list for a library show ------------------------------

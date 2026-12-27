@@ -162,8 +162,7 @@ fun DiscoverScreen(
                 }
         }
         if (mediaType == "tv") {
-            LaunchedEffect(item.id) {
-                viewModel.loadDiscoverTvSeasons(item)
+            LaunchedEffect(item.id, item.displayTitle) {
                 viewModel.loadDiscoverAllEpisodes(item)
             }
         }
@@ -660,8 +659,7 @@ private fun TmdbDetailView(
                 }
             }
         }
-        if (mediaType == "tv" &&
-            (seasons.isNotEmpty() || episodes.isNotEmpty() || episodesLoading)) {
+        if (mediaType == "tv") {
             item {
                 Column(
                     Modifier.padding(start = pagePad, end = overviewEndPad, top = 14.dp),
@@ -679,7 +677,11 @@ private fun TmdbDetailView(
                             SeasonEpisodeRow(seasonNum, eps, onStreamEpisode)
                         }
                         if (episodes.isEmpty()) {
-                            Text("No episodes found.", color = TextSecondary, fontSize = 14.sp)
+                            Text(
+                                "No episodes found. Check TMDB API key in Server Setup, " +
+                                    "or use Stream to play.",
+                                color = TextSecondary, fontSize = 14.sp, lineHeight = 20.sp
+                            )
                         }
                     }
                 }
