@@ -1451,11 +1451,14 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 imdb_id = (qp.get("imdbId") or [""])[0].strip()
                 season = (qp.get("season") or [""])[0].strip()
                 episode = (qp.get("episode") or [""])[0].strip()
+                # AI query tracking: initialized before the no-imdbId branch so
+                # they're defined regardless of whether imdbId was provided.
+                _title_for_ai = (qp.get("title") or [""])[0].strip()
+                _query_raw = _title_for_ai
+                _query_normalized = _title_for_ai
+                _ai_used = False
                 if not imdb_id:
-                    _title = (qp.get("title") or [""])[0].strip()
-                    _query_raw = _title
-                    _query_normalized = _title
-                    _ai_used = False
+                    _title = _title_for_ai
                     if _title and _ai is not None:
                         try:
                             _query_normalized = _ai.ai_rewrite_query(_title) or _title

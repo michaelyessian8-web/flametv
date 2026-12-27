@@ -285,7 +285,8 @@ def _video_id(req):
     if not imdb:
         return None, None
     if (req.get("mediaType") or "").lower() == "tv":
-        s, e = req.get("season"), req.get("episode")
+        s = req.get("season") or None
+        e = req.get("episode") or None
         if s is None or e is None:
             return None, None
         return "series", "%s:%d:%d" % (imdb, int(s), int(e))
