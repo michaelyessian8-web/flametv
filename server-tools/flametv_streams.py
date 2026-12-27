@@ -51,6 +51,7 @@ import urllib.request
 
 import download_requests as dr
 import stremio_addons
+import archive_org_torrents
 
 HOME = os.environ.get("FLAMETV_HOME") or "/data/data/com.termux/files/home"
 if not os.path.isdir(HOME):
@@ -461,10 +462,45 @@ def search_candidates(request):
             ]
             return base
         addons = cfg.get("stremio_addons") or []
+        tmdb_key = cfg.get("tmdb_api_key") or os.environ.get("TMDB_API_KEY", "")
         if addons and not request.get("imdbId") and request.get("tmdbId"):
-            request = dict(request, imdbId=stremio_addons.imdb_for(request, cfg.get("tmdb_api_key") or os.environ.get("TMDB_API_KEY", "")))
+            request = dict(request, imdbId=stremio_addons.imdb_for(request, tmdb_key))
         if addons and request.get("imdbId"):
-            base["candidates"] = stremio_addons.to_candidates(request, addons, _candidate)
+            base["candidates"] = stremio_addons.fetch_streams(request, addons)
+            # Convert raw streams to candidates using the existing _candidate helper
+            converted = []
+            for s in base["candidates"]:
+                link = s["magnet"] or s["httpUrl"]
+                if not link:
+                    continue
+                c = _candidate(
+                    s["title"], link, s["addon"], s.get("score", 90),
+                    s["size"] if isinstance(s["size"], int) and s["size"] > 0 else 0, cap,
+                )
+                c["fileIdx"] = s["fileIdx"]
+                c["httpUrl"] = s["httpUrl"]
+                converted.append(c)
+            base["candidates"] = converted
+            if base["candidates"]:
+                return base
+        # Even without imdbId, try addons by title-only search (some addons
+        # support title-based lookups).
+        if addons and not request.get("imdbId"):
+            req_by_title = dict(request, imdbId="", tmdbId=0)
+            base["candidates"] = stremio_addons.fetch_streams(req_by_title, addons)
+            converted = []
+            for s in base["candidates"]:
+                link = s["magnet"] or s["httpUrl"]
+                if not link:
+                    continue
+                c = _candidate(
+                    s["title"], link, s["addon"], s.get("score", 85),
+                    s["size"] if isinstance(s["size"], int) and s["size"] > 0 else 0, cap,
+                )
+                c["fileIdx"] = s["fileIdx"]
+                c["httpUrl"] = s["httpUrl"]
+                converted.append(c)
+            base["candidates"] = converted
             if base["candidates"]:
                 return base
         if budget <= 0:
@@ -477,6 +513,25 @@ def search_candidates(request):
         cfg_cap = cfg.get("max_stream_bytes")
         if cfg_cap:
             cap = min(cap, int(cfg_cap))
+        # Archive.org public-domain torrents: additional candidates for any
+        # title query, especially useful when no imdbId/addon results exist.
+        # Fail-fast: archive.org errors never block other sources.
+        try:
+            _arch = archive_org_torrents.search_archive_org_torrents(
+                title=title,
+                max_results=8,
+            )
+        except Exception:  # noqa: BLE001
+            _arch = []
+        for _c in _arch:
+            base["candidates"].append(_candidate(
+                _c.get("title") or title,
+                _c.get("torrent_url") or "",
+                "archive.org",
+                70,  # score: below addons but above unconfigured sources
+                _c.get("size") or 0,
+                cap,
+            ))
         min_score = cfg.get("min_score", 60)
         scored = []
         for label, entry in _collect_entries(request, cfg):

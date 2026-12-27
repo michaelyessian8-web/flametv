@@ -10,5 +10,15 @@
   "max_torrent_bytes": 4294967296,
   "excluded_titles": [],
   "json_api_sources": [],
-  "stremio_addons": []
+  "stremio_addons": [
+    "https://torrentio.strem.fun/manifest.json",
+    "https://beetlejuice.strem.fun/manifest.json",
+    "https://fen-stremio-api.glitch.me/manifest.json",
+    "https://riot-debrids-api.vercel.app/manifest.json"
+  ],
+  "watch_history": [],
+  "recommendations_enabled": true,
+  "recommendation_limit": 20,
+  "ai_source_scoring": true,
+  "addon_health_check_interval": 300
 }

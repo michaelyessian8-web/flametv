@@ -1445,8 +1445,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     val magnet = resolved?.candidates
                         ?.firstOrNull { it.magnet.isNotBlank() }?.magnet
                         ?: resolved?.magnet
-                    if (magnet.isBlank()) throw IllegalStateException("no stream found")
-                    val label = resolved?.provider.ifBlank { "TorrServer" } ?: "TorrServer"
+                    if (magnet.isNullOrBlank()) throw IllegalStateException("no stream found")
+                    val label = resolved?.provider?.ifBlank { "TorrServer" } ?: "TorrServer"
                     val fallbackCandidate = StreamCandidate(
                         label = label,
                         kind = StreamCandidate.Kind.LOCAL_TORRSERVER,

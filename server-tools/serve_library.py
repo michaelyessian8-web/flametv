@@ -56,6 +56,15 @@ except Exception as _streams_error:  # noqa: BLE001
         "[serve_library] streaming disabled: %s\n" % _streams_error
     )
 
+# Archive.org public-domain torrent search (lazy-tolerant import).
+try:
+    import archive_org_torrents as _arch_torrents
+except Exception as _arch_error:  # noqa: BLE001
+    _arch_torrents = None
+    sys.stderr.write(
+        "[serve_library] archive.org torrents disabled: %s\n" % _arch_error
+    )
+
 
 # --------------------------------------------------------------------------
 # Transcode probing (cached per file version)
@@ -1387,9 +1396,39 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                 imdb_id = str(_metas[0].get("imdb_id") or _metas[0].get("id") or "").strip()
                         except Exception:
                             pass
+                # Archive.org public-domain torrents: searched by title alone
+                # (no imdbId needed). Fail-fast: never blocks other sources.
+                _arch_candidates = []
+                if _title and _arch_torrents is not None:
+                    try:
+                        _arch = _arch_torrents.search_archive_org_torrents(
+                            title=_title, max_results=8
+                        )
+                        _arch_candidates = [
+                            {
+                                "url": _c.get("torrent_url") or "",
+                                "provider": "archive.org",
+                                "quality": (_c.get("label") or "") + (
+                                    f" [{_c.get('size')} bytes]" if _c.get("size") else ""
+                                ),
+                                "archive_org": True,
+                            }
+                            for _c in _arch
+                        ]
+                    except Exception:  # noqa: BLE001
+                        _arch_candidates = []
                 if not imdb_id:
-                    self._send_json({"error": "missing imdbId"}, 400)
-                else:
+                    if _arch_candidates:
+                        _client_host = (self.headers.get("Host") or "192.168.50.1").split(":")[0]
+                        self._send_json({
+                            "streamUrl": _arch_candidates[0]["url"],
+                            "provider": _arch_candidates[0]["provider"],
+                            "quality": _arch_candidates[0]["quality"],
+                            "streams": _arch_candidates,
+                        })
+                    else:
+                        self._send_json({"error": "missing imdbId"}, 400)
+                    return
                     if media_type in ("tv", "series") and season and episode:
                         stremio_path = f"/stream/series/{imdb_id}:{season}:{episode}.json"
                     else:
