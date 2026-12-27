@@ -92,6 +92,15 @@ except Exception as _pm_error:  # noqa: BLE001
         "[serve_library] PopcornMovies torrents disabled: %s\n" % _pm_error
     )
 
+# TorrentClaw torrents (lazy-tolerant import).
+try:
+    import torrentclaw_torrents as _torrentclaw_torrents
+except Exception as _tc_error:  # noqa: BLE001
+    _torrentclaw_torrents = None
+    sys.stderr.write(
+        "[serve_library] TorrentClaw torrents disabled: %s\n" % _tc_error
+    )
+
 # AI optimization layer via Kilo Gateway (lazy-tolerant import).
 try:
     import ai_assistant as _ai
@@ -1569,6 +1578,31 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                         _pm_candidates = []
                 _arch_candidates = _arch_candidates + _pm_candidates
 
+                # TorrentClaw: searched by title (no imdbId needed).
+                # Fail-fast: never blocks other sources.
+                _tc_candidates = []
+                if _arch_query and _torrentclaw_torrents is not None:
+                    try:
+                        _tc = _torrentclaw_torrents.search_torrentclaw(
+                            title=_arch_query, max_results=8
+                        )
+                        for _c in _tc:
+                            _link = _c.get("magnet") or ""
+                            if not _link:
+                                continue
+                            _tc_candidates.append({
+                                "url": _link,
+                                "provider": "TorrentClaw",
+                                "quality": (_c.get("label") or "") + (
+                                    f" [{_c.get('size') // (1024*1024)} MB]"
+                                    if _c.get("size") else ""
+                                ),
+                                "torrentclaw": True,
+                            })
+                    except Exception:  # noqa: BLE001
+                        _tc_candidates = []
+                _arch_candidates = _arch_candidates + _tc_candidates
+
                 if not imdb_id:
                     if _arch_candidates:
                         _client_host = (self.headers.get("Host") or "192.168.50.1").split(":")[0]
@@ -1669,7 +1703,40 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                         "ai_used": _ai_used,
                                     })
                                 else:
-                                    self._send_json({"error": "no stream found"}, 404)
+                                    # Fallback: try TorrentClaw by title
+                                    _tc_fallback = []
+                                    if _torrentclaw_torrents is not None and _title:
+                                        try:
+                                            _tc = _torrentclaw_torrents.search_torrentclaw(
+                                                title=_title, max_results=8
+                                            )
+                                            for _c in _tc:
+                                                _link = _c.get("magnet") or ""
+                                                if not _link:
+                                                    continue
+                                                _tc_fallback.append({
+                                                    "url": _link,
+                                                    "provider": "TorrentClaw",
+                                                    "quality": (_c.get("label") or "") + (
+                                                        f" [{_c.get('size') // (1024*1024)} MB]"
+                                                        if _c.get("size") else ""
+                                                    ),
+                                                    "torrentclaw": True,
+                                                })
+                                        except Exception:  # noqa: BLE001
+                                            _tc_fallback = []
+                                    if _tc_fallback:
+                                        self._send_json({
+                                            "streamUrl": _tc_fallback[0]["url"],
+                                            "provider": _tc_fallback[0]["provider"],
+                                            "quality": _tc_fallback[0]["quality"],
+                                            "streams": _tc_fallback,
+                                            "query_raw": _query_raw,
+                                            "query_normalized": _query_normalized,
+                                            "ai_used": _ai_used,
+                                        })
+                                    else:
+                                        self._send_json({"error": "no stream found"}, 404)
                         else:
                             def _rewrite_addon_host(_url):
                                 try:

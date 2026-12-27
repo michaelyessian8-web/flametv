@@ -60,6 +60,10 @@ try:
     import popcornmovies_torrents as _popcornmovies_torrents
 except Exception as _pm_err:  # noqa: BLE001
     _popcornmovies_torrents = None
+try:
+    import torrentclaw_torrents as _torrentclaw_torrents
+except Exception as _tc_err:  # noqa: BLE001
+    _torrentclaw_torrents = None
 
 HOME = os.environ.get("FLAMETV_HOME") or "/data/data/com.termux/files/home"
 if not os.path.isdir(HOME):
@@ -582,6 +586,27 @@ def search_candidates(request):
                     link,
                     "PopcornMovies",
                     72,  # score: between YTS (75) and archive.org (70)
+                    _c.get("size") or 0,
+                    cap,
+                ))
+        # TorrentClaw: fail-fast, never blocks other sources.
+        if _torrentclaw_torrents is not None:
+            try:
+                _tc = _torrentclaw_torrents.search_torrentclaw(
+                    title=title,
+                    max_results=8,
+                )
+            except Exception:  # noqa: BLE001
+                _tc = []
+            for _c in _tc:
+                link = _c.get("magnet") or ""
+                if not link:
+                    continue
+                base["candidates"].append(_candidate(
+                    _c.get("title") or title,
+                    link,
+                    "TorrentClaw",
+                    78,  # score: above YTS (75), below addons
                     _c.get("size") or 0,
                     cap,
                 ))
