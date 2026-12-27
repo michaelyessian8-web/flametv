@@ -338,11 +338,14 @@ fun DiscoverScreen(
         rows.forEach { row ->
             item { SectionTitle(row.title) }
             item {
+                val uniqueItems = remember(row.title, row.items) {
+                    row.items.distinctBy { it.id }
+                }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = pagePad),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(row.items, key = { "${row.mediaType}-${it.id}" }) { item ->
+                    items(uniqueItems, key = { "${row.mediaType}-${it.id}" }) { item ->
                         val key = DownloadRequest.keyFor(row.mediaType, item.id)
                         TmdbRequestCard(
                             item = item,

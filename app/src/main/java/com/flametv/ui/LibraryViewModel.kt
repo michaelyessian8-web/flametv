@@ -862,6 +862,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 ) {
                     runCatching { block() }.getOrNull()
                         ?.filter { it.id != 0 && it.displayTitle.isNotBlank() }
+                        ?.distinctBy { it.id }
                         ?.takeIf { it.isNotEmpty() }
                         ?.let { rows.add(DiscoverRow(title, mediaType, it)) }
                 }

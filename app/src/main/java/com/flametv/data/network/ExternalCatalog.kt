@@ -228,6 +228,7 @@ object ExternalCatalog {
             val docs = root.optJSONObject("response")
                 ?.optJSONArray("docs") ?: return@use emptyList()
             val items = ArrayList<TmdbItem>()
+            val usedIds = HashSet<Int>()
             for (i in 0 until docs.length()) {
                 val doc = docs.optJSONObject(i) ?: continue
                 val identifier = doc.optString("identifier")
@@ -236,11 +237,20 @@ object ExternalCatalog {
                 val year = doc.optInt("year", 0)
                 val desc = doc.optString("description").ifBlank { "" }
                 val mediaType = doc.optString("mediatype")
+                // Hash into the 1.8e9 namespace. Never clamp to 0: all negative
+                // hashes collapsed to the same id (1800000000), which crashed
+                // LazyRow with "Key was already used". Probe on collisions.
+                var candidate = 1_800_000_000 +
+                    Math.floorMod(identifier.hashCode(), 90_000_000)
+                while (!usedIds.add(candidate)) {
+                    candidate = 1_800_000_000 +
+                        ((candidate - 1_800_000_000 + 1) % 90_000_000)
+                }
                 // Archive item page URL -> video file discovered server-side via /download
                 // so playback just needs the identifier; we store it as the url path.
                 items.add(
                     TmdbItem(
-                        id = 1_800_000_000 + identifier.hashCode().coerceAtLeast(0),
+                        id = candidate,
                         mediaType = mediaType.ifBlank { "movie" },
                         title = title,
                         overview = desc,
