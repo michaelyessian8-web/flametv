@@ -77,6 +77,7 @@ import com.flametv.ui.player.PlaybackStatusBanner
 import com.flametv.ui.player.PlayerOptionsSheet
 import com.flametv.data.repository.PlayerSettingsRepository
 import com.flametv.player.PlayerController
+import com.flametv.player.PlaybackStateUtils
 import java.io.File
 import kotlin.math.roundToInt
 import com.flametv.player.ExoPlayerSession
@@ -307,6 +308,7 @@ fun PlayerScreen(
     var playbackError by remember(item.id) { mutableStateOf("") }
     var lastFallbackReason by remember(item.id) { mutableStateOf<String?>(null) }
     var retryBusy by remember(item.id) { mutableStateOf(false) }
+    var lastRetryAtMs by remember(item.id) { mutableLongStateOf(0L) }
     var playbackRetryNonce by remember(item.id) { mutableIntStateOf(0) }
     var isBuffering by remember(item.id) { mutableStateOf(true) }
     // Bottom control bar: hidden by default; shown on any interaction, auto-hides
@@ -386,7 +388,7 @@ fun PlayerScreen(
     // (unless Restart) or the position captured before a source switch. A
     // seek before READY/Playing is deferred by the sessions.
     var pendingSeekMs by remember(item.id) {
-        mutableLongStateOf(if (startFromBeginning) 0L else item.resumePositionMs)
+        mutableLongStateOf(PlaybackStateUtils.clampResume(item.resumePositionMs, item.durationMs, startFromBeginning))
     }
     var healthyTicks by remember { mutableIntStateOf(0) }
     var exoStuckTicks by remember { mutableIntStateOf(0) }
@@ -421,9 +423,9 @@ fun PlayerScreen(
         }
     }
     val seekTo = { ms: Long ->
-        val d = duration()
-        exoSession?.seekTo(ms.coerceIn(0, d.coerceAtLeast(0)))
-        vlcSession?.seekTo(ms.coerceIn(0, d.coerceAtLeast(0)))
+        val target = PlaybackStateUtils.clampSeek(ms, duration())
+        exoSession?.seekTo(target)
+        vlcSession?.seekTo(target)
     }
     val releaseSessions = {
         vlcSession?.let {
@@ -1313,7 +1315,9 @@ fun PlayerScreen(
                     busy = retryBusy,
                     primaryFocus = retryFocus,
                     onRetry = {
-                        if (!retryBusy) {
+                        val now = System.currentTimeMillis()
+                        if (!retryBusy && !PlaybackStateUtils.shouldDebounce(now, lastRetryAtMs)) {
+                            lastRetryAtMs = now
                             retryBusy = true
                             playbackError = ""
                             autoRetryCount = 0
