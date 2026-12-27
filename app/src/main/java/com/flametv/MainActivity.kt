@@ -98,8 +98,12 @@ private data class RailDestination(val route: String, val label: String, val gly
 private fun railDestinationsFor(isTelevision: Boolean): List<RailDestination> = buildList {
     add(RailDestination("search", "Search", "⌕"))
     add(RailDestination("home", "Library", "⌂"))
-    // Unified library: movies + TV shows + Discover merged into one grid
+    // Unified library: all library + discovery titles merged
     add(RailDestination("library", "Library", "▦"))
+    // Movies: library movies + discovery movie titles
+    add(RailDestination("movies", "Movies", "🎬"))
+    // TV Shows: library shows + discovery show titles
+    add(RailDestination("tv", "TV Shows", "📺"))
     // Manual Sync button on TV: rediscover host + re-sync library
     add(RailDestination("sync", "Sync Library", "⟳"))
     // Magnet/torrent adder moved off Discover into its own phone-only tab
@@ -234,8 +238,7 @@ private fun FlameTvApp() {
                 val allItems by viewModel.allItems.collectAsState()
                 val discoverRows by viewModel.discoverRows.collectAsState()
                 val merged = remember(allItems, discoverRows) {
-                    val movies = allItems.filter { !it.isTv }
-                    val shows = allItems.filter { it.isTv }
+                    val libraryItems = allItems
                     val extra = discoverRows.flatMap { row ->
                         row.items.map { item ->
                             com.flametv.data.database.MediaItemEntity(
@@ -251,9 +254,61 @@ private fun FlameTvApp() {
                             )
                         }
                     }
-                    movies + shows + extra
+                    libraryItems + extra
                 }
                 LibraryScreen("Library", merged, isShows = false, onOpenDetails = ::openDetails)
+            }
+            composable("movies") {
+                val allItems by viewModel.allItems.collectAsState()
+                val discoverRows by viewModel.discoverRows.collectAsState()
+                val merged = remember(allItems, discoverRows) {
+                    val libraryMovies = allItems.filter { !it.isTv }
+                    val discoverMovies = discoverRows
+                        .filter { it.mediaType == "movie" || it.mediaType.isBlank() }
+                        .flatMap { row ->
+                            row.items.map { item ->
+                                com.flametv.data.database.MediaItemEntity(
+                                    id = item.id,
+                                    url = "", fileName = "", subtitleUrl = null,
+                                    title = item.displayTitle,
+                                    tmdbId = item.id,
+                                    isTv = false,
+                                    posterUrl = item.posterUrl(),
+                                    backdropUrl = item.backdropUrl(),
+                                    overview = item.overview,
+                                    year = item.releaseDate?.take(4)?.toIntOrNull()
+                                )
+                            }
+                        }
+                    libraryMovies + discoverMovies
+                }
+                LibraryScreen("Movies", merged, isShows = false, onOpenDetails = ::openDetails)
+            }
+            composable("tv") {
+                val allItems by viewModel.allItems.collectAsState()
+                val discoverRows by viewModel.discoverRows.collectAsState()
+                val merged = remember(allItems, discoverRows) {
+                    val libraryShows = allItems.filter { it.isTv }
+                    val discoverShows = discoverRows
+                        .filter { it.mediaType == "tv" }
+                        .flatMap { row ->
+                            row.items.map { item ->
+                                com.flametv.data.database.MediaItemEntity(
+                                    id = item.id,
+                                    url = "", fileName = "", subtitleUrl = null,
+                                    title = item.displayTitle,
+                                    tmdbId = item.id,
+                                    isTv = true,
+                                    posterUrl = item.posterUrl(),
+                                    backdropUrl = item.backdropUrl(),
+                                    overview = item.overview,
+                                    year = item.releaseDate?.take(4)?.toIntOrNull()
+                                )
+                            }
+                        }
+                    libraryShows + discoverShows
+                }
+                LibraryScreen("TV Shows", merged, isShows = true, onOpenDetails = ::openDetails)
             }
             composable("sync") {
                 // Manual Sync trigger: rediscover the host and re-sync the
