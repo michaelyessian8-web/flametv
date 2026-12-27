@@ -1596,6 +1596,18 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 # Sort: TorBox-cached direct sources first, then magnets, then others
                 _arch_candidates.sort(key=lambda c: (0 if c.get("torbox") else 1, 0 if not str(c.get("url","")).startswith("magnet:") else 1))
 
+                # AI re-ranking: ask Kilo Gateway to order candidates by likely
+                # playback quality. Falls back to heuristic ranking if AI is
+                # disabled/unreachable.
+                if _ai is not None and _ai.ai_enabled() and _arch_candidates:
+                    try:
+                        _ranked = _ai.ai_rank_streams(_arch_candidates, _title)
+                        if _ranked:
+                            _arch_candidates = _ranked
+                            _ai_used = True
+                    except Exception:  # noqa: BLE001
+                        pass
+
                 if not imdb_id:
                     if _arch_candidates:
                         _client_host = (self.headers.get("Host") or "192.168.50.1").split(":")[0]
