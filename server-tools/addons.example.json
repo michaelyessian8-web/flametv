@@ -50,7 +50,7 @@
     }
   ],
   "addon_fanout": {
-    "max_workers": 6,
+    "max_workers": 10,
     "global_deadline_sec": 10,
     "max_results_total": 25,
     "max_per_addon": 5,
