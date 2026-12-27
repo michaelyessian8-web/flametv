@@ -13,11 +13,17 @@ import com.flametv.data.database.FlameDatabase
 import com.flametv.data.database.MediaItemEntity
 import com.flametv.data.network.TmdbClient
 import com.flametv.data.network.ExternalCatalog
+import com.flametv.data.network.PrivateHosts
 import com.flametv.data.network.StreamClient
 import com.flametv.data.parser.TorrentFilenameParser
 import com.flametv.data.network.StreamClient.ResolvedCandidate
 import com.flametv.data.network.StreamStatus
+import com.flametv.data.repository.PlayerSettings
+import com.flametv.data.repository.PlayerSettingsRepository
 import com.flametv.player.StreamCandidate
+import com.flametv.player.StreamCandidateProber
+import com.flametv.player.StreamCandidateRanker
+import okhttp3.Credentials
 import com.flametv.player.StreamResolver
 import com.flametv.data.network.TmdbItem
 import com.flametv.data.repository.MediaRepository
@@ -56,6 +62,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val database = FlameDatabase.get(application)
     private val repository = MediaRepository(database.mediaItemDao())
     private val preferences = PreferencesRepository(application)
+    private val playerPreferences = PlayerSettingsRepository(application)
+
+    val playerSettings: StateFlow<PlayerSettings> = playerPreferences.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlayerSettings())
 
     val settings: StateFlow<ServerSettings> = preferences.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ServerSettings())
@@ -186,7 +196,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val index: Int,
         val label: String,
         val current: Boolean,
-        val candidate: StreamCandidate? = null
+        val candidate: StreamCandidate? = null,
+        val badge: String = ""
     )
 
     private val _streamSourceOptions = MutableStateFlow<List<StreamSourceOption>>(emptyList())
@@ -199,7 +210,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 index = i,
                 label = c.label.ifBlank { "Source ${i + 1}" },
                 current = i == streamCurrentIndex,
-                candidate = c
+                candidate = c,
+                badge = c.badgeText
             )
         }
     }
@@ -210,9 +222,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private fun resolvedToStreamCandidate(c: ResolvedCandidate): StreamCandidate? {
         val label = describeStreamCandidate(c)
         val lang = parseCandidateLanguage(c.quality)
-        // Block non-English single-language streams.
+        // Block non-English single-language streams; "multi" is kept so the
+        // player can expose its audio track picker.
         if (lang != "" && lang != "en" && lang != "multi") return null
-        return when {
+        val base = when {
             c.url.isNotBlank() -> StreamCandidate(
                 label = label,
                 kind = StreamCandidate.Kind.HOST_PLAY,
@@ -228,8 +241,45 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 headers = c.headers,
                 language = lang
             )
-            else -> null
+            else -> return null
         }
+        val hintText = listOf(
+            c.quality, c.provider,
+            c.url.substringAfterLast('/').substringBefore('?')
+        ).joinToString(" ")
+        return StreamCandidateRanker.enrich(base, hintText)
+    }
+
+    /** Parallel short HEAD probe + smart ranking for direct candidates. */
+    private suspend fun rankCandidates(
+        candidates: List<StreamCandidate>,
+        settings: ServerSettings
+    ): List<StreamCandidate> {
+        if (candidates.size <= 1) return StreamCandidateRanker.deduplicate(candidates)
+        val prefs = playerPreferences.settings.first()
+        val quality = when (prefs.preferredQuality) {
+            "4K" -> StreamCandidateRanker.PreferredQuality.P4K
+            "1080p" -> StreamCandidateRanker.PreferredQuality.P1080
+            "720p" -> StreamCandidateRanker.PreferredQuality.P720
+            else -> StreamCandidateRanker.PreferredQuality.AUTO
+        }
+        val auth = if (settings.username.isNotBlank()) {
+            val url = runCatching { okhttp3.HttpUrl.get(settings.serverUrl) }.getOrNull()
+            if (url != null && PrivateHosts.credentialsAllowed(url)) {
+                "Authorization" to Credentials.basic(settings.username, settings.password)
+            } else null
+        } else null
+        val reachable = StreamCandidateProber.probe(candidates, auth)
+        val probed = candidates.any { !it.url.isNullOrBlank() }
+        return StreamCandidateRanker.rank(
+            candidates,
+            StreamCandidateRanker.RankContext(
+                preferredQuality = quality,
+                reachableUrls = reachable,
+                probed = probed,
+                preferLocalLibrary = prefs.preferLocalLibrary
+            )
+        )
     }
 
     /** Heuristic language parse from a candidate's quality/title text. */
@@ -521,7 +571,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     _activePlaybackSource.value = _activePlaybackSource.value?.copy(
                         subtitles = libraryResolvedSubtitles
                     )
-                    internetStreamCandidates = merged
+                    internetStreamCandidates = rankCandidates(merged, settings)
                     refreshStreamSourceOptions()
                 }
             } catch (e: CancellationException) {
@@ -1358,7 +1408,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 // All /api/resolve candidates become unified sources: direct
                 // /play URLs play immediately, magnet-only entries are
                 // resolved lazily through the host TorrServer when selected.
-                val candidates = resolved.candidates.mapNotNull(::resolvedToStreamCandidate)
+                val rawCandidates = resolved.candidates.mapNotNull(::resolvedToStreamCandidate)
+                val candidates = rankCandidates(rawCandidates, settings)
                 if (candidates.isEmpty()) {
                     val magnet = resolved.candidates.firstOrNull { it.magnet.isNotBlank() }?.magnet
                         ?: resolved.magnet

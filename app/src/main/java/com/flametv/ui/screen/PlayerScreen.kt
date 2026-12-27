@@ -1130,12 +1130,23 @@ fun PlayerScreen(
                                 streamSourceOptions.forEach { opt ->
                                     DropdownMenuItem(
                                         text = {
-                                            Text(
-                                                if (opt.current) "● ${opt.label}" else opt.label,
-                                                color = if (opt.current) Color(0xFF7CFFB2)
-                                                else Color.White,
-                                                fontSize = 14.sp
-                                            )
+                                            Column {
+                                                Text(
+                                                    if (opt.current) "● ${opt.label}" else opt.label,
+                                                    color = if (opt.current) Color(0xFF7CFFB2)
+                                                    else Color.White,
+                                                    fontSize = 14.sp,
+                                                    maxLines = 2
+                                                )
+                                                if (opt.badge.isNotBlank()) {
+                                                    Text(
+                                                        opt.badge,
+                                                        color = Color(0xFFA8A8B3),
+                                                        fontSize = 11.sp,
+                                                        maxLines = 2
+                                                    )
+                                                }
+                                            }
                                         },
                                         onClick = {
                                             showSources = false
