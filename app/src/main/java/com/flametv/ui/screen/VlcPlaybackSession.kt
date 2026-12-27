@@ -266,7 +266,7 @@ class VlcPlaybackSession(
 
     /** Seek to [positionMs] position. When [whenReady] is true, a seek issued
      *  before playback starts is deferred until the Playing event. */
-    override fun seekTo(positionMs: Long, whenReady: Boolean = false) {
+    override fun seekTo(positionMs: Long, whenReady: Boolean) {
         if (whenReady && !playbackStarted) {
             pendingSeekMs = positionMs
             return

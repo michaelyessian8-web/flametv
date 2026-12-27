@@ -12,6 +12,7 @@ import android.view.TextureView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -424,8 +425,8 @@ fun PlayerScreen(
     }
     val seekTo = { ms: Long ->
         val target = PlaybackStateUtils.clampSeek(ms, duration())
-        exoSession?.seekTo(target)
-        vlcSession?.seekTo(target)
+        exoSession?.seekTo(target, false)
+        vlcSession?.seekTo(target, false)
     }
     val releaseSessions = {
         vlcSession?.let {

@@ -222,7 +222,7 @@ class ExoPlayerSession(
     /** Seek to [positionMs] position. When [whenReady] is true, a seek issued
      *  before the player reaches READY is deferred until then (preroll seeks
      *  before READY are silently dropped by Media3). */
-    override fun seekTo(positionMs: Long, whenReady: Boolean = false) {
+    override fun seekTo(positionMs: Long, whenReady: Boolean) {
         val player = exoPlayer
         if (player == null) {
             pendingSeekMs = positionMs
