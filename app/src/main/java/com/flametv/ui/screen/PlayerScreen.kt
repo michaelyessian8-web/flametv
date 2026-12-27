@@ -535,17 +535,13 @@ fun PlayerScreen(
     /** Auto-fallback: move to the next untried candidate (never loops).
      *  Returns false when every candidate has been tried. */
     val tryFallback: (String?) -> Boolean = { reason ->
-        val next = viewModel.nextFallbackCandidate()
-        if (next != null) {
-            if (!reason.isNullOrBlank()) {
-                lastFallbackReason = reason
-                hint = "Switching to backup source…"
-            }
-            switchTo(next)
-            true
-        } else {
-            false
+        if (!viewModel.hasRemainingStreamFallbacks()) return false
+        if (!reason.isNullOrBlank()) {
+            lastFallbackReason = reason
+            hint = "Switching to backup source…"
         }
+        viewModel.advanceStreamCandidate()
+        true
     }
 
     // Create/recreate session when streamUrl changes or first time.
@@ -1328,13 +1324,12 @@ fun PlayerScreen(
                         }
                     },
                     onNextSource = {
-                        val next = viewModel.nextFallbackCandidate()
-                        if (next != null) {
-                            lastFallbackReason = playbackError
-                            switchTo(next)
-                        } else {
+                        if (!viewModel.hasRemainingStreamFallbacks()) {
                             hint = "No other source available."
+                            return@onNextSource
                         }
+                        lastFallbackReason = playbackError
+                        viewModel.advanceStreamCandidate()
                     },
                     onSwitchBackend = {
                         // Recreate on same URL; LaunchedEffect will try Exo then VLC.
