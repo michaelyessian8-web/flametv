@@ -100,7 +100,7 @@ MAX_STREAMS = int(cfg("MAX_STREAMS", "60") or 60)
 # Keep the best N matches per source before merging, so a single loud
 # source can't crowd out the others; the client gets up to
 # PER_SOURCE_LIMIT * (number of configured sources) candidates.
-PER_SOURCE_LIMIT = int(cfg("PER_SOURCE_LIMIT", "5") or 5)
+PER_SOURCE_LIMIT = int(cfg("PER_SOURCE_LIMIT", "10") or 10)
 # Optional torrent-size cap (MB). Candidates with a known parsed size above
 # the cap are dropped; unknown sizes are kept. 0 = no cap.
 try:
