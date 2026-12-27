@@ -1382,8 +1382,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 // three every time), then the saved server, then the prewired
                 // Debian hosts. If the hotspot has no torrent the LAN host
                 // may still have it (and vice versa).
-                val context = applicationContext
-                val isTv = DeviceRole.isTelevision(context)
+                val isTv = DeviceRole.isTelevision(application)
                 val baseUrl = if (isTv) {
                     FlameServer.DEBIAN_HOTSPOT_BASE
                 } else {
