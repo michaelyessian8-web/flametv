@@ -52,6 +52,10 @@ import urllib.request
 import download_requests as dr
 import stremio_addons
 import archive_org_torrents
+try:
+    import yts_torrents as _yts_torrents
+except Exception as _yts_err:  # noqa: BLE001
+    _yts_torrents = None
 
 HOME = os.environ.get("FLAMETV_HOME") or "/data/data/com.termux/files/home"
 if not os.path.isdir(HOME):
@@ -535,6 +539,27 @@ def search_candidates(request):
                 _c.get("size") or 0,
                 cap,
             ))
+        # YTS (Yify) movie torrents: fail-fast, never blocks other sources.
+        if _yts_torrents is not None:
+            try:
+                _yts = _yts_torrents.search_yts_torrents(
+                    title=title,
+                    max_results=8,
+                )
+            except Exception:  # noqa: BLE001
+                _yts = []
+            for _c in _yts:
+                link = _c.get("magnet") or ""
+                if not link:
+                    continue
+                base["candidates"].append(_candidate(
+                    _c.get("title") or title,
+                    link,
+                    "YTS",
+                    75,  # score: above archive.org, below addons
+                    _c.get("size") or 0,
+                    cap,
+                ))
         min_score = cfg.get("min_score", 60)
         scored = []
         for label, entry in _collect_entries(request, cfg):

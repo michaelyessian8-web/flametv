@@ -74,6 +74,15 @@ except Exception as _sa_error:  # noqa: BLE001
         "[serve_library] stremio addons disabled: %s\n" % _sa_error
     )
 
+# YTS (Yify) movie torrents (lazy-tolerant import).
+try:
+    import yts_torrents as _yts_torrents
+except Exception as _yt_error:  # noqa: BLE001
+    _yts_torrents = None
+    sys.stderr.write(
+        "[serve_library] YTS torrents disabled: %s\n" % _yt_error
+    )
+
 # AI optimization layer via Kilo Gateway (lazy-tolerant import).
 try:
     import ai_assistant as _ai
@@ -1454,11 +1463,11 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 # AI query tracking: initialized before the no-imdbId branch so
                 # they're defined regardless of whether imdbId was provided.
                 _title_for_ai = (qp.get("title") or [""])[0].strip()
+                _title = _title_for_ai
                 _query_raw = _title_for_ai
                 _query_normalized = _title_for_ai
                 _ai_used = False
                 if not imdb_id:
-                    _title = _title_for_ai
                     if _title and _ai is not None:
                         try:
                             _query_normalized = _ai.ai_rewrite_query(_title) or _title
@@ -1499,6 +1508,33 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                         ]
                     except Exception:  # noqa: BLE001
                         _arch_candidates = []
+
+                # YTS (Yify) movie torrents: searched by title alone (no imdbId
+                # needed). Fail-fast: never blocks other sources.
+                _yts_candidates = []
+                if _arch_query and _yts_torrents is not None:
+                    try:
+                        _yts = _yts_torrents.search_yts_torrents(
+                            title=_arch_query, max_results=8
+                        )
+                        for _c in _yts:
+                            _link = _c.get("magnet") or ""
+                            if not _link:
+                                continue
+                            _yts_candidates.append({
+                                "url": _link,
+                                "provider": "YTS",
+                                "quality": (_c.get("label") or "") + (
+                                    f" [{_c.get('size') // (1024*1024)} MB]"
+                                    if _c.get("size") else ""
+                                ),
+                                "yts": True,
+                            })
+                    except Exception:  # noqa: BLE001
+                        _yts_candidates = []
+                # Merge YTS into arch candidates for the no-imdbId path.
+                _arch_candidates = _arch_candidates + _yts_candidates
+
                 if not imdb_id:
                     if _arch_candidates:
                         _client_host = (self.headers.get("Host") or "192.168.50.1").split(":")[0]
@@ -1532,7 +1568,41 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                         }
                         _addon_streams = _stremio_addons.fetch_streams_cached(req)
                         if not _addon_streams:
-                            self._send_json({"error": "no stream found"}, 404)
+                            # Fallback: try YTS (Yify) movie torrents by title
+                            # when no Stremio addon returned results.
+                            _yts_fallback = []
+                            if _yts_torrents is not None and _title:
+                                try:
+                                    _yts = _yts_torrents.search_yts_torrents(
+                                        title=_title, max_results=8
+                                    )
+                                    for _c in _yts:
+                                        _link = _c.get("magnet") or ""
+                                        if not _link:
+                                            continue
+                                        _yts_fallback.append({
+                                            "url": _link,
+                                            "provider": "YTS",
+                                            "quality": (_c.get("label") or "") + (
+                                                f" [{_c.get('size') // (1024*1024)} MB]"
+                                                if _c.get("size") else ""
+                                            ),
+                                            "yts": True,
+                                        })
+                                except Exception:  # noqa: BLE001
+                                    _yts_fallback = []
+                            if _yts_fallback:
+                                self._send_json({
+                                    "streamUrl": _yts_fallback[0]["url"],
+                                    "provider": _yts_fallback[0]["provider"],
+                                    "quality": _yts_fallback[0]["quality"],
+                                    "streams": _yts_fallback,
+                                    "query_raw": _query_raw,
+                                    "query_normalized": _query_normalized,
+                                    "ai_used": _ai_used,
+                                })
+                            else:
+                                self._send_json({"error": "no stream found"}, 404)
                         else:
                             def _rewrite_addon_host(_url):
                                 try:
