@@ -79,33 +79,6 @@
       "enabled": true,
       "priority": 80,
       "timeout_sec": 10
-    },
-    {
-      "id": "fen",
-      "name": "Fen",
-      "manifest_url": "https://fen-stremio-api.glitch.me/manifest.json",
-      "enabled": false,
-      "priority": 85,
-      "timeout_sec": 6,
-      "_note": "DISABLED: manifest URL no longer resolves (DNS/404)"
-    },
-    {
-      "id": "riot",
-      "name": "Riot",
-      "manifest_url": "https://riot-debrids-api.vercel.app/manifest.json",
-      "enabled": false,
-      "priority": 80,
-      "timeout_sec": 6,
-      "_note": "DISABLED: manifest URL no longer resolves (DNS/404)"
-    },
-    {
-      "id": "beetlejuice",
-      "name": "Beetlejuice",
-      "manifest_url": "https://beetlejuice.strem.fun/manifest.json",
-      "enabled": false,
-      "priority": 70,
-      "timeout_sec": 6,
-      "_note": "DISABLED: manifest URL no longer resolves (DNS/404)"
     }
   ],
   "addon_fanout": {
