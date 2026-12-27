@@ -1124,7 +1124,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val settings = preferences.settings.first()
                 val json = StreamClient.aiStatus(settings)
-                _aiStatus.value = AIStatus.fromJson(json)
+                _aiStatus.value = fromJson(json)
             } catch (e: Exception) {
                 _aiStatus.value = AIStatus(
                     provider = "local-only",

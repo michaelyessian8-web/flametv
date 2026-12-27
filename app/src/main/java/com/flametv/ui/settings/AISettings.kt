@@ -42,7 +42,7 @@ data class AIStatus(
 }
 
 /** Parses AIStatus from a JSON object returned by GET /api/ai/status. */
-fun AIStatus.fromJson(json: JSONObject): AIStatus {
+fun fromJson(json: JSONObject): AIStatus {
     return AIStatus(
         provider = json.optString("provider", "local-only"),
         enabled = json.optBoolean("enabled", false),
