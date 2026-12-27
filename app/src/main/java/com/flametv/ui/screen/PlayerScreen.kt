@@ -11,6 +11,7 @@ import android.net.Uri
 import android.view.TextureView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.viewModelScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,6 +74,9 @@ import com.flametv.ui.player.PlaybackErrorMapper
 import com.flametv.ui.player.PlaybackErrorOverlay
 import com.flametv.ui.player.PlaybackErrorUiState
 import com.flametv.ui.player.PlaybackStatusBanner
+import com.flametv.ui.player.PlayerOptionsSheet
+import com.flametv.data.repository.PlayerSettingsRepository
+import com.flametv.player.PlayerController
 import java.io.File
 import kotlin.math.roundToInt
 import com.flametv.player.ExoPlayerSession
@@ -329,9 +333,9 @@ fun PlayerScreen(
         controlsTick++
     }
 
-    LaunchedEffect(controlsVisible, controlsTick) {
-        if (controlsVisible) {
-            kotlinx.coroutines.delay(3_000)
+    LaunchedEffect(controlsVisible, controlsTick, playerSettings.autoHideControlsSec) {
+        if (controlsVisible && playerSettings.autoHideControlsSec > 0) {
+            kotlinx.coroutines.delay(playerSettings.autoHideControlsSec * 1000L)
             controlsVisible = false
         }
     }
@@ -389,10 +393,16 @@ fun PlayerScreen(
     var autoRetryCount by remember { mutableIntStateOf(0) }
     var streamStalledSince by remember(item.id) { mutableLongStateOf(0L) }
     var audioOptions by remember(item.id) { mutableStateOf<List<String>>(emptyList()) }
+    var subtitleOptions by remember(item.id) { mutableStateOf<List<String>>(emptyList()) }
     var pendingAudioTrackIndex by remember(item.id) { mutableIntStateOf(-1) }
     var pendingSubtitleTrackIndex by remember(item.id) { mutableIntStateOf(-1) }
     val streamSourceOptions by viewModel.streamSourceOptions.collectAsState()
+    val playerSettings by viewModel.playerSettings.collectAsState()
+    val playerPrefs = remember(context) { PlayerSettingsRepository(context) }
     var showSources by remember(item.id) { mutableStateOf(false) }
+    var showOptions by remember(item.id) { mutableStateOf(false) }
+    var sleepDeadlineMs by remember(item.id) { mutableLongStateOf(0L) }
+    var sleepAtEnd by remember(item.id) { mutableStateOf(false) }
     var showAudio by remember(item.id) { mutableStateOf(false) }
     // External players detected on this device (Kodi, VLC app, etc.)
     var externalPlayersAvailable by remember(item.id) { mutableStateOf(emptyList<ExternalVideoPlayer>()) }
@@ -583,6 +593,7 @@ fun PlayerScreen(
                 var vlcSubtitleRestored = carrySubtitle < 0
                 s.onTracksChanged = { audioNames, subtitleNames ->
                     audioOptions = audioNames
+                    subtitleOptions = subtitleNames
                     if (!vlcAudioRestored && audioNames.isNotEmpty()) {
                         vlcAudioRestored = true
                         if (carryAudio in audioNames.indices) {
@@ -658,6 +669,7 @@ fun PlayerScreen(
             var exoSubtitleRestored = carrySubtitle < 0
             s.onTracksChanged = { audioNames, subtitleNames ->
                 audioOptions = audioNames
+                subtitleOptions = subtitleNames
                 if (!exoAudioRestored && audioNames.isNotEmpty()) {
                     exoAudioRestored = true
                     if (carryAudio in audioNames.indices) s.setAudioTrack(carryAudio)
@@ -705,6 +717,7 @@ fun PlayerScreen(
                 var vlcSubtitleRestored = carrySubtitle < 0
                 s.onTracksChanged = { audioNames, subtitleNames ->
                     audioOptions = audioNames
+                    subtitleOptions = subtitleNames
                     if (!vlcAudioRestored && audioNames.isNotEmpty()) {
                         vlcAudioRestored = true
                         if (carryAudio in audioNames.indices) s.setAudioTrack(carryAudio)
@@ -834,6 +847,7 @@ fun PlayerScreen(
                                 var vlcSubtitleRestored = carrySubtitle < 0
                                 s.onTracksChanged = { audioNames, subtitleNames ->
                                     audioOptions = audioNames
+                                    subtitleOptions = subtitleNames
                                     if (!vlcAudioRestored && audioNames.isNotEmpty()) {
                                         vlcAudioRestored = true
                                         if (carryAudio in audioNames.indices) {
@@ -893,6 +907,42 @@ fun PlayerScreen(
         }
     }
 
+    // Apply persisted playback speed and aspect ratio to either backend.
+    LaunchedEffect(exoSession, vlcSession, playerSettings.playbackSpeed, playerSettings.aspectRatio) {
+        val controller: PlayerController? = exoSession ?: vlcSession
+        controller?.setPlaybackSpeed(playerSettings.playbackSpeed)
+        exoSession?.aspectMode = playerSettings.aspectRatio
+        vlcSession?.aspectMode = playerSettings.aspectRatio
+    }
+
+    // "End of episode" sleep timer: release when playback finishes.
+    LaunchedEffect(sleepAtEnd) {
+        if (!sleepAtEnd) return@LaunchedEffect
+        while (sleepAtEnd) {
+            kotlinx.coroutines.delay(2_000)
+            val controller: PlayerController? = exoSession ?: vlcSession
+            val dur = controller?.getDuration() ?: 0L
+            if (dur > 0L && controller?.getCurrentPosition() ?: 0L >= dur - 1_000L) {
+                if (item.id > 0) viewModel.saveProgress(item.id, dur, dur)
+                releaseSessions()
+                sleepAtEnd = false
+                hint = "Sleep timer ended"
+            }
+        }
+    }
+
+    // Sleep timer: release all players at expiry.
+    LaunchedEffect(sleepDeadlineMs) {
+        if (sleepDeadlineMs <= 0L) return@LaunchedEffect
+        while (sleepDeadlineMs > System.currentTimeMillis()) {
+            kotlinx.coroutines.delay(1_000)
+        }
+        if (item.id > 0) viewModel.saveProgress(item.id, lastPositionMs, duration())
+        releaseSessions()
+        sleepDeadlineMs = 0L
+        hint = "Sleep timer ended"
+    }
+
     // Container focus for initial focus
     val containerFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
@@ -900,12 +950,13 @@ fun PlayerScreen(
     val nextFocus = remember { FocusRequester() }
 
     // Show the Up Next card as the closing credits start (last ~2 min).
-    LaunchedEffect(vlcSession) {
+    LaunchedEffect(exoSession, vlcSession) {
         while (true) {
             kotlinx.coroutines.delay(5_000)
-            val dur = vlcSession?.getDuration() ?: 0L
+            val controller: PlayerController? = exoSession ?: vlcSession
+            val dur = controller?.getDuration() ?: 0L
             if (nextEpisode != null && dur > 0L && !showNext) {
-                val remaining = dur - (vlcSession?.getCurrentPosition() ?: 0L)
+                val remaining = dur - (controller?.getCurrentPosition() ?: 0L)
                 if (remaining in 0..CREDITS_WINDOW_MS) showNext = true
             }
         }
@@ -927,12 +978,14 @@ fun PlayerScreen(
                         when {
                             w <= 0 -> togglePlay()
                             offset.x < w / 3f -> {
-                                seekTo((currentPosition() - 30_000).coerceAtLeast(0))
-                                hint = "-30s"
+                                val step = playerSettings.seekSeconds * 1000L
+                                seekTo((currentPosition() - step).coerceAtLeast(0))
+                                hint = "-${playerSettings.seekSeconds}s"
                             }
                             offset.x > 2f * w / 3f -> {
-                                seekTo((currentPosition() + 30_000).coerceAtMost(duration()))
-                                hint = "+30s"
+                                val step = playerSettings.seekSeconds * 1000L
+                                seekTo((currentPosition() + step).coerceAtMost(duration()))
+                                hint = "+${playerSettings.seekSeconds}s"
                             }
                             else -> togglePlay()
                         }
@@ -945,12 +998,14 @@ fun PlayerScreen(
                     false
                 } else when (event.key) {
                     Key.DirectionLeft -> {
-                        seekTo((currentPosition() - 10_000).coerceAtLeast(0))
-                        hint = "-10s"; true
+                        val step = playerSettings.seekSeconds * 1000L
+                        seekTo((currentPosition() - step).coerceAtLeast(0))
+                        hint = "-${playerSettings.seekSeconds}s"; true
                     }
                     Key.DirectionRight -> {
-                        seekTo((currentPosition() + 10_000).coerceAtMost(duration()))
-                        hint = "+10s"; true
+                        val step = playerSettings.seekSeconds * 1000L
+                        seekTo((currentPosition() + step).coerceAtMost(duration()))
+                        hint = "+${playerSettings.seekSeconds}s"; true
                     }
                     Key.DirectionUp -> {
                         adjustVolume(1); true
@@ -1174,6 +1229,16 @@ fun PlayerScreen(
                             fontSize = 24.sp, fontWeight = FontWeight.Bold
                         )
                     }
+                    Button(
+                        onClick = { showOptions = true; pokeControls() },
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF2A2A2A),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.tvActivate { showOptions = true; pokeControls() }
+                            .padding(start = 8.dp)
+                    ) { Text("⚙ Options", fontSize = 13.sp) }
                 }
             }
         }
@@ -1341,4 +1406,77 @@ fun PlayerScreen(
             }
         }
     }
+        // Plain-language resolution/buffering state (non-blocking).
+        if (playbackError.isBlank() && isBuffering && !streamState?.detail.isNullOrBlank()) {
+            PlaybackStatusBanner(
+                text = streamState?.detail.orEmpty(),
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .padding(top = 72.dp).padding(horizontal = 20.dp)
+            )
+        }
+
+        // Recoverable source-switch / buffering notice (non-blocking).
+        if (lastFallbackReason != null && playbackError.isBlank() && isBuffering) {
+            PlaybackStatusBanner(
+                text = "Switching to a backup source…",
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .padding(top = 72.dp).padding(horizontal = 20.dp),
+                onCancel = {
+                    lastFallbackReason = null
+                    isBuffering = false
+                    hint = "Canceled backup switch"
+                }
+            )
+        }
+
+        // Player Options sheet (touch + D-pad).
+        if (showOptions) {
+            val backendLabel = when {
+                vlcSession != null -> "VLC"
+                exoSession != null -> "ExoPlayer"
+                else -> "Auto"
+            }
+            PlayerOptionsSheet(
+                settings = playerSettings,
+                backendLabel = backendLabel,
+                currentSpeed = playerSettings.playbackSpeed,
+                audioNames = audioOptions,
+                currentAudioIndex = exoSession?.getCurrentAudioTrackIndex()
+                    ?: vlcSession?.getCurrentAudioTrackIndex() ?: -1,
+                subtitleNames = subtitleOptions,
+                currentSubtitleIndex = exoSession?.getCurrentSubtitleTrackIndex()
+                    ?: vlcSession?.getCurrentSubtitleTrackIndex() ?: -1,
+                onUpdate = { updated ->
+                    viewModel.viewModelScope.launch { playerPrefs.update { updated } }
+                },
+                onSpeedChange = { sp ->
+                    exoSession?.setPlaybackSpeed(sp)
+                    vlcSession?.setPlaybackSpeed(sp)
+                },
+                onAudioTrack = { idx ->
+                    exoSession?.setAudioTrack(idx)
+                    vlcSession?.setAudioTrack(idx)
+                },
+                onSubtitleTrack = { idx ->
+                    exoSession?.setSubtitleTrack(idx)
+                    vlcSession?.setSubtitleTrack(idx)
+                },
+                onAspectRatio = { mode ->
+                    exoSession?.aspectMode = mode
+                    vlcSession?.aspectMode = mode
+                },
+                onStartOver = {
+                    pendingSeekMs = 0L
+                    if (item.id > 0) viewModel.saveProgress(item.id, 0L, 0L)
+                    seekTo(0L)
+                    togglePlay()
+                },
+                onSleepTimer = { min ->
+                    sleepDeadlineMs = if (min > 0) System.currentTimeMillis() + min * 60_000L else 0L
+                    sleepAtEnd = min == -1
+                },
+                onClose = { showOptions = false; pokeControls() }
+            )
+        }
+
 }

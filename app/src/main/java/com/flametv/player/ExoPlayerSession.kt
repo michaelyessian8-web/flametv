@@ -1,7 +1,6 @@
 package com.flametv.player
 
 import android.content.Context
-import android.graphics.Matrix
 import android.net.Uri
 import android.util.Log
 import android.view.TextureView
@@ -12,6 +11,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DataSource
@@ -45,7 +45,13 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 class ExoPlayerSession(
     private val context: Context,
     private val textureView: TextureView
-) {
+) : PlayerController {
+    override val backendName: String = "ExoPlayer"
+
+    /** Fit / Fill / Zoom / 16:9 / 4:3, applied centered on the TextureView. */
+    var aspectMode: String = "Fit"
+        set(value) { field = value; applyAspectFit(textureView.width, textureView.height) }
+
 
     private var exoPlayer: ExoPlayer? = null
 
@@ -86,21 +92,7 @@ class ExoPlayerSession(
     }
 
     private fun applyAspectFit(viewWidth: Int, viewHeight: Int) {
-        if (lastVideoWidth <= 0 || lastVideoHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return
-        val videoAspect = (lastVideoWidth * lastPixelRatio) / lastVideoHeight
-        val viewAspect = viewWidth.toFloat() / viewHeight
-        val scaleX: Float
-        val scaleY: Float
-        if (videoAspect > viewAspect) {
-            scaleX = 1f
-            scaleY = viewAspect / videoAspect
-        } else {
-            scaleX = videoAspect / viewAspect
-            scaleY = 1f
-        }
-        val matrix = Matrix()
-        matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
-        textureView.setTransform(matrix)
+        VideoTransform.apply(textureView, lastVideoWidth, lastVideoHeight, lastPixelRatio, aspectMode)
     }
 
     init {
@@ -216,13 +208,13 @@ class ExoPlayerSession(
     }
 
     /** Start/resume playback. */
-    fun play() {
+    override fun play() {
         exoPlayer?.play()
         onStateChanged?.invoke(exoPlayer?.isPlaying == true)
     }
 
     /** Pause playback. */
-    fun pause() {
+    override fun pause() {
         exoPlayer?.pause()
         onStateChanged?.invoke(exoPlayer?.isPlaying == true)
     }
@@ -230,7 +222,7 @@ class ExoPlayerSession(
     /** Seek to [positionMs] position. When [whenReady] is true, a seek issued
      *  before the player reaches READY is deferred until then (preroll seeks
      *  before READY are silently dropped by Media3). */
-    fun seekTo(positionMs: Long, whenReady: Boolean = false) {
+    override fun seekTo(positionMs: Long, whenReady: Boolean = false) {
         val player = exoPlayer
         if (player == null) {
             pendingSeekMs = positionMs
@@ -244,29 +236,29 @@ class ExoPlayerSession(
     }
 
     /** Get current playback position in milliseconds. */
-    fun getCurrentPosition(): Long {
+    override fun getCurrentPosition(): Long {
         return exoPlayer?.currentPosition ?: 0L
     }
 
     /** Get total duration in milliseconds. */
-    fun getDuration(): Long {
+    override fun getDuration(): Long {
         return exoPlayer?.duration ?: 0L
     }
 
     /** Is currently playing? */
-    fun isPlaying(): Boolean {
+    override fun isPlaying(): Boolean {
         return exoPlayer?.isPlaying ?: false
     }
 
     /** Get current audio track index, or -1 if none/mono. */
-    fun getCurrentAudioTrackIndex(): Int {
+    override fun getCurrentAudioTrackIndex(): Int {
         return audioTrackEntries().indexOfFirst { (group, trackIndex) ->
             group.isTrackSelected(trackIndex)
         }
     }
 
     /** Select audio track by [index]. */
-    fun setAudioTrack(index: Int) {
+    override fun setAudioTrack(index: Int) {
         val player = exoPlayer ?: return
         val (group, trackIndex) = audioTrackEntries().getOrNull(index) ?: return
         player.trackSelectionParameters = player.trackSelectionParameters
@@ -277,14 +269,14 @@ class ExoPlayerSession(
     }
 
     /** Get current subtitle track index, or -1 if none. */
-    fun getCurrentSubtitleTrackIndex(): Int {
+    override fun getCurrentSubtitleTrackIndex(): Int {
         return textTrackEntries().indexOfFirst { (group, trackIndex) ->
             group.isTrackSelected(trackIndex)
         }
     }
 
     /** Select subtitle track by [index]. */
-    fun setSubtitleTrack(index: Int) {
+    override fun setSubtitleTrack(index: Int) {
         if (index < 0) return
         val player = exoPlayer ?: return
         val (group, trackIndex) = textTrackEntries().getOrNull(index) ?: return
@@ -316,8 +308,14 @@ class ExoPlayerSession(
         }
     }
 
+    override fun setPlaybackSpeed(speed: Float): Boolean {
+        val player = exoPlayer ?: return false
+        player.playbackParameters = PlaybackParameters(speed.coerceIn(0.25f, 4f))
+        return true
+    }
+
     /** Release all ExoPlayer resources. */
-    fun release() {
+    override fun release() {
         exoPlayer?.let { player ->
             try {
                 player.clearVideoTextureView(textureView)

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import android.view.TextureView
+import android.view.View
 import org.videolan.libvlc.IVLCVout
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
@@ -34,7 +35,39 @@ class VlcPlaybackSession(
     private val context: Context,
     private val textureView: TextureView,
     private val allowTenBitHw: Boolean = true
-) {
+) : com.flametv.player.PlayerController {
+    override val backendName: String = "VLC"
+
+    /** Fit / Fill / Zoom / 16:9 / 4:3, centered on the TextureView. */
+    var aspectMode: String = "Fit"
+        set(value) { field = value; applyAspect() }
+
+    private var layoutListenerAttached = false
+    private val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        applyAspect()
+    }
+
+    private fun applyAspect() {
+        val vw = textureView.width
+        val vh = textureView.height
+        if (vw <= 0 || vh <= 0) return
+        val viewAspect = vw.toFloat() / vh
+        val (sx, sy) = when (aspectMode) {
+            "Fill", "Zoom" -> 1.2f to 1.2f
+            "16:9", "4:3" -> {
+                val target = if (aspectMode == "16:9") 16f / 9f else 4f / 3f
+                if (target > viewAspect) 1f to (viewAspect / target)
+                else (target / viewAspect) to 1f
+            }
+            else -> 1f to 1f
+        }
+        val matrix = android.graphics.Matrix()
+        matrix.setScale(sx, sy, vw / 2f, vh / 2f)
+        textureView.setTransform(matrix)
+    }
+
+    init { textureView.addOnLayoutChangeListener(layoutListener); layoutListenerAttached = true }
+
 
     private var libVLC: LibVLC? = null
     private var mediaPlayer: MediaPlayer? = null
@@ -218,14 +251,14 @@ class VlcPlaybackSession(
     }
 
     /** Start/resume playback. */
-    fun play() {
+    override fun play() {
         mediaPlayer?.play()
         Log.d(TAG, "Play")
         onStateChanged?.invoke(mediaPlayer?.isPlaying == true)
     }
 
     /** Pause playback. */
-    fun pause() {
+    override fun pause() {
         mediaPlayer?.pause()
         Log.d(TAG, "Pause")
         onStateChanged?.invoke(mediaPlayer?.isPlaying == true)
@@ -233,7 +266,7 @@ class VlcPlaybackSession(
 
     /** Seek to [positionMs] position. When [whenReady] is true, a seek issued
      *  before playback starts is deferred until the Playing event. */
-    fun seekTo(positionMs: Long, whenReady: Boolean = false) {
+    override fun seekTo(positionMs: Long, whenReady: Boolean = false) {
         if (whenReady && !playbackStarted) {
             pendingSeekMs = positionMs
             return
@@ -243,39 +276,39 @@ class VlcPlaybackSession(
     }
 
     /** Get current playback position in milliseconds. */
-    fun getCurrentPosition(): Long {
+    override fun getCurrentPosition(): Long {
         return mediaPlayer?.time ?: 0L
     }
 
     /** Get total duration in milliseconds. */
-    fun getDuration(): Long {
+    override fun getDuration(): Long {
         return mediaPlayer?.length ?: 0L
     }
 
     /** Is currently playing? */
-    fun isPlaying(): Boolean {
+    override fun isPlaying(): Boolean {
         return mediaPlayer?.isPlaying ?: false
     }
 
     /** Get current audio track index, or -1 if none/mono. */
-    fun getCurrentAudioTrackIndex(): Int {
+    override fun getCurrentAudioTrackIndex(): Int {
         return mediaPlayer?.audioTrack ?: -1
     }
 
     /** Select audio track by [index]. */
-    fun setAudioTrack(index: Int) {
+    override fun setAudioTrack(index: Int) {
         val ok = mediaPlayer?.setAudioTrack(index)
         Log.d(TAG, "Set audio track to $index result=$ok")
         enumerateTracks()
     }
 
     /** Get current subtitle track index, or -1 if none. */
-    fun getCurrentSubtitleTrackIndex(): Int {
+    override fun getCurrentSubtitleTrackIndex(): Int {
         return mediaPlayer?.spuTrack ?: -1
     }
 
     /** Select subtitle track by [index]. */
-    fun setSubtitleTrack(index: Int) {
+    override fun setSubtitleTrack(index: Int) {
         val ok = mediaPlayer?.setSpuTrack(index)
         Log.d(TAG, "Set subtitle track to $index result=$ok")
         enumerateTracks()
@@ -311,8 +344,17 @@ class VlcPlaybackSession(
         }
     }
 
+    override fun setPlaybackSpeed(speed: Float): Boolean {
+        mediaPlayer?.rate = speed.coerceIn(0.25f, 4f)
+        return mediaPlayer != null
+    }
+
     /** Release all LibVLC resources. */
-    fun release() {
+    override fun release() {
+        if (layoutListenerAttached) {
+            textureView.removeOnLayoutChangeListener(layoutListener)
+            layoutListenerAttached = false
+        }
         if (mediaPlayer != null) {
             try {
                 mediaPlayer!!.stop()
