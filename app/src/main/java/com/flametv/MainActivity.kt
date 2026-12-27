@@ -56,6 +56,7 @@ import com.flametv.data.database.MediaItemEntity
 import com.flametv.automation.DeviceRole
 import com.flametv.ui.LibraryViewModel
 import com.flametv.ui.screen.DiscoverScreen
+import com.flametv.ui.screen.RemoteScreen
 import com.flametv.ui.screen.DetailsScreen
 import com.flametv.ui.screen.HomeScreen
 import com.flametv.ui.screen.LibraryScreen
@@ -264,6 +265,9 @@ private fun FlameTvApp() {
                 // Magnet/torrent adder lives on its own phone-only tab,
                 // keeping Discover a pure browse page.
                 AddTorrentScreen(viewModel = viewModel)
+            }
+            composable("remote") {
+                RemoteScreen()
             }
             composable("settings") {
                 AISettingsScreen(

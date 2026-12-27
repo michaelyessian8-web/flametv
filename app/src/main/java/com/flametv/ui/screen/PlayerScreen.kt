@@ -489,6 +489,19 @@ fun PlayerScreen(
         val ctl = remoteCtl ?: return@LaunchedEffect
         when (ctl.op) {
             "play", "pause" -> togglePlay()
+            "up" -> adjustVolume(1)
+            "down" -> adjustVolume(-1)
+            "volup" -> adjustVolume(1)
+            "voldown" -> adjustVolume(-1)
+            "left", "rewind", "seekback" -> {
+                val step = playerSettings.seekSeconds * 1000L
+                seekTo((currentPosition() - step).coerceAtLeast(0))
+            }
+            "right", "forward", "seekfwd" -> {
+                val step = playerSettings.seekSeconds * 1000L
+                seekTo((currentPosition() + step).coerceAtMost(duration()))
+            }
+            "ok" -> togglePlay()
             "seek" -> {
                 val targetPos = ctl.ms.coerceAtLeast(0L)
                 seekTo(targetPos)
