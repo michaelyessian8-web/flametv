@@ -27,13 +27,13 @@ import argparse
 import base64
 import hashlib
 import hmac
+from dataclasses import asdict
 import html
 import http.client
 import json
 import os
 import select
 import shutil
-import socket
 import socketserver
 import struct
 import subprocess
@@ -45,7 +45,6 @@ import zipfile
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
-
 # "Play now" streaming sessions. Imported lazily-tolerant: if the module is
 # missing the library server still works exactly as before.
 try:
@@ -63,6 +62,24 @@ except Exception as _arch_error:  # noqa: BLE001
     _arch_torrents = None
     sys.stderr.write(
         "[serve_library] archive.org torrents disabled: %s\n" % _arch_error
+    )
+
+# Stremio addon registry + fan-out (lazy-tolerant import).
+try:
+    import stremio_addons as _stremio_addons
+except Exception as _sa_error:  # noqa: BLE001
+    _stremio_addons = None
+    sys.stderr.write(
+        "[serve_library] stremio addons disabled: %s\n" % _sa_error
+    )
+
+# AI optimization layer via Kilo Gateway (lazy-tolerant import).
+try:
+    import ai_assistant as _ai
+except Exception as _ai_error:  # noqa: BLE001
+    _ai = None
+    sys.stderr.write(
+        "[serve_library] AI assistant disabled: %s\n" % _ai_error
     )
 
 
@@ -1336,6 +1353,37 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             if self._require_auth():
                 self._proxy_log(True)
             return
+        if clean == "/api/addons/toggle":
+            if self._require_auth():
+                try:
+                    body = self._read_json_body()
+                    if _stremio_addons is None:
+                        self._send_json({"ok": False, "detail": "addon module unavailable"}, 503)
+                    else:
+                        reg = _stremio_addons.get_registry()
+                        aid = str(body.get("id") or "").strip()
+                        enabled = bool(body.get("enabled", True))
+                        ok = reg.toggle(aid, enabled)
+                        reg.save()
+                        self._send_json({"ok": ok, "id": aid, "enabled": enabled})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "detail": str(error)}, 500)
+            return
+        if clean == "/api/addons/reset":
+            if self._require_auth():
+                try:
+                    body = self._read_json_body()
+                    if _stremio_addons is None:
+                        self._send_json({"ok": False, "detail": "addon module unavailable"}, 503)
+                    else:
+                        reg = _stremio_addons.get_registry()
+                        aid = str(body.get("id") or "").strip() or None
+                        count = reg.reset(aid)
+                        reg.save()
+                        self._send_json({"ok": True, "reset": count})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "detail": str(error)}, 500)
+            return
         if not clean.startswith("/stream/"):
             self.send_error(404)
             return
@@ -1429,54 +1477,93 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                     else:
                         self._send_json({"error": "missing imdbId"}, 400)
                     return
-                    if media_type in ("tv", "series") and season and episode:
-                        stremio_path = f"/stream/series/{imdb_id}:{season}:{episode}.json"
+
+                # Stremio addon fan-out: query all enabled addons in parallel,
+                # deduplicate, cap, and rank. Never blocks /api/resolve on a
+                # single broken addon.
+                _client_host = (self.headers.get("Host") or "192.168.50.1").split(":")[0]
+                try:
+                    if _stremio_addons is None:
+                        self._send_json({"error": "addon module unavailable"}, 503)
                     else:
-                        stremio_path = f"/stream/movie/{imdb_id}.json"
-                    addon_base = os.environ.get("FLAMETV_ADDON_URL", "http://127.0.0.1:7000").rstrip("/")
-                    try:
-                        import urllib.request as _ur
-                        with _ur.urlopen(addon_base + stremio_path, timeout=15) as _resp:
-                            _data = json.loads(_resp.read().decode("utf-8", errors="replace"))
-                        _streams_list = _data.get("streams") or []
-                        if not _streams_list:
+                        req = {
+                            "imdbId": imdb_id,
+                            "mediaType": media_type,
+                            "tmdbId": str(qp.get("tmdbId") or [""])[0].strip() or "",
+                            "season": season,
+                            "episode": episode,
+                        }
+                        _streams = _stremio_addons.fetch_streams_cached(req)
+                        if not _streams:
                             self._send_json({"error": "no stream found"}, 404)
                         else:
-                            # Return every candidate, not just the first, so the
-                            # client plays the best torrent and falls through to
-                            # the next when one is dead. Rewrite the addon's
-                            # loopback URLs to the requesting host so the TV can
-                            # reach them directly.
-                            _client_host = (self.headers.get("Host") or "192.168.50.1").split(":")[0]
-                            _addon_base = os.environ.get("FLAMETV_ADDON_URL", "http://127.0.0.1:7000").rstrip("/")
-                            _addon_host = urllib.parse.urlsplit(_addon_base).hostname or "127.0.0.1"
-
                             def _rewrite_addon_host(_url):
                                 try:
                                     _p = urllib.parse.urlsplit(_url)
                                 except Exception:
                                     return _url
-                                if _p.hostname in ("127.0.0.1", "localhost", _addon_host):
+                                if _p.hostname in ("127.0.0.1", "localhost"):
                                     return urllib.parse.urlunsplit(
                                         (_p.scheme or "http",
-                                         "%s:7000" % _client_host,
+                                         "%s:8000" % _client_host,
                                          _p.path, _p.query, _p.fragment)
                                     )
                                 return _url
 
-                            _candidates = [{
-                                "url": _rewrite_addon_host(_s.get("url", "")),
-                                "provider": _s.get("name", "multi-torrserver"),
-                                "quality": _s.get("title", ""),
-                            } for _s in _streams_list]
+                            _candidates = []
+                            for _s in _streams:
+                                _link = _s.get("magnet") or _s.get("httpUrl") or ""
+                                if not _link:
+                                    continue
+                                _candidates.append({
+                                    "url": _rewrite_addon_host(_link),
+                                    "provider": _s.get("addon", "addon"),
+                                    "quality": _s.get("title", ""),
+                                    "addon": _s.get("addon", ""),
+                                    "score": _s.get("score", 0),
+                                })
+                            # AI re-ranking: ask Kilo Gateway to order candidates
+                            # by likely playback quality. Falls back to heuristic
+                            # ranking if AI is disabled/unreachable.
+                            if _ai is not None and _ai.ai_enabled():
+                                try:
+                                    _ranked = _ai.ai_rank_streams(_candidates, _title)
+                                    if _ranked:
+                                        _candidates = _ranked
+                                except Exception:  # noqa: BLE001
+                                    pass
                             self._send_json({
                                 "streamUrl": _candidates[0]["url"],
                                 "provider": _candidates[0]["provider"],
                                 "quality": _candidates[0]["quality"],
                                 "streams": _candidates,
                             })
-                    except Exception as error:  # noqa: BLE001
-                        self._send_json({"error": str(error)}, 502)
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"error": str(error)}, 502)
+            return
+        if self.path.split("?", 1)[0].rstrip("/") == "/api/addons":
+            if self._require_auth():
+                try:
+                    if _stremio_addons is None:
+                        self._send_json({"ok": False, "addons": [], "detail": "addon module unavailable"}, 503)
+                    else:
+                        reg = _stremio_addons.get_registry()
+                        self._send_json({
+                            "ok": True,
+                            "addons": [asdict(h) for h in reg.list_addons()],
+                        })
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "addons": [], "detail": str(error)}, 500)
+            return
+        if self.path.split("?", 1)[0].rstrip("/") == "/api/ai/status":
+            if self._require_auth():
+                try:
+                    if _ai is None:
+                        self._send_json({"ok": False, "provider": "local-only", "detail": "AI module unavailable"}, 503)
+                    else:
+                        self._send_json({"ok": True, **_ai.ai_status()})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "provider": "local-only", "detail": str(error)}, 500)
             return
         if self.path.split("?", 1)[0].rstrip("/") == "/library/torrents":
             if self._require_auth():
