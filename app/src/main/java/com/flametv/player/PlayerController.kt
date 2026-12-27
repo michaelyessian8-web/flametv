@@ -7,7 +7,7 @@ import android.view.TextureView
 interface PlayerController {
     fun play()
     fun pause()
-    fun seekTo(positionMs: Long, whenReady: Boolean = false)
+    fun seekTo(positionMs: Long, whenReady: Boolean)
     fun getCurrentPosition(): Long
     fun getDuration(): Long
     fun isPlaying(): Boolean

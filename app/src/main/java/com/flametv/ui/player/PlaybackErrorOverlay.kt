@@ -81,7 +81,7 @@ fun PlaybackErrorOverlay(
                         Text("Switch player", color = Color(0xFFBFD7FF))
                     }
                 }
-                if (state.canOpenSources) {
+                if (state.canOpenSourcePicker) {
                     TextButton(onClick = onOpenSources, enabled = !busy,
                         modifier = Modifier.tvActivate { if (!busy) onOpenSources() }) {
                         Text("Source picker", color = Color(0xFFBFD7FF))

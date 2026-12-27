@@ -24,6 +24,7 @@ import com.flametv.player.StreamCandidate
 import com.flametv.player.StreamCandidateProber
 import com.flametv.player.StreamCandidateRanker
 import okhttp3.Credentials
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.flametv.player.StreamResolver
 import com.flametv.data.network.TmdbItem
 import com.flametv.data.repository.MediaRepository
@@ -264,7 +265,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             else -> StreamCandidateRanker.PreferredQuality.AUTO
         }
         val auth = if (settings.username.isNotBlank()) {
-            val url = runCatching { okhttp3.HttpUrl.get(settings.serverUrl) }.getOrNull()
+            val url = runCatching { settings.serverUrl.toHttpUrlOrNull() }.getOrNull()
             if (url != null && PrivateHosts.credentialsAllowed(url)) {
                 "Authorization" to Credentials.basic(settings.username, settings.password)
             } else null

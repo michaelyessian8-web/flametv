@@ -274,6 +274,8 @@ fun PlayerScreen(
     val all by viewModel.allItems.collectAsState()
     val streamState by viewModel.streamStatus.collectAsState()
     val streamMessage by viewModel.streamMessage.collectAsState()
+    val playerSettings by viewModel.playerSettings.collectAsState()
+    val playerPrefs = remember(context) { PlayerSettingsRepository(context) }
     val transient = itemOverride != null
     val item = itemOverride ?: remember(all, itemId) { all.firstOrNull { it.id == itemId } }
 
@@ -399,8 +401,6 @@ fun PlayerScreen(
     var pendingAudioTrackIndex by remember(item.id) { mutableIntStateOf(-1) }
     var pendingSubtitleTrackIndex by remember(item.id) { mutableIntStateOf(-1) }
     val streamSourceOptions by viewModel.streamSourceOptions.collectAsState()
-    val playerSettings by viewModel.playerSettings.collectAsState()
-    val playerPrefs = remember(context) { PlayerSettingsRepository(context) }
     var showSources by remember(item.id) { mutableStateOf(false) }
     var showOptions by remember(item.id) { mutableStateOf(false) }
     var sleepDeadlineMs by remember(item.id) { mutableLongStateOf(0L) }
@@ -1353,7 +1353,7 @@ fun PlayerScreen(
                     onBack = {
                         playbackError = ""
                         releaseSessions()
-                        onBack()
+                        onExit()
                     }
                 )
             }
@@ -1409,7 +1409,6 @@ fun PlayerScreen(
                     modifier = Modifier.padding(top = 10.dp))
             }
         }
-    }
         // Plain-language resolution/buffering state (non-blocking).
         if (playbackError.isBlank() && isBuffering && !streamState?.detail.isNullOrBlank()) {
             PlaybackStatusBanner(
@@ -1483,4 +1482,5 @@ fun PlayerScreen(
             )
         }
 
+    }
 }

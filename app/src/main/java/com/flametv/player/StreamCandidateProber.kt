@@ -1,6 +1,7 @@
 package com.flametv.player
 
 import com.flametv.data.network.PrivateHosts
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -40,14 +41,14 @@ object StreamCandidateProber {
         url: String,
         authHeader: Pair<String, String>?
     ): Map<String, String> = runCatching {
-        val parsed = okhttp3.HttpUrl.get(url) ?: return@runCatching emptyMap()
+        val parsed = url.toHttpUrlOrNull() ?: return@runCatching emptyMap()
         if (authHeader != null && PrivateHosts.credentialsAllowed(parsed)) {
             mapOf(authHeader)
         } else emptyMap()
     }.getOrDefault(emptyMap())
 
     private fun isReachable(url: String, headers: Map<String, String>): Boolean = runCatching {
-        val parsed = okhttp3.HttpUrl.get(url) ?: return@runCatching false
+        val parsed = url.toHttpUrlOrNull() ?: return@runCatching false
         if (!parsed.isHttps && !PrivateHosts.isPrivateOrLoopback(parsed.host)) {
             return@runCatching false
         }
