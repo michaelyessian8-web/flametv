@@ -19,11 +19,10 @@
     {
       "id": "orion",
       "name": "Orion",
-      "manifest_url": "https://orionaddon.com/manifest.json",
-      "enabled": false,
+      "manifest_url": "https://5a0d1888fa64-orion.baby-beamup.club/eyJhcGkiOiJBRlREOE5FQk5DUEZOR0ZKRUFOVFNHQkQ4RlQ4QTNRUiIsImxpbmtMaW1pdCI6IjEwIiwic29ydFZhbHVlIjoiYmVzdCIsImF1ZGlvY2hhbm5lbHMiOiIyLDYsOCIsInZpZGVvcXVhbGl0eSI6ImhkNGssaGQxMDgwLGhkNzIwLHNkIiwibGlzdE9wdCI6InRvcnJlbnQiLCJkZWJyaWRzZXJ2aWNlcyI6W10sImF1ZGlvbGFuZ3VhZ2VzIjpbXSwiYWRkaXRpb25hbFBhcmFtZXRlcnMiOiIifQ/manifest.json",
+      "enabled": true,
       "priority": 95,
-      "timeout_sec": 8,
-      "_note": "DISABLED: manifest URL no longer resolves (DNS/404)"
+      "timeout_sec": 8
     },
     {
       "id": "mediafusion",
@@ -59,6 +58,14 @@
       "priority": 70,
       "timeout_sec": 6,
       "_note": "DISABLED: manifest URL no longer resolves (DNS/404)"
+    },
+    {
+      "id": "notorrent",
+      "name": "NoTorrent",
+      "manifest_url": "https://addon.notorrent2.workers.dev/manifest.json",
+      "enabled": true,
+      "priority": 88,
+      "timeout_sec": 8
     }
   ],
   "addon_fanout": {
