@@ -431,6 +431,11 @@ fun PlayerScreen(
         vlcSession != null -> "VLC"
         else -> "—"
     }
+    val playerAccentColor = when {
+        vlcSession != null -> Color(0xFF4CAF50)  // green for VLC
+        exoSession != null -> YouTubeRed           // red (YouTube) for ExoPlayer
+        else -> Color(0xFF2196F3)                 // blue for other
+    }
 
     /** Announces "Player changed to VLC" etc. when the backend switches. */
     var lastBackend by remember(item.id) { mutableStateOf("") }
@@ -1146,7 +1151,7 @@ fun PlayerScreen(
         if (isBuffering && playbackError.isBlank() && !isPlaying()) {
             CircularProgressIndicator(
                 modifier = Modifier.align(Alignment.Center).size(40.dp),
-                color = YouTubeRed,
+                color = playerAccentColor,
                 strokeWidth = 3.dp
             )
         }
@@ -1200,7 +1205,7 @@ fun PlayerScreen(
                     onClick = { togglePlay(); pokeControls() },
                     shape = RoundedCornerShape(50.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = YouTubeRed,
+                        containerColor = playerAccentColor,
                         contentColor = Color.White
                     ),
                     modifier = Modifier.size(84.dp).tvActivate { togglePlay(); pokeControls() }
@@ -1262,7 +1267,7 @@ fun PlayerScreen(
                         val played = (pos.toFloat() / dur).coerceIn(0f, 1f)
                         Box(
                             Modifier.fillMaxWidth(played).height(6.dp)
-                                .background(YouTubeRed, RoundedCornerShape(3.dp))
+                                .background(playerAccentColor, RoundedCornerShape(3.dp))
                         )
                     }
                 }
@@ -1328,7 +1333,7 @@ fun PlayerScreen(
                         onClick = { togglePlay(); pokeControls() },
                         shape = RoundedCornerShape(24.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = YouTubeRed,
+                            containerColor = playerAccentColor,
                             contentColor = Color.White
                         ),
                         modifier = Modifier.tvActivate { togglePlay(); pokeControls() }
