@@ -74,6 +74,14 @@
       "enabled": true,
       "priority": 86,
       "timeout_sec": 8
+    },
+    {
+      "id": "thepiratebay",
+      "name": "ThePirateBay Catalog",
+      "manifest_url": "https://5db836ec3ef8-thepiratebay-ctl.baby-beamup.club/manifest.json",
+      "enabled": true,
+      "priority": 84,
+      "timeout_sec": 10
     }
   ],
   "addon_fanout": {
