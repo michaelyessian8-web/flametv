@@ -90,6 +90,14 @@
       "enabled": true,
       "priority": 82,
       "timeout_sec": 10
+    },
+    {
+      "id": "pipe",
+      "name": "Pipe",
+      "manifest_url": "https://pipe.boringways.workers.dev/eyJyIjpbIjhLIiwiMjE2MHAiLCIxNDQwcCIsIjM2MHAiLCIyNDBwIiwiMTQ0cCIsIlVua25vd24iXSwicSI6WyJDQU0iLCJUUyIsIlRDIiwiU0NSIiwiVW5rbm93biJdLCJ0cyI6InNlZWRlcnMiLCJtcyI6MTAsInMiOjEwLCJ1IjoxLCJ0YiI6IjRkODY0YWM2LWY1MjctNGUxMi05MTkzLWE0MGU0ZDQzYmRiZiJ9/manifest.json",
+      "enabled": true,
+      "priority": 80,
+      "timeout_sec": 10
     }
   ],
   "addon_fanout": {
