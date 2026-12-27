@@ -244,8 +244,8 @@ private fun FlameTvApp() {
                                 title = item.displayTitle,
                                 tmdbId = item.id,
                                 isTv = row.mediaType == "tv",
-                                posterUrl = item.posterUrl,
-                                backdropUrl = item.backdropUrl,
+                                posterUrl = item.posterUrl(),
+                                backdropUrl = item.backdropUrl(),
                                 overview = item.overview,
                                 year = item.releaseDate?.take(4)?.toIntOrNull()
                             )
