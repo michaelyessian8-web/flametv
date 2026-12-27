@@ -66,6 +66,14 @@
       "enabled": true,
       "priority": 88,
       "timeout_sec": 8
+    },
+    {
+      "id": "hdhub",
+      "name": "HdHub",
+      "manifest_url": "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiI0ZDg2NGFjNi1mNTI3LTRlMTItOTE5My1hNDBlNGQ0M2JkYmYiLCJxdWFsaXRpZXMiOiIxMDgwcCw3MjBwLDQ4MHAiLCJzb3J0IjoiZGVzYyIsIm1xIjoxMCwibXAiOjEwLCJjYXRhbG9ncyI6ImZlYXR1cmVkLHBvcHVsYXIifQ/manifest.json",
+      "enabled": true,
+      "priority": 86,
+      "timeout_sec": 8
     }
   ],
   "addon_fanout": {
