@@ -13,8 +13,8 @@ android {
         applicationId = "com.flametv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 160
-        versionName = "1.6.92"
+        versionCode = 161
+        versionName = "1.6.93"
         multiDexEnabled = true
         // TMDB key baked in from the TMDB_API_KEY repo secret (CI) so fresh
         // installs never need it typed in. A key pasted in Server Setup
@@ -115,6 +115,10 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.4.1")
+    // Media3 FFmpeg decoder extension (software decode for AC3/EAC3/DTS/TrueHD/FLAC)
+    implementation("androidx.media3:media3-decoder-ffmpeg:1.4.1")
+    // Media3 session (PiP support, media controls)
+    implementation("androidx.media3:media3-session:1.4.1")
 
     // Room (metadata + URLs + progress only - never video bytes)
     implementation("androidx.room:room-runtime:2.8.5")

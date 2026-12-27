@@ -18,6 +18,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
 /**
@@ -175,7 +176,15 @@ class ExoPlayerSession(
                 )
                 .setBackBuffer(10_000, true)
                 .build()
-            val player = ExoPlayer.Builder(context)
+            // Use DefaultRenderersFactory with EXTENSION_RENDERER_MODE_PREFER so that
+            // FFmpeg decoder (media3-decoder-ffmpeg) is preferred for AC3/EAC3/DTS/
+            // TrueHD/FLAC and non-standard containers, falling back to built-in
+            // decoders when FFmpeg is unavailable.
+            val renderersFactory = DefaultRenderersFactory(context)
+                .setExtensionRendererMode(
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                )
+            val player = ExoPlayer.Builder(context, renderersFactory)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(loadControl)
                 .build()
