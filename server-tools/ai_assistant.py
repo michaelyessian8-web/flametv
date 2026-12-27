@@ -38,7 +38,7 @@ AI_API_URL = os.environ.get(
 ).strip()
 AI_API_KEY = os.environ.get("AI_API_KEY", "").strip()
 AI_MODEL = os.environ.get("AI_MODEL", "").strip()
-AI_TIMEOUT_SEC = float(os.environ.get("AI_TIMEOUT_SEC", "2.5").strip() or "2.5")
+AI_TIMEOUT_SEC = float(os.environ.get("AI_TIMEOUT_SEC", "10").strip() or "10")
 
 # Circuit breaker thresholds
 AI_CIRCUIT_FAILURES = int(os.environ.get("AI_CIRCUIT_FAILURES", "3").strip() or "3")
