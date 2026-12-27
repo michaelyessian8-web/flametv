@@ -82,6 +82,14 @@
       "enabled": true,
       "priority": 84,
       "timeout_sec": 10
+    },
+    {
+      "id": "cinetorrent",
+      "name": "CineTorrent",
+      "manifest_url": "https://150203dd784e-cinetorrent-addon.baby-beamup.club/manifest.json",
+      "enabled": true,
+      "priority": 82,
+      "timeout_sec": 10
     }
   ],
   "addon_fanout": {
