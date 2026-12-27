@@ -9,11 +9,27 @@
       "timeout_sec": 6
     },
     {
+      "id": "orion",
+      "name": "Orion",
+      "manifest_url": "https://orionaddon.com/manifest.json",
+      "enabled": true,
+      "priority": 95,
+      "timeout_sec": 8
+    },
+    {
+      "id": "mediafusion",
+      "name": "MediaFusion",
+      "manifest_url": "https://stremio.mediafusion.max/manifest.json",
+      "enabled": true,
+      "priority": 90,
+      "timeout_sec": 8
+    },
+    {
       "id": "fen",
       "name": "Fen",
       "manifest_url": "https://fen-stremio-api.glitch.me/manifest.json",
       "enabled": true,
-      "priority": 90,
+      "priority": 85,
       "timeout_sec": 6
     },
     {
