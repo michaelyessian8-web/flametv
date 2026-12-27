@@ -378,7 +378,7 @@ fun DiscoverScreen(
                         modifier = Modifier.tvActivate {
                             if (!loading) viewModel.loadMoreDiscover()
                         }
-                    ) { Text("Load more titles", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                    ) { Text("Load 100 more titles", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
                 }
             }
         }

@@ -765,10 +765,19 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private var discoverMoviePage = 1
-    private var discoverTvPage = 1
+    /** How many titles a single Discover "page" shows. TMDB returns ~20
+     *  results per API page, so we fetch 5 API pages per UI page (~100 titles). */
+    private const val DISCOVER_TITLES_PER_PAGE = 100
+    private const val DISCOVER_TMDB_PAGES_PER_UI_PAGE = 5
+    /** Max UI pages per category: 20 × 100 = 2000 titles. */
+    private const val DISCOVER_MAX_UI_PAGES = 20
+
+    private var discoverMovieUiPage = 1
+    private var discoverTvUiPage = 1
     private var discoverMovieDone = false
     private var discoverTvDone = false
+    private var discoverMovieTotalTitles = 0
+    private var discoverTvTotalTitles = 0
 
     init {
         // Keep the Discover "Requested" markers correct after a restart.
@@ -973,6 +982,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         ?.let { rows.add(DiscoverRow(title, mediaType, it)) }
                 }
                 var catalogSize = 0
+                // Initial load: 100 titles per category (5 TMDB API pages each).
                 add("Trending Movies", "movie") {
                     TmdbClient.api.trendingMovies(key).results
                 }
@@ -980,14 +990,36 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     TmdbClient.api.trendingTv(key).results
                 }
                 add("All Movies", "movie") {
-                    val page = TmdbClient.api.discoverMovies(key, page = 1)
-                    catalogSize += page.totalResults
-                    page.results
+                    val items = mutableListOf<TmdbItem>()
+                    for (p in 1..DISCOVER_TMDB_PAGES_PER_UI_PAGE) {
+                        val page = runCatching {
+                            TmdbClient.api.discoverMovies(key, page = p)
+                        }.getOrNull()
+                        val pageResults = page?.results.orEmpty()
+                            .filter { it.id != 0 && it.displayTitle.isNotBlank() }
+                        items.addAll(pageResults)
+                        catalogSize += page.totalResults
+                        if (pageResults.isEmpty()) break
+                    }
+                    discoverMovieUiPage = DISCOVER_TMDB_PAGES_PER_UI_PAGE
+                    discoverMovieTotalTitles = items.size
+                    items.distinctBy { it.id }.take(DISCOVER_TITLES_PER_PAGE)
                 }
                 add("All TV Shows", "tv") {
-                    val page = TmdbClient.api.discoverTv(key, page = 1)
-                    catalogSize += page.totalResults
-                    page.results
+                    val items = mutableListOf<TmdbItem>()
+                    for (p in 1..DISCOVER_TMDB_PAGES_PER_UI_PAGE) {
+                        val page = runCatching {
+                            TmdbClient.api.discoverTv(key, page = p)
+                        }.getOrNull()
+                        val pageResults = page?.results.orEmpty()
+                            .filter { it.id != 0 && it.displayTitle.isNotBlank() }
+                        items.addAll(pageResults)
+                        catalogSize += page.totalResults
+                        if (pageResults.isEmpty()) break
+                    }
+                    discoverTvUiPage = DISCOVER_TMDB_PAGES_PER_UI_PAGE
+                    discoverTvTotalTitles = items.size
+                    items.distinctBy { it.id }.take(DISCOVER_TITLES_PER_PAGE)
                 }
                 // Keyless providers alongside TMDB (not a fallback): extra
                 // rails of popular movies/shows from YTS and TVmaze.
@@ -1006,8 +1038,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 add("Archive.org Movies", "movie") {
                     ExternalCatalog.archiveMovies()
                 }
-                discoverMoviePage = 1
-                discoverTvPage = 1
+                discoverMovieUiPage = DISCOVER_TMDB_PAGES_PER_UI_PAGE
+                discoverTvUiPage = DISCOVER_TMDB_PAGES_PER_UI_PAGE
                 discoverMovieDone = false
                 discoverTvDone = false
                 _discoverMoreAvailable.value = rows.any {
@@ -1033,8 +1065,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * Appends the next catalogue page to the "All Movies" / "All TV Shows"
-     * rails so every TMDB title can be browsed (and streamed) on phone and TV.
+     * Appends the next catalogue page (100 titles = 5 TMDB API pages) to the
+     * "All Movies" / "All TV Shows" rails so every TMDB title can be browsed
+     * (and streamed) on phone and TV. Stops at 20 UI pages = 2000 titles per
+     * category.
      */
     fun loadMoreDiscover() {
         if (_discoverLoading.value) return
@@ -1045,42 +1079,76 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 val key = preferences.settings.first().tmdbApiKey.trim()
                 if (key.isBlank()) return@launch
                 var added = 0
-                val moviePage = discoverMoviePage + 1
-                if (!discoverMovieDone && moviePage <= 500) {
-                    val page = runCatching {
-                        TmdbClient.api.discoverMovies(key, page = moviePage)
-                    }.getOrNull()
-                    val items = page?.results.orEmpty()
-                        .filter { it.id != 0 && it.displayTitle.isNotBlank() }
-                    if (items.isEmpty()) {
+
+                // Movies: fetch DISCOVER_TMDB_PAGES_PER_UI_PAGE API pages
+                // (~100 titles) per UI page click.
+                val nextMovieUiPage = discoverMovieUiPage + 1
+                if (!discoverMovieDone && nextMovieUiPage <= DISCOVER_MAX_UI_PAGES &&
+                    discoverMovieTotalTitles < DISCOVER_MAX_UI_PAGES * DISCOVER_TITLES_PER_PAGE
+                ) {
+                    val items = mutableListOf<TmdbItem>()
+                    val startPage = discoverMovieUiPage + 1
+                    val endPage = startPage + DISCOVER_TMDB_PAGES_PER_UI_PAGE - 1
+                    for (p in startPage..endPage) {
+                        val page = runCatching {
+                            TmdbClient.api.discoverMovies(key, page = p)
+                        }.getOrNull()
+                        val pageResults = page?.results.orEmpty()
+                            .filter { it.id != 0 && it.displayTitle.isNotBlank() }
+                        items.addAll(pageResults)
+                        if (pageResults.isEmpty()) break
+                    }
+                    val newItems = items.distinctBy { it.id }
+                        .take(DISCOVER_TITLES_PER_PAGE - discoverMovieTotalTitles %
+                        DISCOVER_TITLES_PER_PAGE.coerceAtLeast(1))
+                    if (newItems.isEmpty()) {
                         discoverMovieDone = true
                     } else {
-                        discoverMoviePage = moviePage
-                        appendDiscoverRow("All Movies", "movie", items)
-                        added += items.size
+                        discoverMovieUiPage = nextMovieUiPage
+                        discoverMovieTotalTitles += newItems.size
+                        appendDiscoverRow("All Movies", "movie", newItems)
+                        added += newItems.size
                     }
                 }
-                val tvPage = discoverTvPage + 1
-                if (!discoverTvDone && tvPage <= 500) {
-                    val page = runCatching {
-                        TmdbClient.api.discoverTv(key, page = tvPage)
-                    }.getOrNull()
-                    val items = page?.results.orEmpty()
-                        .filter { it.id != 0 && it.displayTitle.isNotBlank() }
-                    if (items.isEmpty()) {
+
+                val nextTvUiPage = discoverTvUiPage + 1
+                if (!discoverTvDone && nextTvUiPage <= DISCOVER_MAX_UI_PAGES &&
+                    discoverTvTotalTitles < DISCOVER_MAX_UI_PAGES * DISCOVER_TITLES_PER_PAGE
+                ) {
+                    val items = mutableListOf<TmdbItem>()
+                    val startPage = discoverTvUiPage + 1
+                    val endPage = startPage + DISCOVER_TMDB_PAGES_PER_UI_PAGE - 1
+                    for (p in startPage..endPage) {
+                        val page = runCatching {
+                            TmdbClient.api.discoverTv(key, page = p)
+                        }.getOrNull()
+                        val pageResults = page?.results.orEmpty()
+                            .filter { it.id != 0 && it.displayTitle.isNotBlank() }
+                        items.addAll(pageResults)
+                        if (pageResults.isEmpty()) break
+                    }
+                    val newItems = items.distinctBy { it.id }
+                        .take(DISCOVER_TITLES_PER_PAGE - discoverTvTotalTitles %
+                        DISCOVER_TITLES_PER_PAGE.coerceAtLeast(1))
+                    if (newItems.isEmpty()) {
                         discoverTvDone = true
                     } else {
-                        discoverTvPage = tvPage
-                        appendDiscoverRow("All TV Shows", "tv", items)
-                        added += items.size
+                        discoverTvUiPage = nextTvUiPage
+                        discoverTvTotalTitles += newItems.size
+                        appendDiscoverRow("All TV Shows", "tv", newItems)
+                        added += newItems.size
                     }
                 }
-                _discoverMoreAvailable.value = !(discoverMovieDone && discoverTvDone)
+
+                _discoverMoreAvailable.value = !(discoverMovieDone && discoverTvDone) &&
+                    (discoverMovieTotalTitles < DISCOVER_MAX_UI_PAGES * DISCOVER_TITLES_PER_PAGE ||
+                     discoverTvTotalTitles < DISCOVER_MAX_UI_PAGES * DISCOVER_TITLES_PER_PAGE)
                 _discoverStatus.value = if (added == 0) {
                     "Reached the end of the TMDB catalogue."
                 } else {
-                    "Loaded $added more title(s) · movie page $discoverMoviePage, " +
-                        "TV page $discoverTvPage"
+                    "Loaded $added more title(s) · " +
+                        "movie page $discoverMovieUiPage/$DISCOVER_MAX_UI_PAGES, " +
+                        "TV page $discoverTvUiPage/$DISCOVER_MAX_UI_PAGES"
                 }
             } finally {
                 _discoverLoading.value = false
