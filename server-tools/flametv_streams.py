@@ -463,6 +463,10 @@ def search_candidates(request):
             return base
         addons = cfg.get("stremio_addons") or []
         tmdb_key = cfg.get("tmdb_api_key") or os.environ.get("TMDB_API_KEY", "")
+        cap = budget
+        cfg_cap = cfg.get("max_stream_bytes")
+        if cfg_cap:
+            cap = min(cap, int(cfg_cap))
         if addons and not request.get("imdbId") and request.get("tmdbId"):
             request = dict(request, imdbId=stremio_addons.imdb_for(request, tmdb_key))
         if addons and request.get("imdbId"):
@@ -509,11 +513,6 @@ def search_candidates(request):
                 "Free up space or stop another stream first."
             )
             return base
-        cap = budget
-        cfg_cap = cfg.get("max_stream_bytes")
-        if cfg_cap:
-            cap = min(cap, int(cfg_cap))
-        # Archive.org public-domain torrents: additional candidates for any
         # title query, especially useful when no imdbId/addon results exist.
         # Fail-fast: archive.org errors never block other sources.
         try:

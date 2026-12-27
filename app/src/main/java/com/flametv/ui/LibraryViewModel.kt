@@ -1441,7 +1441,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     ?.mapNotNull(::resolvedToStreamCandidate)
                     ?: emptyList()
                 val allRawCandidates = resolvedCandidates + crawlerCandidates
-                if (allRawCandidates.isEmpty()) {
+                val candidates = rankCandidates(allRawCandidates, settings)
+                if (candidates.isEmpty()) {
                     val magnet = resolved?.candidates
                         ?.firstOrNull { it.magnet.isNotBlank() }?.magnet
                         ?: resolved?.magnet
