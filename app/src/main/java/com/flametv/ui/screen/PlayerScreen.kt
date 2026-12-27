@@ -646,12 +646,24 @@ fun PlayerScreen(
                         vlcAudioRestored = true
                         if (carryAudio in audioNames.indices) {
                             s.setAudioTrack(carryAudio)
+                        } else {
+                            val enIdx = audioNames.indexOfFirst {
+                                it.contains("english", ignoreCase = true) ||
+                                it.contains("eng", ignoreCase = true)
+                            }
+                            if (enIdx >= 0) s.setAudioTrack(enIdx)
                         }
                     }
                     if (!vlcSubtitleRestored && subtitleNames.isNotEmpty()) {
                         vlcSubtitleRestored = true
                         if (carrySubtitle in subtitleNames.indices) {
                             s.setSubtitleTrack(carrySubtitle)
+                        } else {
+                            val enSubIdx = subtitleNames.indexOfFirst {
+                                it.contains("english", ignoreCase = true) ||
+                                it.contains("eng", ignoreCase = true)
+                            }
+                            if (enSubIdx >= 0) s.setSubtitleTrack(enSubIdx)
                         }
                     }
                 }
@@ -717,12 +729,28 @@ fun PlayerScreen(
                 subtitleOptions = subtitleNames
                 if (!exoAudioRestored && audioNames.isNotEmpty()) {
                     exoAudioRestored = true
-                    if (carryAudio in audioNames.indices) s.setAudioTrack(carryAudio)
+                    if (carryAudio in audioNames.indices) {
+                        s.setAudioTrack(carryAudio)
+                    } else {
+                        // Auto-select English audio if available
+                        val enIdx = audioNames.indexOfFirst {
+                            it.contains("english", ignoreCase = true) ||
+                            it.contains("eng", ignoreCase = true)
+                        }
+                        if (enIdx >= 0) s.setAudioTrack(enIdx)
+                    }
                 }
                 if (!exoSubtitleRestored && subtitleNames.isNotEmpty()) {
                     exoSubtitleRestored = true
                     if (carrySubtitle in subtitleNames.indices) {
                         s.setSubtitleTrack(carrySubtitle)
+                    } else {
+                        // Auto-select English subtitle if available
+                        val enSubIdx = subtitleNames.indexOfFirst {
+                            it.contains("english", ignoreCase = true) ||
+                            it.contains("eng", ignoreCase = true)
+                        }
+                        if (enSubIdx >= 0) s.setSubtitleTrack(enSubIdx)
                     }
                 }
             }
@@ -765,12 +793,26 @@ fun PlayerScreen(
                     subtitleOptions = subtitleNames
                     if (!vlcAudioRestored && audioNames.isNotEmpty()) {
                         vlcAudioRestored = true
-                        if (carryAudio in audioNames.indices) s.setAudioTrack(carryAudio)
+                        if (carryAudio in audioNames.indices) {
+                            s.setAudioTrack(carryAudio)
+                        } else {
+                            val enIdx = audioNames.indexOfFirst {
+                                it.contains("english", ignoreCase = true) ||
+                                it.contains("eng", ignoreCase = true)
+                            }
+                            if (enIdx >= 0) s.setAudioTrack(enIdx)
+                        }
                     }
                     if (!vlcSubtitleRestored && subtitleNames.isNotEmpty()) {
                         vlcSubtitleRestored = true
                         if (carrySubtitle in subtitleNames.indices) {
                             s.setSubtitleTrack(carrySubtitle)
+                        } else {
+                            val enSubIdx = subtitleNames.indexOfFirst {
+                                it.contains("english", ignoreCase = true) ||
+                                it.contains("eng", ignoreCase = true)
+                            }
+                            if (enSubIdx >= 0) s.setSubtitleTrack(enSubIdx)
                         }
                     }
                 }
@@ -897,12 +939,24 @@ fun PlayerScreen(
                                         vlcAudioRestored = true
                                         if (carryAudio in audioNames.indices) {
                                             s.setAudioTrack(carryAudio)
+                                        } else {
+                                            val enIdx = audioNames.indexOfFirst {
+                                                it.contains("english", ignoreCase = true) ||
+                                                it.contains("eng", ignoreCase = true)
+                                            }
+                                            if (enIdx >= 0) s.setAudioTrack(enIdx)
                                         }
                                     }
                                     if (!vlcSubtitleRestored && subtitleNames.isNotEmpty()) {
                                         vlcSubtitleRestored = true
                                         if (carrySubtitle in subtitleNames.indices) {
                                             s.setSubtitleTrack(carrySubtitle)
+                                        } else {
+                                            val enSubIdx = subtitleNames.indexOfFirst {
+                                                it.contains("english", ignoreCase = true) ||
+                                                it.contains("eng", ignoreCase = true)
+                                            }
+                                            if (enSubIdx >= 0) s.setSubtitleTrack(enSubIdx)
                                         }
                                     }
                                 }
