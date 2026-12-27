@@ -301,7 +301,7 @@ fun PlayerScreen(
 
     // Back (phone gesture or TV remote) must run the caller's exit hook so a
     // Play-now stream can delete its temporary copy on the host.
-    BackHandler { onExit() }
+    BackHandler { if (showOptions) showOptions = false else onExit() }
 
     // Library records played in the regular player route get the saved file
     // as source 0 plus /api/resolve addon streams as alternatives.
@@ -1129,7 +1129,7 @@ fun PlayerScreen(
         }
 
         // Centre play/pause overlay when paused and not buffering.
-        if (!isPlaying() && !isBuffering && playbackError.isBlank()) {
+        if (!isPlaying() && !isBuffering && playbackError.isBlank() && !showOptions) {
             Box(Modifier.align(Alignment.Center)) {
                 Button(
                     onClick = { togglePlay(); pokeControls() },
@@ -1168,7 +1168,7 @@ fun PlayerScreen(
 
         // Seek / progress bar + time (YouTube-style bottom bar), shown when
         // controls are visible and no error.
-        if (controlsVisible && playbackError.isBlank()) {
+        if (controlsVisible && playbackError.isBlank() && !showOptions) {
             val dur = duration()
             val pos = currentPosition()
             Column(
