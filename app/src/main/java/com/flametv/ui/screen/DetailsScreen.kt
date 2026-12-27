@@ -79,14 +79,14 @@ fun DetailsScreen(
     }
 
     if (!start.isTv) {
-        MovieDetails(item = start, onPlay = { restart -> playHandler(start, restart) })
+        MovieDetails(item = start, viewModel = viewModel, onPlay = { restart -> playHandler(start, restart) })
     } else {
         TvShowDetails(viewModel = viewModel, start = start, onPlay = playHandler)
     }
 }
 
 @Composable
-private fun MovieDetails(item: MediaItemEntity, onPlay: (Boolean) -> Unit) {
+private fun MovieDetails(item: MediaItemEntity, viewModel: LibraryViewModel, onPlay: (Boolean) -> Unit) {
     val pagePad = pagePadding()
     val overviewEndPad = if (isCompactWidth()) pagePad else 200.dp
     val textFraction = if (isCompactWidth()) 0.95f else 0.65f
@@ -141,6 +141,41 @@ private fun MovieDetails(item: MediaItemEntity, onPlay: (Boolean) -> Unit) {
                             modifier = Modifier.height(48.dp).tvActivate { onPlay(true) }
                         ) { Text("↺  Restart", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
                     }
+                    Button(
+                        onClick = {
+                            viewModel.resolveAndStreamInternet(
+                                com.flametv.data.network.TmdbItem(
+                                    id = item.tmdbId ?: 0,
+                                    mediaType = "movie",
+                                    title = item.title,
+                                    overview = item.overview,
+                                    posterPath = item.posterUrl.ifBlank { null },
+                                    backdropPath = item.backdropUrl.ifBlank { null },
+                                    voteAverage = item.rating,
+                                    releaseDate = item.year?.toString()
+                                ), "movie"
+                            )
+                        },
+                        shape = RoundedCornerShape(6),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF2196F3),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.height(48.dp).tvActivate {
+                            viewModel.resolveAndStreamInternet(
+                                com.flametv.data.network.TmdbItem(
+                                    id = item.tmdbId ?: 0,
+                                    mediaType = "movie",
+                                    title = item.title,
+                                    overview = item.overview,
+                                    posterPath = item.posterUrl.ifBlank { null },
+                                    backdropPath = item.backdropUrl.ifBlank { null },
+                                    voteAverage = item.rating,
+                                    releaseDate = item.year?.toString()
+                                ), "movie"
+                            )
+                        }
+                    ) { Text("🌐  Stream", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
                 }
             }
         }
