@@ -997,11 +997,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             _discoverStatus.value = "Loading titles…"
             try {
                 val key = preferences.settings.first().tmdbApiKey.trim()
-                if (key.isBlank()) {
-                    _discoverStatus.value =
-                        "Add your free TMDB API key in Server Setup to browse titles."
-                    return@launch
-                }
                 val rows = ArrayList<DiscoverRow>()
                 suspend fun add(
                     title: String,
@@ -1020,75 +1015,80 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         }
                 }
                 var catalogSize = 0
-                // Initial load: 100 titles per category (5 TMDB API pages each).
-                add("Trending Movies", "movie") {
-                    TmdbClient.api.trendingMovies(key).results
-                }
-                add("Trending TV Shows", "tv") {
-                    TmdbClient.api.trendingTv(key).results
-                }
-                add("Most Popular Movies", "movie") {
-                    TmdbClient.api.popularMovies(key).results
-                }
-                add("Most Popular TV Shows", "tv") {
-                    TmdbClient.api.popularTv(key).results
-                }
-                // Streaming-platform rows: TMDB titles available on each
-                // platform (watch-provider filter, US region). Kept small
-                // (one API page each) so the screen stays snappy.
-                for (plat in StreamPlatform.all) {
-                    if ("movie" in plat.mediaTypes) {
-                        add("${plat.name} Movies", "movie") {
-                            TmdbClient.api.discoverMovies(
-                                key,
-                                page = 1,
-                                withWatchProviders = plat.providerId.toString(),
-                                watchRegion = "US"
-                            ).results
+                if (key.isNotBlank()) {
+                    // Initial load: 100 titles per category (5 TMDB API pages each).
+                    add("Trending Movies", "movie") {
+                        TmdbClient.api.trendingMovies(key).results
+                    }
+                    add("Trending TV Shows", "tv") {
+                        TmdbClient.api.trendingTv(key).results
+                    }
+                    add("Most Popular Movies", "movie") {
+                        TmdbClient.api.popularMovies(key).results
+                    }
+                    add("Most Popular TV Shows", "tv") {
+                        TmdbClient.api.popularTv(key).results
+                    }
+                    // Streaming-platform rows: TMDB titles available on each
+                    // platform (watch-provider filter, US region). Kept small
+                    // (one API page each) so the screen stays snappy.
+                    for (plat in StreamPlatform.all) {
+                        if ("movie" in plat.mediaTypes) {
+                            add("${plat.name} Movies", "movie") {
+                                TmdbClient.api.discoverMovies(
+                                    key,
+                                    page = 1,
+                                    withWatchProviders = plat.providerId.toString(),
+                                    watchRegion = "US"
+                                ).results
+                            }
+                        }
+                        if ("tv" in plat.mediaTypes) {
+                            add("${plat.name} TV Shows", "tv") {
+                                TmdbClient.api.discoverTv(
+                                    key,
+                                    page = 1,
+                                    withWatchProviders = plat.providerId.toString(),
+                                    watchRegion = "US"
+                                ).results
+                            }
                         }
                     }
-                    if ("tv" in plat.mediaTypes) {
-                        add("${plat.name} TV Shows", "tv") {
-                            TmdbClient.api.discoverTv(
-                                key,
-                                page = 1,
-                                withWatchProviders = plat.providerId.toString(),
-                                watchRegion = "US"
-                            ).results
+                    add("All Movies", "movie") {
+                        val items = mutableListOf<TmdbItem>()
+                        for (p in 1..DISCOVER_TMDB_PAGES_PER_UI_PAGE) {
+                            val page = runCatching {
+                                TmdbClient.api.discoverMovies(key, page = p)
+                            }.getOrNull()
+                            val pageResults = page?.results.orEmpty()
+                                .filter { it.id != 0 && it.displayTitle.isNotBlank() }
+                            items.addAll(pageResults)
+                            catalogSize += page?.totalResults ?: 0
+                            if (pageResults.isEmpty()) break
                         }
+                        discoverMovieUiPage = DISCOVER_TMDB_PAGES_PER_UI_PAGE
+                        discoverMovieTotalTitles = items.size
+                        items.distinctBy { it.id }.take(DISCOVER_TITLES_PER_PAGE)
                     }
-                }
-                add("All Movies", "movie") {
-                    val items = mutableListOf<TmdbItem>()
-                    for (p in 1..DISCOVER_TMDB_PAGES_PER_UI_PAGE) {
-                        val page = runCatching {
-                            TmdbClient.api.discoverMovies(key, page = p)
-                        }.getOrNull()
-                        val pageResults = page?.results.orEmpty()
-                            .filter { it.id != 0 && it.displayTitle.isNotBlank() }
-                        items.addAll(pageResults)
-                        catalogSize += page?.totalResults ?: 0
-                        if (pageResults.isEmpty()) break
+                    add("All TV Shows", "tv") {
+                        val items = mutableListOf<TmdbItem>()
+                        for (p in 1..DISCOVER_TMDB_PAGES_PER_UI_PAGE) {
+                            val page = runCatching {
+                                TmdbClient.api.discoverTv(key, page = p)
+                            }.getOrNull()
+                            val pageResults = page?.results.orEmpty()
+                                .filter { it.id != 0 && it.displayTitle.isNotBlank() }
+                            items.addAll(pageResults)
+                            catalogSize += page?.totalResults ?: 0
+                            if (pageResults.isEmpty()) break
+                        }
+                        discoverTvUiPage = DISCOVER_TMDB_PAGES_PER_UI_PAGE
+                        discoverTvTotalTitles = items.size
+                        items.distinctBy { it.id }.take(DISCOVER_TITLES_PER_PAGE)
                     }
-                    discoverMovieUiPage = DISCOVER_TMDB_PAGES_PER_UI_PAGE
-                    discoverMovieTotalTitles = items.size
-                    items.distinctBy { it.id }.take(DISCOVER_TITLES_PER_PAGE)
-                }
-                add("All TV Shows", "tv") {
-                    val items = mutableListOf<TmdbItem>()
-                    for (p in 1..DISCOVER_TMDB_PAGES_PER_UI_PAGE) {
-                        val page = runCatching {
-                            TmdbClient.api.discoverTv(key, page = p)
-                        }.getOrNull()
-                        val pageResults = page?.results.orEmpty()
-                            .filter { it.id != 0 && it.displayTitle.isNotBlank() }
-                        items.addAll(pageResults)
-                        catalogSize += page?.totalResults ?: 0
-                        if (pageResults.isEmpty()) break
-                    }
-                    discoverTvUiPage = DISCOVER_TMDB_PAGES_PER_UI_PAGE
-                    discoverTvTotalTitles = items.size
-                    items.distinctBy { it.id }.take(DISCOVER_TITLES_PER_PAGE)
+                } else {
+                    _discoverStatus.value =
+                        "Add your free TMDB API key in Server Setup to load Popular/Trending and Netflix/Prime/Hulu/HBO Max/Paramount catalogues."
                 }
                 // Keyless providers alongside TMDB (not a fallback): extra
                 // rails of popular movies/shows from YTS and TVmaze.
@@ -1116,14 +1116,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 }
                 _discoverRows.value = rows
                 _discoverStatus.value = when {
+                    rows.isEmpty() && key.isBlank() ->
+                        "Add your free TMDB API key in Server Setup to load Popular/Trending and Netflix/Prime/Hulu/HBO Max/Paramount catalogues."
                     rows.isEmpty() ->
-                        "TMDB returned no titles. Check the API key and your connection."
+                        "No catalogue titles loaded. Check TMDB key and internet connection."
+                    key.isBlank() ->
+                        "Showing keyless sources. Add TMDB API key in Server Setup for Popular/Trending and Netflix/Prime/Hulu/HBO Max/Paramount."
                     else ->
-                        "Tap a poster to play instantly on any device, or queue a " +
-                            "download on the phone." +
-                            if (catalogSize > 0) {
-                                "  $catalogSize titles in the full catalogue."
-                            } else ""
+                        "Tap a poster to play instantly, or Download/Stream." +
+                            if (catalogSize > 0) "  $catalogSize titles in catalogue." else ""
                 }
             } catch (e: Exception) {
                 _discoverStatus.value = "Could not load TMDB: ${e.message}"

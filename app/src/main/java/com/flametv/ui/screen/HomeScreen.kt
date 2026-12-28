@@ -69,6 +69,7 @@ fun HomeScreen(
     val requested by viewModel.requestedKeys.collectAsState()
     val requestStates by viewModel.requestStates.collectAsState()
     val library by viewModel.allItems.collectAsState()
+    val discoverStatus by viewModel.discoverStatus.collectAsState()
 
     LaunchedEffect(Unit) {
         viewModel.loadCatalogIfNeeded()
@@ -136,6 +137,21 @@ fun HomeScreen(
                 LinearProgressIndicator(
                     Modifier.fillMaxWidth().padding(start = pagePad, end = pagePad, top = 12.dp)
                 )
+            }
+        }
+
+        if (discoverStatus.isNotBlank() && (discoverRows.isEmpty() || discoverStatus.contains("TMDB API key", ignoreCase = true))) {
+            item {
+                Column(Modifier.fillMaxWidth().padding(horizontal = pagePad, vertical = 10.dp)) {
+                    Text(discoverStatus, color = TextSecondary, fontSize = 14.sp)
+                    if (discoverStatus.contains("TMDB API key", ignoreCase = true)) {
+                        Text(
+                            "Server Setup -> paste TMDB API key (free: themoviedb.org/settings/api) -> Save. Then come back to Home.",
+                            color = Color.White, fontSize = 13.sp,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                }
             }
         }
 
