@@ -37,3 +37,4 @@ Thumbs.db
 videos/
 # Virtual drive libraries - never commit videos (see docker/ and README)
 *.webm
+secrets
