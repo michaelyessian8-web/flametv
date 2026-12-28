@@ -450,6 +450,55 @@ object StreamClient {
             }
     }
 
+    /** GET /api/torbox/device/start — start TorBox device-code auth. */
+    fun torboxDeviceStart(settings: ServerSettings): JSONObject {
+        val url = base(settings).newBuilder()
+            .addPathSegment("api").addPathSegment("torbox").addPathSegment("device").addPathSegment("start").build()
+        val raw = client.newBuilder().readTimeout(10, TimeUnit.SECONDS).build()
+            .newCall(request(settings, url).build()).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Server ${response.code}: " + body.take(180))
+                }
+                return JSONObject(body)
+            }
+    }
+
+    /** POST /api/torbox/device/token — poll for the device-code token. */
+    fun torboxDeviceToken(settings: ServerSettings, deviceCode: String): JSONObject {
+        val url = base(settings).newBuilder()
+            .addPathSegment("api").addPathSegment("torbox").addPathSegment("device").addPathSegment("token").build()
+        val body = org.json.JSONObject().put("device_code", deviceCode)
+        val req = request(settings, url).post(
+            okhttp3.RequestBody.create(
+                okhttp3.MediaType.parse("application/json"),
+                body.toString()
+            )
+        ).build()
+        val raw = client.newBuilder().readTimeout(10, TimeUnit.SECONDS).build()
+            .newCall(req).execute().use { response ->
+                val b = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Server ${response.code}: " + b.take(180))
+                }
+                return JSONObject(b)
+            }
+    }
+
+    /** GET /api/torbox/device/status — check if TorBox is authenticated. */
+    fun torboxDeviceStatus(settings: ServerSettings): JSONObject {
+        val url = base(settings).newBuilder()
+            .addPathSegment("api").addPathSegment("torbox").addPathSegment("device").addPathSegment("status").build()
+        val raw = client.newBuilder().readTimeout(10, TimeUnit.SECONDS).build()
+            .newCall(request(settings, url).build()).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Server ${response.code}: " + body.take(180))
+                }
+                return JSONObject(body)
+            }
+    }
+
     /** GET /api/ai/status - returns AI provider health (never the API key). */
     fun aiStatus(settings: ServerSettings): JSONObject {
         val url = base(settings).newBuilder()

@@ -168,24 +168,22 @@ def query_all_sources(stream_type, media_id):
     and Orion when configured); never raises. Orion is a peer, not a
     fallback: its magnets are merged with the fast sources so the client
     sees the full list instead of whichever source answered first."""
-    jobs = [("Torrentio", TORRENTIO_URL),
-            ("MediaFusion", MEDIAFUSION_URL),
-            ("TorrentsDB", TORRENTSDB_URL)]
-    if ORION_API_KEY:
-        jobs.append(("Orion", None))
+    # Fast sources first (Torrentio, MediaFusion, TorrentsDB); Orion is
+    # slow and times out, so it is queried LAST (after fast sources
+    # complete) to avoid blocking or timing out the whole pipeline.
+    fast_jobs = [("Torrentio", TORRENTIO_URL),
+                 ("MediaFusion", MEDIAFUSION_URL),
+                 ("TorrentsDB", TORRENTSDB_URL)]
     results = []
     collected = set()
-    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+    with ThreadPoolExecutor(max_workers=len(fast_jobs)) as pool:
         futures = {}
-        for name, base in jobs:
-            if name == "Orion":
-                futures[pool.submit(query_orion, stream_type, media_id)] = name
-            else:
-                futures[pool.submit(
-                    _fetch_json,
-                    _keyword_url(base, stream_type, media_id),
-                    SOURCE_TIMEOUT,
-                )] = name
+        for name, base in fast_jobs:
+            futures[pool.submit(
+                _fetch_json,
+                _keyword_url(base, stream_type, media_id),
+                SOURCE_TIMEOUT,
+            )] = name
         deadline = time.time() + SOURCE_TIMEOUT + 2
         try:
             for fut in as_completed(futures, timeout=max(0.1, deadline - time.time())):
@@ -198,13 +196,19 @@ def query_all_sources(stream_type, media_id):
                     results.append((name, []))
         except Exception as exc:
             print("sources hit deadline: %r" % (exc,), flush=True)
-            # One slow source must never block the others.
             for fut, name in futures.items():
                 if fut.done() and fut not in collected:
                     try:
                         results.append((name, fut.result()))
                     except Exception:
                         results.append((name, []))
+    # Orion last (slow fallback, only if configured).
+    if ORION_API_KEY:
+        try:
+            results.append(("Orion", query_orion(stream_type, media_id)))
+        except Exception as exc:  # noqa: BLE001
+            print("source Orion failed: %r" % (exc,), flush=True)
+            results.append(("Orion", []))
     return results
 
 

@@ -21,8 +21,8 @@
       "name": "Orion",
       "manifest_url": "https://5a0d1888fa64-orion.baby-beamup.club/eyJhcGkiOiJBRlREOE5FQk5DUEZOR0ZKRUFOVFNHQkQ4RlQ4QTNRUiIsImxpbmtMaW1pdCI6IjEwIiwic29ydFZhbHVlIjoiYmVzdCIsImF1ZGlvY2hhbm5lbHMiOiIyLDYsOCIsInZpZGVvcXVhbGl0eSI6ImhkNGssaGQxMDgwLGhkNzIwLHNkIiwibGlzdE9wdCI6InRvcnJlbnQiLCJkZWJyaWRzZXJ2aWNlcyI6W10sImF1ZGlvbGFuZ3VhZ2VzIjpbXSwiYWRkaXRpb25hbFBhcmFtZXRlcnMiOiIifQ/manifest.json",
       "enabled": true,
-      "priority": 95,
-      "timeout_sec": 8
+      "priority": 1,
+      "timeout_sec": 15
     },
     {
       "id": "mediafusion",

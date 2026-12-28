@@ -175,3 +175,97 @@ def _main() -> None:
 
 if __name__ == "__main__":
     _main()
+
+
+# ---------------------------------------------------------------------------
+# Device code flow (for TV / headless authentication)
+# ---------------------------------------------------------------------------
+
+def set_api_key(key: str) -> None:
+    """Update the in-memory API key at runtime (e.g. after device-code auth)."""
+    global TORBOX_API_KEY
+    TORBOX_API_KEY = (key or "").strip()
+    # Also update env so child processes inherit it.
+    if TORBOX_API_KEY:
+        os.environ["TORBOX_API_KEY"] = TORBOX_API_KEY
+        os.environ["TOR_BOX_KEY"] = TORBOX_API_KEY
+
+
+def start_device_code() -> Optional[dict]:
+    """Start TorBox device-code authorization.
+
+    Returns dict with:
+      device_code, user_code, verification_url, expires_in, interval
+    or None on failure.
+    """
+    url = TORBOX_API + "/v1/api/user/auth/device/start"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "FlameTV/1.6"})
+        with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        if not isinstance(data, dict):
+            return None
+        # TorBox wraps results in "data" key sometimes.
+        payload = data.get("data") if isinstance(data.get("data"), dict) else data
+        if not isinstance(payload, dict):
+            return None
+        return {
+            "device_code": payload.get("device_code") or payload.get("deviceCode") or "",
+            "user_code": payload.get("code") or payload.get("user_code") or payload.get("userCode") or "",
+            "verification_url": payload.get("verification_url") or payload.get("verificationUrl") or "https://torbox.app/oauth/device",
+            "verification_url_complete": payload.get("verification_url_complete") or payload.get("verificationUrlComplete") or "",
+            "expires_in": payload.get("expires_in") or payload.get("expiresIn") or 900,
+            "interval": payload.get("interval") or 5,
+        }
+    except Exception as exc:  # noqa: BLE001
+        print("[torbox] start_device_code failed: %r" % (exc,), flush=True)
+        return None
+
+
+def poll_device_token(device_code: str) -> Optional[str]:
+    """Poll TorBox for the device-code token.
+
+    Returns the API key (access token) when ready, None if still pending,
+    or raises on fatal error (caller should stop polling).
+    """
+    if not device_code:
+        return None
+    url = TORBOX_API + "/v1/api/user/auth/device/token"
+    body = json.dumps({"device_code": device_code}).encode("utf-8")
+    try:
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "FlameTV/1.6",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        payload = data.get("data") if isinstance(data.get("data"), dict) else data
+        if not isinstance(payload, dict):
+            return None
+        # Token may be in "access_token" or "token" or "api_key".
+        token = (
+            payload.get("access_token")
+            or payload.get("accessToken")
+            or payload.get("token")
+            or payload.get("api_key")
+            or payload.get("apiKey")
+        )
+        if token:
+            set_api_key(str(token))
+            return str(token)
+        # Still pending.
+        return None
+    except urllib.error.HTTPError as exc:
+        # 400/428 = still pending; 403/410 = expired/denied
+        if exc.code in (400, 428):
+            return None
+        print("[torbox] poll_device_token HTTP %d" % (exc.code,), flush=True)
+        return None
+    except Exception as exc:  # noqa: BLE001
+        print("[torbox] poll_device_token failed: %r" % (exc,), flush=True)
+        return None

@@ -65,6 +65,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+sealed class TorBoxAuthState {
+    object Idle : TorBoxAuthState()
+    object Starting : TorBoxAuthState()
+    data class WaitingForUser(
+        val userCode: String,
+        val deviceCode: String,
+        val verificationUrl: String
+    ) : TorBoxAuthState()
+    data class Authenticated(val token: String) : TorBoxAuthState()
+    data class Error(val message: String) : TorBoxAuthState()
+}
+
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
 
@@ -105,6 +117,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private val _addonSources = MutableStateFlow<List<AddonSource>>(emptyList())
     val addonSources: StateFlow<List<AddonSource>> = _addonSources
+
+    // TorBox device-code auth state
+    private val _torboxAuthState = MutableStateFlow<TorBoxAuthState>(TorBoxAuthState.Idle)
+    val torboxAuthState: StateFlow<TorBoxAuthState> = _torboxAuthState
+    private var torboxPollJob: Job? = null
 
     private val _discoverSearchResults = MutableStateFlow<List<TmdbItem>>(emptyList())
     val discoverSearchResults: StateFlow<List<TmdbItem>> = _discoverSearchResults
@@ -1206,6 +1223,55 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 // Older hosts may not expose /api/addons; keep any prior list.
             }
         }
+    }
+
+    /** Start TorBox device-code authentication from the TV. */
+    fun startTorBoxAuth() {
+        torboxPollJob?.cancel()
+        _torboxAuthState.value = TorBoxAuthState.Starting
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val json = StreamClient.torboxDeviceStart(preferences.settings.first())
+                if (json.optBoolean("ok", false)) {
+                    val userCode = json.optString("user_code")
+                    val deviceCode = json.optString("device_code")
+                    val url = json.optString("verification_url")
+                    _torboxAuthState.value = TorBoxAuthState.WaitingForUser(
+                        userCode = userCode, deviceCode = deviceCode, verificationUrl = url
+                    )
+                    // Poll for token
+                    torboxPollJob = viewModelScope.launch(Dispatchers.IO) {
+                        while (isActive) {
+                            kotlinx.coroutines.delay(5000)
+                            try {
+                                val tokenJson = StreamClient.torboxDeviceToken(preferences.settings.first(), deviceCode)
+                                if (tokenJson.optBoolean("ok", false) && !tokenJson.optBoolean("pending", false)) {
+                                    val token = tokenJson.optString("token")
+                                    if (token.isNotBlank()) {
+                                        // Save to host config via env (host already updated in-memory)
+                                        _torboxAuthState.value = TorBoxAuthState.Authenticated(token)
+                                        return@launch
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                // Keep polling
+                            }
+                        }
+                    }
+                } else {
+                    _torboxAuthState.value = TorBoxAuthState.Error(json.optString("detail", "Failed to start"))
+                }
+            } catch (e: Exception) {
+                _torboxAuthState.value = TorBoxAuthState.Error(e.message ?: "Unknown error")
+            }
+        }
+    }
+
+    /** Cancel TorBox auth polling. */
+    fun cancelTorBoxAuth() {
+        torboxPollJob?.cancel()
+        torboxPollJob = null
+        _torboxAuthState.value = TorBoxAuthState.Idle
     }
 
     /** Refresh AI provider status from the host (GET /api/ai/status). Fail-safe: never blocks UI. */

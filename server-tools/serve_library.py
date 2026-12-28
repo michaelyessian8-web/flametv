@@ -1400,6 +1400,22 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             if self._require_auth():
                 self._proxy_log(True)
             return
+        if clean == "/api/torbox/device/token":
+            if self._require_auth():
+                try:
+                    body = self._read_json_body()
+                    dc = str(body.get("device_code") or "").strip()
+                    if _torbox_torrents is None:
+                        self._send_json({"ok": False, "detail": "torbox module unavailable"}, 503)
+                    else:
+                        token = _torbox_torrents.poll_device_token(dc)
+                        if token:
+                            self._send_json({"ok": True, "token": token})
+                        else:
+                            self._send_json({"ok": True, "pending": True})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "detail": str(error)}, 500)
+            return
         if clean == "/api/addons/toggle":
             if self._require_auth():
                 try:
@@ -1463,6 +1479,31 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             return
         if clean in ("/healthz", "/health"):
             self._health()
+            return
+        if clean == "/api/torbox/device/start":
+            if self._require_auth():
+                try:
+                    if _torbox_torrents is None:
+                        self._send_json({"ok": False, "detail": "torbox module unavailable"}, 503)
+                    else:
+                        info = _torbox_torrents.start_device_code()
+                        if info is None:
+                            self._send_json({"ok": False, "detail": "failed to start device code flow"}, 500)
+                        else:
+                            self._send_json({"ok": True, **info})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "detail": str(error)}, 500)
+            return
+        if clean == "/api/torbox/device/status":
+            if self._require_auth():
+                try:
+                    if _torbox_torrents is None:
+                        self._send_json({"ok": False, "detail": "torbox module unavailable"}, 503)
+                    else:
+                        key = _torbox_torrents.TORBOX_API_KEY
+                        self._send_json({"ok": True, "authenticated": bool(key), "key_prefix": (key[:8] + "...") if key else ""})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "detail": str(error)}, 500)
             return
         if clean in ("/download",):
             self._download_page(True)
