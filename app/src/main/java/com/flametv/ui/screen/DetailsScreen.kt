@@ -202,15 +202,19 @@ private fun TvShowDetails(
     val episodes = remember(all, start.id) { episodesForShow(all, start) }
     val tmdbEpisodes by viewModel.libraryShowEpisodes.collectAsState()
     val tmdbEpisodesLoading by viewModel.libraryShowEpisodesLoading.collectAsState()
-    LaunchedEffect(start.tmdbId) {
-        if (start.tmdbId != null && start.tmdbId > 0) viewModel.loadLibraryShowEpisodes(start.tmdbId)
+    LaunchedEffect(start.id) {
+        viewModel.loadLibraryShowEpisodes(start.tmdbId, start.title, episodes)
     }
     val seasons = remember(tmdbEpisodes, episodes) {
         (tmdbEpisodes.map { it.seasonNumber } + episodes.map { it.season ?: 1 })
             .filter { it > 0 }.distinct().sorted()
     }
-    var selectedSeason by remember(start.id) { mutableIntStateOf(start.season ?: seasons.firstOrNull() ?: 1) }
-    if (selectedSeason !in seasons && seasons.isNotEmpty()) selectedSeason = seasons.first()
+    var selectedSeason by remember(start.id) { mutableIntStateOf(start.season ?: 1) }
+    LaunchedEffect(seasons) {
+        if (seasons.isNotEmpty() && selectedSeason !in seasons) {
+            selectedSeason = start.season?.takeIf { it in seasons } ?: seasons.first()
+        }
+    }
     // Build the Discover-shaped TMDB item for streaming episodes that are not
     // in the library folder; resolution uses the same id/title/imdb path.
     val showItem = remember(

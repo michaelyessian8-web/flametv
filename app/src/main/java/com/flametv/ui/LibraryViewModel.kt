@@ -49,6 +49,9 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -750,25 +753,58 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val libraryShowEpisodesLoading: StateFlow<Boolean> = _libraryShowEpisodesLoading
     private var libraryShowEpisodesJob: Job? = null
 
-    fun loadLibraryShowEpisodes(tmdbId: Int) {
+    fun loadLibraryShowEpisodes(tmdbId: Int?, showTitle: String, episodes: List<MediaItemEntity>) {
         libraryShowEpisodesJob?.cancel()
-        if (tmdbId <= 0) {
-            _libraryShowEpisodes.value = emptyList()
-            _libraryShowEpisodesLoading.value = false
-            return
-        }
+        // Clear stale episodes whenever we (re)load for a (possibly new) show.
+        _libraryShowEpisodes.value = emptyList()
+        _libraryShowEpisodesLoading.value = true
         libraryShowEpisodesJob = viewModelScope.launch(Dispatchers.IO) {
-            _libraryShowEpisodesLoading.value = true
             val key = preferences.settings.first().tmdbApiKey.trim()
-            val allEpisodes = if (key.isBlank()) emptyList() else {
-                val seasons = runCatching { TmdbClient.api.getTv(key, tmdbId).seasons }
-                    .getOrNull().orEmpty()
-                    .filter { it.seasonNumber > 0 }
-                    .sortedBy { it.seasonNumber }
-                seasons.flatMap { s ->
-                    runCatching { TmdbClient.api.getSeason(key, tmdbId, s.seasonNumber).episodes }
-                        .getOrNull().orEmpty()
-                }.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+            if (key.isBlank()) {
+                _libraryShowEpisodes.value = emptyList()
+                _libraryShowEpisodesLoading.value = false
+                return@launch
+            }
+            // Resolve a usable TMDB id: prefer the anchor's, then a sibling's,
+            // then a title search against TMDB.
+            var resolvedId = tmdbId?.takeIf { it > 0 }
+            if (resolvedId == null) {
+                resolvedId = episodes.firstOrNull { (it.tmdbId ?: 0) > 0 }?.tmdbId
+            }
+            if (resolvedId == null) {
+                val search = runCatching { TmdbClient.api.searchTv(key, showTitle) }
+                    .onFailure { android.util.Log.e("FlameTV", "TMDB search/tv failed for '$showTitle'", it) }
+                    .getOrNull()
+                resolvedId = search?.results?.firstOrNull()?.id?.takeIf { it > 0 }
+            }
+            if (resolvedId == null || resolvedId <= 0) {
+                android.util.Log.w("FlameTV", "No TMDB id resolved for '$showTitle'; skipping episode fetch")
+                _libraryShowEpisodes.value = emptyList()
+                _libraryShowEpisodesLoading.value = false
+                return@launch
+            }
+            val tv = runCatching { TmdbClient.api.getTv(key, resolvedId) }
+                .onFailure { android.util.Log.e("FlameTV", "TMDB getTv failed for id=$resolvedId", it) }
+                .getOrNull()
+            val seasons = tv?.seasons?.orEmpty()
+                ?.filter { it.seasonNumber > 0 }
+                ?.sortedBy { it.seasonNumber }
+                ?: emptyList()
+            if (seasons.isEmpty()) {
+                android.util.Log.w("FlameTV", "TMDB returned no seasons for id=$resolvedId")
+                _libraryShowEpisodes.value = emptyList()
+                _libraryShowEpisodesLoading.value = false
+                return@launch
+            }
+            // Fetch all seasons concurrently.
+            val allEpisodes = coroutineScope {
+                seasons.map { season ->
+                    async {
+                        runCatching { TmdbClient.api.getSeason(key, resolvedId, season.seasonNumber).episodes }
+                            .onFailure { android.util.Log.e("FlameTV", "TMDB getSeason failed for id=$resolvedId season=${season.seasonNumber}", it) }
+                            .getOrNull().orEmpty()
+                    }
+                }.awaitAll().flatten().sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
             }
             _libraryShowEpisodes.value = allEpisodes
             _libraryShowEpisodesLoading.value = false
