@@ -35,7 +35,7 @@ REQUEST_TIMEOUT = 10  # seconds per request
 # API key from environment (set via repo secret / env var on the host)
 TORBOX_API_KEY = (os.environ.get("TORBOX_API_KEY") or os.environ.get("TOR_BOX_KEY") or "").strip()
 
-# In-memory cache: infoHash -> (expiry_epoch, cached_bool)
+# In-memory cache: infoHash -> (expiry_epoch, cached_bool, torrent_id_or_None)
 _cache: dict = {}
 _cache_lock = threading.Lock()
 CACHE_TTL_SECONDS = 300  # 5 minutes
@@ -111,15 +111,69 @@ def is_cached(magnet_or_hash: str) -> bool:
         is_cached_result = bool(entry.get("cached", False))
 
     with _cache_lock:
-        _cache[info_hash] = (now + CACHE_TTL_SECONDS, is_cached_result)
+        _cache[info_hash] = (now + CACHE_TTL_SECONDS, is_cached_result, None)
 
     return is_cached_result
+
+
+def get_cached_torrent_id(magnet_or_hash: str) -> Optional[int]:
+    """Get the TorBox torrent_id for a cached hash.
+
+    Returns the integer torrent_id if found, None otherwise.
+    May require an API key.
+    """
+    if not TORBOX_API_KEY:
+        return None
+
+    info_hash = magnet_or_hash
+    if magnet_or_hash.startswith("magnet:"):
+        import re
+        m = re.search(r"btih:([a-fA-F0-9]+)", magnet_or_hash)
+        if m:
+            info_hash = m.group(1).lower()
+
+    # Check in-memory cache first
+    now = time.time()
+    with _cache_lock:
+        cached = _cache.get(info_hash)
+    if cached and cached[0] > now and cached[2] is not None:
+        return cached[2]
+
+    # Fetch torrent list and match by hash
+    result = _api_request("GET", "/v1/api/torrents/mylist")
+    if not result or not result.get("success"):
+        return None
+
+    torrents = result.get("data") or []
+    if isinstance(torrents, dict):
+        # Some responses wrap in a list under a key
+        torrents = [torrents]
+
+    for t in torrents:
+        if not isinstance(t, dict):
+            continue
+        t_hash = str(t.get("hash", "")).lower()
+        t_magnet = str(t.get("magnet", "")).lower()
+        t_id = t.get("id")
+        if t_hash == info_hash.lower():
+            if t_id is not None:
+                return int(t_id)
+        if t_magnet:
+            mm = re.search(r"btih:([a-fA-F0-9]+)", t_magnet)
+            if mm and mm.group(1).lower() == info_hash.lower():
+                if t_id is not None:
+                    return int(t_id)
+
+    return None
 
 
 def get_download_link(magnet_or_hash: str) -> Optional[str]:
     """Get a direct download link for a cached torrent on TorBox.
 
     Returns the download URL if cached, None otherwise.
+
+    Uses the TorBox requestdl endpoint which requires `torrent_id` (integer),
+    not the infoHash. Falls back to hash if the API accepts it.
     """
     if not TORBOX_API_KEY:
         return None
@@ -134,8 +188,16 @@ def get_download_link(magnet_or_hash: str) -> Optional[str]:
     if not is_cached(info_hash):
         return None
 
-    # Get download link
-    result = _api_request("GET", f"/v1/api/torrents/requestdl?token={TORBOX_API_KEY}&hash={info_hash}")
+    # Get the torrent_id (required by requestdl endpoint per TorBox API docs)
+    torrent_id = get_cached_torrent_id(magnet_or_hash)
+    if torrent_id is None:
+        return None
+
+    # Get download link using torrent_id
+    result = _api_request(
+        "GET",
+        f"/v1/api/torrents/requestdl?token={TORBOX_API_KEY}&torrent_id={torrent_id}",
+    )
     if result and result.get("success"):
         data = result.get("data") or {}
         return data.get("download_link") or data.get("url")
