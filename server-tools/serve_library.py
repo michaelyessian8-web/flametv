@@ -93,6 +93,15 @@ except Exception as _tc_error:  # noqa: BLE001
         "[serve_library] TorrentClaw torrents disabled: %s\n" % _tc_error
     )
 
+# The Pirate Bay (apibay.org JSON behind search.php?q=...&cat=0).
+try:
+    import thepiratebay_torrents as _tpb_torrents
+except Exception as _tpb_error:  # noqa: BLE001
+    _tpb_torrents = None
+    sys.stderr.write(
+        "[serve_library] ThePirateBay torrents disabled: %s\n" % _tpb_error
+    )
+
 # TorBox debrid (lazy-tolerant import).
 try:
     import torbox_torrents as _torbox_torrents
@@ -1579,6 +1588,27 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                         _tc_candidates = []
                 _arch_candidates = _arch_candidates + _tc_candidates
 
+                # The Pirate Bay: search.php?q=<title>&cat=0 via apibay.org JSON.
+                _tpb_candidates = []
+                if _arch_query and _tpb_torrents is not None:
+                    try:
+                        _tpb_season = int(season) if season.isdigit() else None
+                        _tpb_episode = int(episode) if episode.isdigit() else None
+                        for _c in _tpb_torrents.search_thepiratebay(
+                            title=_arch_query, season=_tpb_season,
+                            episode=_tpb_episode, max_results=10,
+                        ):
+                            _tpb_candidates.append({
+                                "url": _c["magnet"],
+                                "provider": "ThePirateBay",
+                                "quality": _c["label"],
+                                "size": _c.get("size") or 0,
+                                "thepiratebay": True,
+                            })
+                    except Exception:  # noqa: BLE001
+                        _tpb_candidates = []
+                _arch_candidates = _arch_candidates + _tpb_candidates
+
                 # TorBox: upgrade magnet links to direct download links if cached.
                 # This makes ExoPlayer work better (direct HTTP vs torrent stream).
                 if _torbox_torrents is not None and _torbox_torrents.TORBOX_API_KEY:
@@ -1691,6 +1721,24 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                                 _y["torbox"] = True
                                 except Exception:  # noqa: BLE001
                                     pass
+                            # The Pirate Bay (search.php?q=<title>&cat=0) is
+                            # always included alongside any YTS fallback.
+                            if _title and _tpb_torrents is not None:
+                                try:
+                                    _tpb_season = int(season) if season.isdigit() else None
+                                    _tpb_episode = int(episode) if episode.isdigit() else None
+                                    for _c in _tpb_torrents.search_thepiratebay(
+                                        title=_title, season=_tpb_season,
+                                        episode=_tpb_episode, max_results=10,
+                                    ):
+                                        _yts_fallback.append({
+                                            "url": _c["magnet"],
+                                            "provider": "ThePirateBay",
+                                            "quality": _c["label"],
+                                            "thepiratebay": True,
+                                        })
+                                except Exception:  # noqa: BLE001
+                                    pass
                             if _yts_fallback:
                                 self._send_json({
                                     "streamUrl": _yts_fallback[0]["url"],
@@ -1724,6 +1772,22 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                                 })
                                         except Exception:  # noqa: BLE001
                                             _tc_fallback = []
+                                    if _title and _tpb_torrents is not None:
+                                        try:
+                                            _tpb_season = int(season) if season.isdigit() else None
+                                            _tpb_episode = int(episode) if episode.isdigit() else None
+                                            for _c in _tpb_torrents.search_thepiratebay(
+                                                title=_title, season=_tpb_season,
+                                                episode=_tpb_episode, max_results=10,
+                                            ):
+                                                _tc_fallback.append({
+                                                    "url": _c["magnet"],
+                                                    "provider": "ThePirateBay",
+                                                    "quality": _c["label"],
+                                                    "thepiratebay": True,
+                                                })
+                                        except Exception:  # noqa: BLE001
+                                            pass
                                     if _tc_fallback:
                                         self._send_json({
                                             "streamUrl": _tc_fallback[0]["url"],
@@ -1735,7 +1799,35 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                             "ai_used": _ai_used,
                                         })
                                     else:
-                                        self._send_json({"error": "no stream found"}, 404)
+                                        _tpb_fallback = []
+                                        if _tpb_torrents is not None and _title:
+                                            try:
+                                                _tpb_season = int(season) if season.isdigit() else None
+                                                _tpb_episode = int(episode) if episode.isdigit() else None
+                                                for _c in _tpb_torrents.search_thepiratebay(
+                                                    title=_title, season=_tpb_season,
+                                                    episode=_tpb_episode, max_results=10,
+                                                ):
+                                                    _tpb_fallback.append({
+                                                        "url": _c["magnet"],
+                                                        "provider": "ThePirateBay",
+                                                        "quality": _c["label"],
+                                                        "thepiratebay": True,
+                                                    })
+                                            except Exception:  # noqa: BLE001
+                                                _tpb_fallback = []
+                                        if _tpb_fallback:
+                                            self._send_json({
+                                                "streamUrl": _tpb_fallback[0]["url"],
+                                                "provider": _tpb_fallback[0]["provider"],
+                                                "quality": _tpb_fallback[0]["quality"],
+                                                "streams": _tpb_fallback,
+                                                "query_raw": _query_raw,
+                                                "query_normalized": _query_normalized,
+                                                "ai_used": _ai_used,
+                                            })
+                                        else:
+                                            self._send_json({"error": "no stream found"}, 404)
                         else:
                             def _rewrite_addon_host(_url):
                                 try:
@@ -1762,6 +1854,24 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                     "addon": _s.get("addon", ""),
                                     "score": _s.get("score", 0),
                                 })
+                            # The Pirate Bay (search.php?q=<title>&cat=0) as an
+                            # additional source alongside the Stremio addons.
+                            if _title and _tpb_torrents is not None:
+                                try:
+                                    _tpb_season = int(season) if season.isdigit() else None
+                                    _tpb_episode = int(episode) if episode.isdigit() else None
+                                    for _t in _tpb_torrents.search_thepiratebay(
+                                        title=_title, season=_tpb_season,
+                                        episode=_tpb_episode, max_results=10,
+                                    ):
+                                        _candidates.append({
+                                            "url": _t["magnet"],
+                                            "provider": "ThePirateBay",
+                                            "quality": _t["label"],
+                                            "thepiratebay": True,
+                                        })
+                                except Exception:  # noqa: BLE001
+                                    pass
                             # AI re-ranking: ask Kilo Gateway to order candidates
                             # by likely playback quality. Falls back to heuristic
                             # ranking if AI is disabled/unreachable.

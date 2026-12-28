@@ -436,6 +436,20 @@ object StreamClient {
             }
     }
 
+    /** GET /api/addons - returns configured Stremio stream sources and health. */
+    fun addons(settings: ServerSettings): JSONObject {
+        val url = base(settings).newBuilder()
+            .addPathSegment("api").addPathSegment("addons").build()
+        val raw = client.newBuilder().readTimeout(10, TimeUnit.SECONDS).build()
+            .newCall(request(settings, url).build()).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Server ${response.code}: " + body.take(180))
+                }
+                return JSONObject(body)
+            }
+    }
+
     /** GET /api/ai/status - returns AI provider health (never the API key). */
     fun aiStatus(settings: ServerSettings): JSONObject {
         val url = base(settings).newBuilder()

@@ -85,7 +85,9 @@ fun DiscoverScreen(
     /** Play a title that is already in the library (movie). */
     onPlayLibrary: (MediaItemEntity) -> Unit = {},
     /** Open the library detail page (a TV show's episodes). */
-    onOpenLibraryDetails: (MediaItemEntity) -> Unit = {}
+    onOpenLibraryDetails: (MediaItemEntity) -> Unit = {},
+    /** Optional TMDB title to open immediately (id to mediaType). */
+    initialSelection: Pair<Int, String>? = null
 ) {
     val context = LocalContext.current
     val canRequest = remember(context) { DeviceRole.canManageDownloads(context) }
@@ -107,6 +109,7 @@ fun DiscoverScreen(
     val tvSeasons by viewModel.discoverTvSeasons.collectAsState()
     val tvEpisodes by viewModel.discoverTvEpisodes.collectAsState()
     val tvEpisodesLoading by viewModel.discoverTvEpisodesLoading.collectAsState()
+    val addonSources by viewModel.addonSources.collectAsState()
 
     var query by remember { mutableStateOf("") }
     // Poster tap opens this title's TMDB detail page (Play / Download /
@@ -114,10 +117,23 @@ fun DiscoverScreen(
     var selected by remember { mutableStateOf<Pair<TmdbItem, String>?>(null) }
 
 
-    // Load TMDB rows on entry (loadDiscover is otherwise never called:
-    // the page sat on "Nothing loaded yet" forever).
+    // Load TMDB rows + streaming source list on entry.
     LaunchedEffect(Unit) {
-        viewModel.loadDiscover()
+        viewModel.loadCatalogIfNeeded()
+    }
+
+    // Open a title picked from the Home page catalogue (once per navigation).
+    var handledSelection by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    LaunchedEffect(initialSelection, rows) {
+        val sel = initialSelection ?: return@LaunchedEffect
+        if (handledSelection == sel) return@LaunchedEffect
+        val (id, type) = sel
+        val found = rows.firstOrNull { it.mediaType == type }
+            ?.items?.firstOrNull { it.id == id }
+        if (found != null) {
+            selected = found to type
+            handledSelection = sel
+        }
     }
 
     // As soon as the host reports the stream ready, open the player. The
@@ -253,6 +269,37 @@ fun DiscoverScreen(
             }
         }
 
+
+        // Stremio / streaming sources reported by the host -------------------
+        if (addonSources.isNotEmpty()) {
+            item { SectionTitle("Stream Sources (${addonSources.count { it.enabled }})") }
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = pagePad),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(addonSources, key = { "addon-${it.id}" }) { source ->
+                        Box(
+                            Modifier.height(52.dp)
+                                .background(
+                                    if (source.enabled) SurfaceDark else Color(0xFF1A1A1E),
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "${if (source.enabled) "●" else "○"} ${source.name}" +
+                                    if (source.health != "healthy") " · ${source.health}" else "",
+                                color = if (source.enabled) Color.White else TextSecondary,
+                                fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         // TMDB search --------------------------------------------------------
         item {
@@ -401,7 +448,7 @@ fun DiscoverScreen(
 }
 
 @Composable
-private fun TmdbRequestCard(
+fun TmdbRequestCard(
     item: TmdbItem,
     width: androidx.compose.ui.unit.Dp,
     inLibrary: Boolean,

@@ -97,9 +97,11 @@ private data class RailDestination(val route: String, val label: String, val gly
  */
 private fun railDestinationsFor(isTelevision: Boolean): List<RailDestination> = buildList {
     add(RailDestination("search", "Search", "⌕"))
-    add(RailDestination("home", "Library", "⌂"))
+    add(RailDestination("home", "Home", "⌂"))
+    // Streaming service catalogue (Most Popular, Trending, per-provider, Stream)
+    add(RailDestination("discover", "Discover", "✦"))
     // Unified library: all library + discovery titles merged
-    add(RailDestination("library", "Library", "▦"))
+    add(RailDestination("library", "My Library", "▦"))
     // Movies: library movies + discovery movie titles
     add(RailDestination("movies", "Movies", "🎬"))
     // TV Shows: library shows + discovery show titles
@@ -117,7 +119,7 @@ private fun FlameTvApp() {
     val navController = rememberNavController()
     val viewModel: LibraryViewModel = viewModel()
     val backStack by navController.currentBackStackEntryAsState()
-    val currentRoute = backStack?.destination?.route ?: "home"
+    val currentRoute = (backStack?.destination?.route ?: "home").substringBefore("?")
     val isPlayer = currentRoute.startsWith("player") || currentRoute.startsWith("stream")
     val isDetails = currentRoute.startsWith("details")
 
@@ -229,7 +231,44 @@ private fun FlameTvApp() {
             modifier = Modifier.weight(1f).fillMaxSize()
         ) {
             composable("home") {
-                HomeScreen(viewModel = viewModel, onOpenDetails = ::openDetails, onPlay = { play(it) })
+                HomeScreen(
+                    viewModel = viewModel,
+                    onOpenDetails = ::openDetails,
+                    onPlay = { play(it) },
+                    onOpenCatalog = { item, mediaType ->
+                        navController.navigate(
+                            "discover?tmdbId=${item.id}&mediaType=$mediaType"
+                        ) { launchSingleTop = true }
+                    },
+                    onOpenDiscover = { onSelectDest("discover") }
+                )
+            }
+            composable("discover") {
+                DiscoverScreen(
+                    viewModel = viewModel,
+                    onOpenStream = { navController.navigate("stream") },
+                    onPlayLibrary = { play(it) },
+                    onOpenLibraryDetails = ::openDetails
+                )
+            }
+            composable(
+                route = "discover?tmdbId={tmdbId}&mediaType={mediaType}",
+                arguments = listOf(
+                    navArgument("tmdbId") { type = NavType.IntType; defaultValue = -1 },
+                    navArgument("mediaType") { type = NavType.StringType; defaultValue = "" }
+                )
+            ) { entry ->
+                val tmdbId = entry.arguments?.getInt("tmdbId") ?: -1
+                val mediaType = entry.arguments?.getString("mediaType").orEmpty()
+                DiscoverScreen(
+                    viewModel = viewModel,
+                    onOpenStream = { navController.navigate("stream") },
+                    onPlayLibrary = { play(it) },
+                    onOpenLibraryDetails = ::openDetails,
+                    initialSelection = if (tmdbId > 0 && mediaType.isNotBlank()) {
+                        tmdbId to mediaType
+                    } else null
+                )
             }
             composable("search") {
                 SearchScreen(viewModel = viewModel, onOpenDetails = ::openDetails)

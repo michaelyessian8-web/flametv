@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -98,6 +99,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     // ---- TMDB Discover + phone-side download request queue ----------------
     private val _discoverRows = MutableStateFlow<List<DiscoverRow>>(emptyList())
     val discoverRows: StateFlow<List<DiscoverRow>> = _discoverRows
+
+    private val _addonSources = MutableStateFlow<List<AddonSource>>(emptyList())
+    val addonSources: StateFlow<List<AddonSource>> = _addonSources
 
     private val _discoverSearchResults = MutableStateFlow<List<TmdbItem>>(emptyList())
     val discoverSearchResults: StateFlow<List<TmdbItem>> = _discoverSearchResults
@@ -1008,7 +1012,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         ?.filter { it.id != 0 && it.displayTitle.isNotBlank() }
                         ?.distinctBy { it.id }
                         ?.takeIf { it.isNotEmpty() }
-                        ?.let { rows.add(DiscoverRow(title, mediaType, it)) }
+                        ?.let {
+                            rows.add(DiscoverRow(title, mediaType, it))
+                            // Publish incrementally so Home renders Most Popular /
+                            // Trending right away instead of waiting for all rows.
+                            _discoverRows.value = rows.toList()
+                        }
                 }
                 var catalogSize = 0
                 // Initial load: 100 titles per category (5 TMDB API pages each).
@@ -1017,6 +1026,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 }
                 add("Trending TV Shows", "tv") {
                     TmdbClient.api.trendingTv(key).results
+                }
+                add("Most Popular Movies", "movie") {
+                    TmdbClient.api.popularMovies(key).results
+                }
+                add("Most Popular TV Shows", "tv") {
+                    TmdbClient.api.popularTv(key).results
                 }
                 // Streaming-platform rows: TMDB titles available on each
                 // platform (watch-provider filter, US region). Kept small
@@ -1114,6 +1129,44 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 _discoverStatus.value = "Could not load TMDB: ${e.message}"
             } finally {
                 _discoverLoading.value = false
+            }
+        }
+    }
+
+    /**
+     * Load the streaming service / Stremio addon catalogue once if it has not
+     * been fetched yet. Called by HomeScreen and DiscoverScreen on entry so
+     * the home page always renders Most Popular, Trending and per-provider rows.
+     */
+    fun loadCatalogIfNeeded() {
+        if (_discoverRows.value.isEmpty()) loadDiscover()
+        if (_addonSources.value.isEmpty()) refreshAddonSources()
+    }
+
+    /** Refresh configured stream sources from the host (GET /api/addons). */
+    fun refreshAddonSources() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val json = StreamClient.addons(preferences.settings.first())
+                val list = json.optJSONArray("addons") ?: JSONArray()
+                val parsed = ArrayList<AddonSource>()
+                for (i in 0 until list.length()) {
+                    val a = list.optJSONObject(i) ?: continue
+                    val id = a.optString("id").ifBlank { continue }
+                    parsed.add(
+                        AddonSource(
+                            id = id,
+                            name = a.optString("name").ifBlank { id },
+                            enabled = a.optBoolean("enabled", true),
+                            health = a.optString("health", "healthy"),
+                            latencyMs = a.optInt("latency_ms", 0),
+                            lastError = a.optString("last_error")
+                        )
+                    )
+                }
+                _addonSources.value = parsed.sortedByDescending { it.enabled }
+            } catch (e: Exception) {
+                // Older hosts may not expose /api/addons; keep any prior list.
             }
         }
     }
@@ -2544,6 +2597,16 @@ data class DiscoverRow(
     val title: String,
     val mediaType: String,
     val items: List<TmdbItem>
+)
+
+/** One configured Stremio/streaming source reported by GET /api/addons. */
+data class AddonSource(
+    val id: String,
+    val name: String,
+    val enabled: Boolean = true,
+    val health: String = "healthy",
+    val latencyMs: Int = 0,
+    val lastError: String = ""
 )
 
 /** Active library-player source selected from the unified candidate list. */
