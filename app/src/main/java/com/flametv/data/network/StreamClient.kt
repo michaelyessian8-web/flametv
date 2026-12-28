@@ -81,17 +81,56 @@ object StreamClient {
         .proxySelector(AppNet.proxySelector)
         .build()
 
+    /**
+     * Resolve the active server base URL. If a remote (internet) URL is
+     * configured, ping the primary (local) URL first with a short timeout;
+     * on failure fall back to the remote URL. Result is cached for 30s to
+     * avoid repeated health checks on every request.
+     */
+    private var cachedBase: Pair<String, Long> = "" to 0L
+
     private fun base(settings: ServerSettings): HttpUrl {
-        var url = settings.serverUrl.trim().trimEnd('/')
-        // If no server URL configured, default to phone's own loopback server
-        // (Termux serve_library.py runs on 127.0.0.1:8000; the phone host
-        // already has it running — this lets Stream/library Play work out of the box).
+        val primary = settings.serverUrl.trim().trimEnd('/')
+        val remote = settings.remoteServerUrl.trim().trimEnd('/')
+        val now = System.currentTimeMillis()
+        // Cache hit (30s TTL).
+        if (cachedBase.first.isNotBlank() && now - cachedBase.second < 30_000) {
+            val cached = cachedBase.first.toHttpUrlOrNull()
+            if (cached != null) return cached
+        }
+        var url = primary
         if (url.isBlank()) {
             url = "127.0.0.1:8000"
         }
-        return url.toHttpUrlOrNull() ?: throw IllegalStateException(
+        // If a remote URL is configured and the primary is not loopback,
+        // probe the primary with a short timeout; fall back to remote on failure.
+        if (remote.isNotBlank() && !primary.startsWith("127.") && !primary.startsWith("localhost")) {
+            if (!isReachable(url, 1500)) {
+                url = remote
+            }
+        }
+        val resolved = url.toHttpUrlOrNull() ?: throw IllegalStateException(
             "Invalid server URL: $url"
         )
+        cachedBase = url to now
+        return resolved
+    }
+
+    /** Quick reachability probe (HEAD /healthz) with the given timeout. */
+    private fun isReachable(baseUrl: String, timeoutMs: Int): Boolean {
+        return try {
+            val u = (if (baseUrl.startsWith("http")) baseUrl else "http://$baseUrl") + "/healthz"
+            val conn = java.net.URL(u).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            conn.requestMethod = "HEAD"
+            conn.connect()
+            val code = conn.responseCode
+            conn.disconnect()
+            code in 200..399
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun request(

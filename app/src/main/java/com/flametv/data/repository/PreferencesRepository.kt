@@ -14,6 +14,9 @@ private val Context.dataStore by preferencesDataStore(name = "flametv_prefs")
 
 data class ServerSettings(
     val serverUrl: String = "",
+    /** Secondary remote/internet server URL (Tailscale or tunnel). Falls back
+     *  to this when the primary (local) server is unreachable. */
+    val remoteServerUrl: String = "",
     val username: String = "",
     val password: String = "",
     val tmdbApiKey: String = "",
@@ -28,6 +31,7 @@ class PreferencesRepository(context: Context) {
 
     companion object {
         private val SERVER_URL = stringPreferencesKey("server_url")
+        private val REMOTE_SERVER_URL = stringPreferencesKey("remote_server_url")
         private val USERNAME = stringPreferencesKey("username")
         private val PASSWORD = stringPreferencesKey("password")
         private val TMDB_KEY = stringPreferencesKey("tmdb_api_key")
@@ -42,6 +46,7 @@ class PreferencesRepository(context: Context) {
             // to the unified :8000 server on the same host, so every
             // reader (sync, Play Now, updates, UI) sees the full server.
             serverUrl = FlameServer.normalize(p[SERVER_URL] ?: ""),
+            remoteServerUrl = FlameServer.normalize(p[REMOTE_SERVER_URL] ?: ""),
             username = p[USERNAME] ?: "",
             password = p[PASSWORD] ?: "",
             // Fall back to the key baked in at build time (repo secret) so
@@ -76,6 +81,7 @@ class PreferencesRepository(context: Context) {
     suspend fun save(settings: ServerSettings, mirrorForHosting: Boolean = true) {
         store.edit { p ->
             p[SERVER_URL] = FlameServer.normalize(settings.serverUrl)
+            p[REMOTE_SERVER_URL] = FlameServer.normalize(settings.remoteServerUrl)
             p[USERNAME] = settings.username.trim()
             p[PASSWORD] = settings.password
             p[TMDB_KEY] = settings.tmdbApiKey.trim()

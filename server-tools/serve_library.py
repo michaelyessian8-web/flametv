@@ -460,8 +460,28 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
 
     # -- auth -------------------------------------------------------------
     def _authorized(self):
+        # Optional remote-access token (FLAMETV_AUTH_TOKEN). When set, any
+        # request must carry it either as "Authorization: Bearer <token>" or
+        # as a "?token=<token>" query param (needed for media stream URLs
+        # which can't always carry headers). This makes the server safe when
+        # exposed via a public tunnel without breaking local Basic Auth.
+        token = os.environ.get("FLAMETV_AUTH_TOKEN", "").strip()
+        if token:
+            # Check Bearer header first.
+            header = self.headers.get("Authorization", "")
+            if header.startswith("Bearer ") and hmac.compare_digest(header[7:].strip(), token):
+                return True
+            # Then check query param (stream URLs).
+            qs = self.path.split("?", 1)[1] if "?" in self.path else ""
+            for part in qs.split("&"):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    if k.strip().lower() == "token" and hmac.compare_digest(urllib.parse.unquote(v).strip(), token):
+                        return True
+            # Fall through to Basic Auth below (may still be required).
         if self.credentials is None:
-            return True
+            # No Basic Auth configured; token check already failed (or no token set).
+            return not token
         header = self.headers.get("Authorization", "")
         if not header.startswith("Basic "):
             return False
@@ -2142,8 +2162,8 @@ def start_stream_gc():
 def main():
     ap = argparse.ArgumentParser(description="FlameTV library server")
     ap.add_argument("--port", type=int, default=8000)
-    ap.add_argument("--bind", default="127.0.0.1",
-                    help="interface to bind (default loopback; start scripts pass the LAN IP)")
+    ap.add_argument("--bind", default="0.0.0.0",
+                    help="interface to bind (default 0.0.0.0 = all interfaces, accepts LAN + remote/VPN)")
     ap.add_argument("--directory", default=".")
     ap.add_argument("--user", default=os.environ.get("FLAMETV_USER", "flametv"))
     ap.add_argument("--password", default=None)
