@@ -471,7 +471,7 @@ object StreamClient {
         val body = org.json.JSONObject().put("device_code", deviceCode)
         val req = request(settings, url).post(
             okhttp3.RequestBody.create(
-                okhttp3.MediaType.parse("application/json"),
+                okhttp3.MediaType.get("application/json"),
                 body.toString()
             )
         ).build()
