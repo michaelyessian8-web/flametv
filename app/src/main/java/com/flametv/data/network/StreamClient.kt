@@ -4,7 +4,6 @@ import com.flametv.data.repository.ServerSettings
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.MediaType.Companion.toMediaType
 import com.flametv.server.AppNet
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -471,7 +470,7 @@ object StreamClient {
         val body = org.json.JSONObject().put("device_code", deviceCode)
         val req = request(settings, url).post(
             okhttp3.RequestBody.create(
-                okhttp3.MediaType.get("application/json"),
+                JSON,
                 body.toString()
             )
         ).build()
