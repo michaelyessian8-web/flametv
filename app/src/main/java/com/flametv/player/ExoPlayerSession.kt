@@ -17,11 +17,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.common.audio.DefaultAudioProcessorChain
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
 /**
@@ -156,8 +152,7 @@ class ExoPlayerSession(
         headers: Map<String, String>? = null,
         subtitles: List<Map<String, String>>? = null,
         mimeType: String? = null,
-        prebufferSec: Int = 120,
-        audioDelayMs: Long = 0L
+        prebufferSec: Int = 120
     ) {
         release()
         attachLayoutListener()
@@ -193,21 +188,9 @@ class ExoPlayerSession(
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .setBackBuffer(10_000, true)
                 .build()
-            val renderersFactory = object : DefaultRenderersFactory(context) {
-                override fun buildAudioSink(
-                    ctx: Context,
-                    enableFloatOutput: Boolean,
-                    enableAudioTrackPlaybackParams: Boolean
-                ): AudioSink = DefaultAudioSink.Builder(ctx)
-                    .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessorChain(DefaultAudioProcessorChain(AvSyncAudioProcessor(audioDelayMs)))
-                    .build()
-            }
             val player = ExoPlayer.Builder(context)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(loadControl)
-                .setRenderersFactory(renderersFactory)
                 .build()
             exoPlayer = player
             player.setAudioAttributes(
