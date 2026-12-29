@@ -18,11 +18,12 @@ for arg in "$@"; do
 done
 
 log() { echo "[harden] $*"; }
+UFW_BIN=$(command -v ufw 2>/dev/null || echo /usr/sbin/ufw)
 
 if [ "$ROLLBACK" = "1" ]; then
   if [ -d "$BACKUP_DIR" ]; then
     log "Restoring from $BACKUP_DIR"
-    [ -f "$BACKUP_DIR/ufw.state" ] && sudo ufw --force reset >/dev/null 2>&1 || true
+    [ -f "$BACKUP_DIR/ufw.state" ] && sudo "$UFW_BIN" --force reset >/dev/null 2>&1 || true
     [ -f "$BACKUP_DIR/env.bak" ] && cp "$BACKUP_DIR/env.bak" "$ENV_FILE"
     log "Rollback complete. Restart serve_library.py to apply."
   else
@@ -34,7 +35,7 @@ fi
 # Backup
 mkdir -p "$BACKUP_DIR"
 [ -f "$ENV_FILE" ] && cp "$ENV_FILE" "$BACKUP_DIR/env.bak" 2>/dev/null || true
-sudo ufw status > "$BACKUP_DIR/ufw.state" 2>/dev/null || true
+sudo "$UFW_BIN" status > "$BACKUP_DIR/ufw.state" 2>/dev/null || true
 
 # Generate strong token if missing
 if [ ! -f "$ENV_FILE" ] || ! grep -q "FLAMETV_AUTH_TOKEN" "$ENV_FILE" 2>/dev/null; then
@@ -45,13 +46,13 @@ if [ ! -f "$ENV_FILE" ] || ! grep -q "FLAMETV_AUTH_TOKEN" "$ENV_FILE" 2>/dev/nul
 fi
 
 # Firewall: allow only hotspot subnet + Tailscale on port 8000
-if command -v ufw >/dev/null 2>&1; then
+if [ -x "$UFW_BIN" ]; then
   if [ "$DRY" = "1" ]; then
     log "DRY-RUN: would allow 192.168.50.0/24 and 100.64.0.0/10 to port 8000"
   else
-    sudo ufw allow from 192.168.50.0/24 to any port 8000 proto tcp >/dev/null 2>&1 || true
-    sudo ufw allow from 100.64.0.0/10 to any port 8000 proto tcp >/dev/null 2>&1 || true
-    sudo ufw allow from 127.0.0.1 to any port 8000 proto tcp >/dev/null 2>&1 || true
+    sudo "$UFW_BIN" allow from 192.168.50.0/24 to any port 8000 proto tcp >/dev/null 2>&1 || true
+    sudo "$UFW_BIN" allow from 100.64.0.0/10 to any port 8000 proto tcp >/dev/null 2>&1 || true
+    sudo "$UFW_BIN" allow from 127.0.0.1 to any port 8000 proto tcp >/dev/null 2>&1 || true
     log "Firewall rules applied (8000: hotspot + Tailscale + loopback only)"
   fi
 else
