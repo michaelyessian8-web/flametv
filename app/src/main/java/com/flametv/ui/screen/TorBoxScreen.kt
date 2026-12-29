@@ -92,13 +92,12 @@ fun TorBoxScreen(
                                         contentDescription = null,
                                         modifier = Modifier
                                             .size(64.dp)
-                                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-                                            .weight(0f),
+                                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
                                         contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                     )
                                 } else {
                                     Box(
-                                        Modifier.size(64.dp).background(Color(0xFF2A2A3A)).weight(0f),
+                                        Modifier.size(64.dp).background(Color(0xFF2A2A3A)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text("?", color = Color(0xFF8E8E8E), fontSize = 20.sp)
