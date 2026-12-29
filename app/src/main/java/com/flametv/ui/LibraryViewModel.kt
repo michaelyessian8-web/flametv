@@ -110,7 +110,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     /** Fetch TorBox cloud library items. Call from screens that need TorBox availability badges. */
     fun loadTorboxItems() {
-        val apiKey = runBlocking { preferences.settings.first().torboxApiKey }
+        val apiKey = runBlocking { preferences.settings.first().torboxApiKey }.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
         if (apiKey.isBlank()) {
             _torboxItems.value = emptyList()
             return

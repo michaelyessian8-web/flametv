@@ -13,14 +13,17 @@ android {
         applicationId = "com.flametv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 203
-        versionName = "1.7.35"
+        versionCode = 204
+        versionName = "1.7.36"
         multiDexEnabled = true
         // TMDB key baked in from the TMDB_API_KEY repo secret (CI) so fresh
         // installs never need it typed in. A key pasted in Server Setup
         // still overrides it. Empty when the secret is not set.
         buildConfigField(
             "String", "TMDB_API_KEY", "\"${System.getenv("TMDB_API_KEY") ?: ""}\""
+        )
+        buildConfigField(
+            "String", "TORBOX_API_KEY", "\"${System.getenv("TORBOX_API_KEY") ?: ""}\""
         )
     }
 

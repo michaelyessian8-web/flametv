@@ -35,7 +35,7 @@ fun TorBoxScreen(
     onBack: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsState()
-    val apiKey = settings.torboxApiKey
+    val apiKey = settings.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
     val tmdbKey = settings.tmdbApiKey
     val refreshKey = settings.torboxRefreshKey
     var items by remember { mutableStateOf<List<TorBoxClient.TorBoxItem>>(emptyList()) }
