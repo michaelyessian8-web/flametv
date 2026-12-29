@@ -73,11 +73,27 @@ fun TorBoxScreen(
                             }
                             if (expanded) {
                                 Spacer(Modifier.height(8.dp))
-                                item.files.forEach { f ->
+                                if (item.files.isNotEmpty()) {
+                                    item.files.forEach { f ->
+                                        Button(
+                                            onClick = {
+                                                val url = TorBoxClient.playbackUrl(apiKey, item.id, f.id)
+                                                onPlay(MediaItemEntity(url = url, fileName = f.name, title = item.name))
+                                            },
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(48.dp),
+                                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFF2A2A3A),
+                                                contentColor = Color(0xFF4CAF50)
+                                            )
+                                        ) {
+                                            Text("▶ ${f.name}", fontSize = 14.sp, maxLines = 1)
+                                        }
+                                    }
+                                } else {
                                     Button(
                                         onClick = {
-                                            val url = TorBoxClient.playbackUrl(apiKey, item.id, f.id)
-                                            onPlay(MediaItemEntity(url = url, fileName = f.name, title = item.name))
+                                            val url = TorBoxClient.playbackUrlZip(apiKey, item.id)
+                                            onPlay(MediaItemEntity(url = url, fileName = item.name, title = item.name))
                                         },
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(48.dp),
                                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(
@@ -85,7 +101,7 @@ fun TorBoxScreen(
                                             contentColor = Color(0xFF4CAF50)
                                         )
                                     ) {
-                                        Text("▶ ${f.name}", fontSize = 14.sp, maxLines = 1)
+                                        Text("▶ ${item.name} (zip)", fontSize = 14.sp, maxLines = 1)
                                     }
                                 }
                             }

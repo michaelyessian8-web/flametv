@@ -72,8 +72,16 @@ object TorBoxClient {
                     if (id < 0) continue
                     val name = o.optString("name", o.optString("title", "Unknown"))
                     val hash = o.optString("hash", "")
+                    // TorBox mylist: items have download_state which can be
+                    // "cached", "completed", etc. Files may be null until
+                    // download finishes, but cached items should have files.
+                    val downloadState = o.optString("download_state", "").lowercase()
                     val downloadPresent = o.optBoolean("download_present", false)
-                    if (!downloadPresent) continue
+                    val isCached = downloadState == "cached" || downloadPresent
+                    if (!isCached && downloadState != "completed" && downloadState != "uploading") {
+                        // Skip items that aren't ready yet
+                        if (downloadState.isNotBlank()) continue
+                    }
                     val filesArr = o.optJSONArray("files")
                     val files = mutableListOf<TorBoxFile>()
                     if (filesArr != null) {
@@ -91,9 +99,10 @@ object TorBoxClient {
                             ))
                         }
                     }
-                    if (files.isNotEmpty()) {
-                        out.add(TorBoxItem(id, name, hash, downloadPresent, files))
-                    }
+                    // Include ALL ready items even if files is null (cached items
+                    // may have no files listed). Show the torrent name so the
+                    // user can tap to stream it directly via zip_link.
+                    out.add(TorBoxItem(id, name, hash, downloadPresent || isCached, files))
                 }
                 out
             }
@@ -133,5 +142,10 @@ object TorBoxClient {
     /** Build a direct permalink playback URL (redirect=true). */
     fun playbackUrl(apiKey: String, torrentId: Int, fileId: Int): String {
         return "$BASE/v1/api/torrents/requestdl?token=$apiKey&torrent_id=$torrentId&file_id=$fileId&redirect=true"
+    }
+
+    /** Build a zip permalink for torrents with no file_id (redirect=true). */
+    fun playbackUrlZip(apiKey: String, torrentId: Int): String {
+        return "$BASE/v1/api/torrents/requestdl?token=$apiKey&torrent_id=$torrentId&zip_link=true&redirect=true"
     }
 }
