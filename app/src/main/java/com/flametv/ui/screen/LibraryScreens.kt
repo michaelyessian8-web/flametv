@@ -49,7 +49,8 @@ private fun PosterGrid(
     display: List<MediaItemEntity>,
     torboxItems: List<TorBoxClient.TorBoxItem> = emptyList(),
     topPadding: androidx.compose.ui.unit.Dp = 0.dp,
-    onOpenDetails: (MediaItemEntity) -> Unit
+    onOpenDetails: (MediaItemEntity) -> Unit,
+    onPlayCloud: (TorBoxClient.TorBoxItem) -> Unit = {}
 ) {
     val torboxNames = torboxItems.map { it.name.lowercase() }.toSet()
     val pagePad = pagePadding()
@@ -68,7 +69,12 @@ private fun PosterGrid(
                         val torboxAvailable = torboxNames.any { tbName ->
                             item.title.lowercase() in tbName || tbName.take(25) in item.title.lowercase()
                         }
-                        PosterCard(item = item, width = cellWidth, torboxAvailable = torboxAvailable, onClick = { onOpenDetails(item) })
+                        PosterCard(item = item, width = cellWidth, torboxAvailable = torboxAvailable, onClick = {
+                            if (item.id < 0) {
+                                val tb = torboxItems.firstOrNull { -it.id == item.id }
+                                if (tb != null) onPlayCloud(tb) else onOpenDetails(item)
+                            } else onOpenDetails(item)
+                        })
                     }
                 }
             }
@@ -83,7 +89,8 @@ fun LibraryScreen(
     items: List<MediaItemEntity>,
     isShows: Boolean,
     torboxItems: List<TorBoxClient.TorBoxItem> = emptyList(),
-    onOpenDetails: (MediaItemEntity) -> Unit
+    onOpenDetails: (MediaItemEntity) -> Unit,
+    onPlayCloud: (TorBoxClient.TorBoxItem) -> Unit = {}
 ) {
     // Merge TorBox cloud titles into the library display so there's no
     // separate tab. Convert cloud items to MediaItemEntity (negative ids
@@ -117,7 +124,7 @@ fun LibraryScreen(
                 )
             }
         } else {
-            PosterGrid(display = display, torboxItems = torboxItems, onOpenDetails = onOpenDetails)
+            PosterGrid(display = display, torboxItems = torboxItems, onOpenDetails = onOpenDetails, onPlayCloud = onPlayCloud)
         }
     }
 }
@@ -166,7 +173,7 @@ fun SearchScreen(
                 Text("No matches. Try another title.", color = TextSecondary, fontSize = 17.sp)
             }
         } else {
-            PosterGrid(display = display, torboxItems = torboxItems, topPadding = 24.dp, onOpenDetails = onOpenDetails)
+            PosterGrid(display = display, torboxItems = torboxItems, topPadding = 24.dp, onOpenDetails = onOpenDetails, onPlayCloud = {})
         }
     }
 }

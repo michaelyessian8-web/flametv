@@ -299,7 +299,11 @@ private fun FlameTvApp() {
                     }
                     libraryItems + extra
                 }
-                LibraryScreen("Library", merged, isShows = false, onOpenDetails = ::openDetails)
+                LibraryScreen("Library", merged, isShows = false, onOpenDetails = ::openDetails, onPlayCloud = { tb ->
+                val url = if (tb.files.isNotEmpty()) com.flametv.data.network.TorBoxClient.playbackUrl(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id, tb.files.first().id) else com.flametv.data.network.TorBoxClient.playbackUrlZip(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id)
+                viewModel.setTorboxPlayback(com.flametv.data.database.MediaItemEntity(url = url, fileName = tb.name, title = tb.name))
+                navController.navigate("player/0") { launchSingleTop = true }
+            })
             }
             composable("movies") {
                 val allItems by viewModel.allItems.collectAsState()
@@ -325,7 +329,11 @@ private fun FlameTvApp() {
                         }
                     libraryMovies + discoverMovies
                 }
-                LibraryScreen("Movies", merged, isShows = false, onOpenDetails = ::openDetails)
+                LibraryScreen("Movies", merged, isShows = false, onOpenDetails = ::openDetails, onPlayCloud = { tb ->
+                val url = if (tb.files.isNotEmpty()) com.flametv.data.network.TorBoxClient.playbackUrl(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id, tb.files.first().id) else com.flametv.data.network.TorBoxClient.playbackUrlZip(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id)
+                viewModel.setTorboxPlayback(com.flametv.data.database.MediaItemEntity(url = url, fileName = tb.name, title = tb.name))
+                navController.navigate("player/0") { launchSingleTop = true }
+            })
             }
             composable("tv") {
                 val allItems by viewModel.allItems.collectAsState()
@@ -351,7 +359,11 @@ private fun FlameTvApp() {
                         }
                     libraryShows + discoverShows
                 }
-                LibraryScreen("TV Shows", merged, isShows = true, onOpenDetails = ::openDetails)
+                LibraryScreen("TV Shows", merged, isShows = true, onOpenDetails = ::openDetails, onPlayCloud = { tb ->
+                val url = if (tb.files.isNotEmpty()) com.flametv.data.network.TorBoxClient.playbackUrl(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id, tb.files.first().id) else com.flametv.data.network.TorBoxClient.playbackUrlZip(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id)
+                viewModel.setTorboxPlayback(com.flametv.data.database.MediaItemEntity(url = url, fileName = tb.name, title = tb.name))
+                navController.navigate("player/0") { launchSingleTop = true }
+            })
             }
             composable("sync") {
                 // Manual Sync trigger: rediscover the host and re-sync the
@@ -404,7 +416,7 @@ private fun FlameTvApp() {
                 arguments = listOf(navArgument("itemId") { type = NavType.IntType })
             ) { entry ->
                 val id = entry.arguments?.getInt("itemId") ?: 0
-                DetailsScreen(viewModel = viewModel, startItemId = id, onPlay = { item, restart -> play(item, restart) })
+                DetailsScreen(viewModel = viewModel, startItemId = id, onPlay = { item, restart -> play(item, restart) }, onBack = { navController.popBackStack() })
             }
             composable(
                 route = "player/{itemId}?restart={restart}",

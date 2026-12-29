@@ -61,13 +61,18 @@ fun DetailsScreen(
     viewModel: LibraryViewModel,
     startItemId: Int,
     /** (item, startFromBeginning) - false resumes an in-progress item at its last position. */
-    onPlay: (MediaItemEntity, Boolean) -> Unit
+    onPlay: (MediaItemEntity, Boolean) -> Unit,
+    onBack: () -> Unit = {}
 ) {
     val all by viewModel.allItems.collectAsState()
     val start = all.firstOrNull { it.id == startItemId }
     if (start == null) {
         Box(Modifier.fillMaxSize().background(BackgroundBlack), contentAlignment = Alignment.Center) {
-            Text("Loading…", color = Color.White, fontSize = 18.sp)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Title not found.", color = Color.White, fontSize = 18.sp)
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = onBack) { Text("Back") }
+            }
         }
         return
     }
