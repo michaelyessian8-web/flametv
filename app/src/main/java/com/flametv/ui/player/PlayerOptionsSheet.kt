@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flametv.data.repository.PlayerSettings
 import com.flametv.ui.tvActivate
+import com.flametv.ui.tvFocusBorder
 
 private val PanelBg = Color(0xF216161C)
 private val ChipBg = Color(0xFF2A2A34)
@@ -379,6 +380,6 @@ private fun OptionChip(
             containerColor = if (selected) ChipSelected else ChipBg,
             contentColor = Color.White
         ),
-        modifier = Modifier.tvActivate(onClick)
+        modifier = Modifier.tvFocusBorder(width = 3.dp, shape = RoundedCornerShape(20.dp)).tvActivate(onClick)
     ) { Text(label, fontSize = 13.sp, maxLines = 1) }
 }

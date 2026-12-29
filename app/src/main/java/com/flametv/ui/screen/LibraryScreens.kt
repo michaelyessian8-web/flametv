@@ -1,6 +1,7 @@
 package com.flametv.ui.screen
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -36,12 +38,14 @@ import com.flametv.data.database.MediaItemEntity
 import com.flametv.data.network.TorBoxClient
 import com.flametv.ui.LibraryViewModel
 import com.flametv.ui.component.PosterCard
+import com.flametv.ui.component.TvFocusCard
 import com.flametv.ui.groupedShows
 import com.flametv.ui.distinctMovies
 import com.flametv.ui.pagePadding
 import com.flametv.ui.theme.BackgroundBlack
 import com.flametv.ui.theme.TextSecondary
 import com.flametv.ui.tvClickable
+import com.flametv.ui.tvFocusBorder
 
 private val episodeMarker = Regex("""S\d{1,2}E\d{1,2}""", RegexOption.IGNORE_CASE)
 private val episodeNumber = Regex("""S(\d{1,2})E(\d{1,2})""", RegexOption.IGNORE_CASE)
@@ -221,6 +225,7 @@ fun CloudShowScreen(
     showTitle: String,
     episodes: List<TorBoxClient.TorBoxItem>,
     posterUrl: String,
+    nowPlayingFileName: String = "",
     onPlayCloud: (TorBoxClient.TorBoxItem) -> Unit,
     onBack: () -> Unit
 ) {
@@ -232,6 +237,16 @@ fun CloudShowScreen(
                 (m?.groupValues?.get(2)?.toIntOrNull() ?: 999)
         })
     }
+    fun episodeLabel(ep: TorBoxClient.TorBoxItem): String =
+        ep.name.substringAfterLast('/').substringBeforeLast('.')
+            .replace(episodeNumber, "")
+            .replace(Regex("""[._]+"""), " ")
+            .trim(' ', '-', '.', '_')
+    fun episodeBadge(ep: TorBoxClient.TorBoxItem): String {
+        val m = episodeNumber.find(ep.name)
+        return if (m != null) "S%02dE%02d".format(m.groupValues[1].toInt(), m.groupValues[2].toInt()) else "▶"
+    }
+    val playingEpisode = sorted.firstOrNull { it.name == nowPlayingFileName }
     LazyColumn(
         Modifier.fillMaxSize().background(BackgroundBlack),
         contentPadding = PaddingValues(start = pagePad, end = pagePad, top = 24.dp, bottom = 48.dp)
@@ -244,7 +259,7 @@ fun CloudShowScreen(
             ) {
                 Text(
                     "← Back", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.tvClickable(onBack).padding(8.dp)
+                    modifier = Modifier.tvFocusBorder().tvClickable(onBack).padding(8.dp)
                 )
                 if (posterUrl.isNotBlank()) {
                     AsyncImage(
@@ -256,31 +271,50 @@ fun CloudShowScreen(
                 Column(Modifier.weight(1f)) {
                     Text(showTitle, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "${sorted.size} cloud episode${if (sorted.size == 1) "" else "s"}",
+                        "${sorted.size} cloud episode${if (sorted.size == 1) "" else "s"}  ·  White border = selected",
                         color = TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)
                     )
+                    if (playingEpisode != null) {
+                        Text(
+                            "NOW PLAYING: ${episodeBadge(playingEpisode)} ${episodeLabel(playingEpisode)}",
+                            color = Color(0xFFFF5252), fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
                 }
             }
         }
-        items(sorted, key = { it.cardId }) { ep ->
-            val m = episodeNumber.find(ep.name)
-            val badge = if (m != null) "S%02dE%02d".format(m.groupValues[1].toInt(), m.groupValues[2].toInt()) else "▶"
-            val epLabel = ep.name.substringAfterLast('/').substringBeforeLast('.')
-                .replace(episodeNumber, "")
-                .replace(Regex("""[._]+"""), " ")
-                .trim(' ', '-', '.', '_')
-            Row(
-                Modifier.fillMaxWidth().tvClickable { onPlayCloud(ep) }
-                    .background(Color(0xFF1C1C22), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(badge, color = Color(0xFFFF5252), fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(76.dp))
-                Text(epLabel, color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                Text("▶", color = TextSecondary, fontSize = 16.sp)
+        items(sorted, key = { "${it.cardId}-${it.id}" }) { ep ->
+            val badge = episodeBadge(ep)
+            val epLabel = episodeLabel(ep)
+            val playing = playingEpisode?.name == ep.name
+            TvFocusCard(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                onClick = { onPlayCloud(ep) }
+            ) { focused ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(if (playing) Color(0xFF3A1C1C) else Color(0xFF1C1C22))
+                        // Persistent thick white border marks the episode that is
+                        // playing; TvFocusCard adds the same border on D-pad focus.
+                        .border(
+                            width = if (playing || focused) 4.dp else 0.dp,
+                            color = Color.White,
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(badge, color = if (playing) Color(0xFFFF5252) else Color(0xFFE50914),
+                        fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(76.dp))
+                    Text(epLabel, color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    Text(
+                        if (playing) "▶ PLAYING" else "▶",
+                        color = if (playing) Color(0xFFFF5252) else TextSecondary,
+                        fontSize = 14.sp, fontWeight = FontWeight.Bold
+                    )
+                }
             }
-            androidx.compose.foundation.layout.Spacer(Modifier.height(10.dp))
         }
     }
 }

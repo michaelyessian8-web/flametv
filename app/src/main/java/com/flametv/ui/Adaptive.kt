@@ -1,14 +1,24 @@
 package com.flametv.ui
 
 import android.content.res.Configuration
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
@@ -71,3 +81,21 @@ fun Modifier.tvActivate(onClick: () -> Unit): Modifier =
             else -> false
         }
     }
+
+/**
+ * Thick white border around whichever item the TV cursor (D-pad focus) is on.
+ * Apply before [tvClickable] / [tvActivate] so the focused item is unmistakable
+ * in poster grids, episode pickers and player option chips.
+ */
+@Composable
+fun Modifier.tvFocusBorder(
+    width: Dp = 4.dp,
+    shape: Shape = RoundedCornerShape(8.dp),
+    highlighted: Boolean = false
+): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    val visible = focused || highlighted
+    return this
+        .onFocusChanged { focused = it.isFocused }
+        .border(if (visible) width else 0.dp, if (visible) Color.White else Color.Transparent, shape)
+}

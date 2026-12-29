@@ -70,12 +70,14 @@ fun TvFocusCard(
                 val s = if (focused) 1.08f else 1f
                 scaleX = s; scaleY = s
             }
+            .background(SurfaceDark)
+            // Border must come AFTER background: an opaque background drawn
+            // later paints over the border and hides the white focus outline.
             .border(
-                width = if (focused) 3.dp else 0.dp,
+                width = if (focused) 4.dp else 0.dp,
                 color = if (focused) Color.White else Color.Transparent,
                 shape = RoundedCornerShape(8.dp)
             )
-            .background(SurfaceDark)
             .tvClickable { onClick() },
         contentAlignment = Alignment.Center
     ) { content(focused) }

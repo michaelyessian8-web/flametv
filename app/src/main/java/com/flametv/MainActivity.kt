@@ -212,10 +212,12 @@ private fun FlameTvApp() {
         } else {
             TorBoxClient.playbackUrlZip(key, tb.id)
         }
+        val epTag = Regex("""S\d{1,2}E\d{1,2}""", RegexOption.IGNORE_CASE).find(tb.name)?.value
+        val cloudTitle = tb.displayTitle.ifBlank { tb.name }
         viewModel.setTorboxPlayback(MediaItemEntity(
             url = url,
             fileName = tb.name,
-            title = tb.displayTitle.ifBlank { tb.name }
+            title = if (epTag != null) "$cloudTitle · $epTag" else cloudTitle
         ))
         navController.navigate("player/0") { launchSingleTop = true }
     }
@@ -237,6 +239,7 @@ private fun FlameTvApp() {
     val torboxAuthorized = settings.torboxApiKey.isNotBlank() || com.flametv.BuildConfig.TORBOX_API_KEY.isNotBlank()
     LaunchedEffect(settings.torboxApiKey) { viewModel.loadTorboxItems() }
     val torboxItems by viewModel.torboxItems.collectAsState()
+    val torboxPlaybackItem by viewModel.torboxPlaybackItem.collectAsState()
     val isTelevision = remember(appContext) { DeviceRole.isTelevision(appContext) }
     val destinations = remember(isTelevision, torboxAuthorized) { railDestinationsFor(isTelevision, torboxAuthorized) }
     val onSelectDest: (String) -> Unit = { dest ->
@@ -386,6 +389,7 @@ private fun FlameTvApp() {
                     showTitle = show,
                     episodes = eps,
                     posterUrl = eps.firstOrNull()?.posterPath?.let { "https://image.tmdb.org/t/p/w500$it" } ?: "",
+                    nowPlayingFileName = torboxPlaybackItem?.fileName.orEmpty(),
                     onPlayCloud = { tb -> playCloud(tb) },
                     onBack = { navController.popBackStack() }
                 )
@@ -627,7 +631,7 @@ private fun RailItem(glyph: String, label: String, selected: Boolean, onClick: (
         Modifier.padding(vertical = if (compact) 3.dp else 6.dp).width(if (compact) 86.dp else 92.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) SurfaceDark else if (focused) Color(0xFF1F1F21) else Color.Transparent)
-            .border(3.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
+            .border(4.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
             .onFocusChanged { focused = it.isFocused }
             .tvClickable { onClick() }
             .padding(vertical = if (compact) 7.dp else 12.dp),
