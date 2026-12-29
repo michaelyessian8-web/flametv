@@ -297,7 +297,7 @@ private fun FlameTvApp() {
                             )
                         }
                     }
-                    libraryItems + extra
+                    libraryItems
                 }
                 LibraryScreen("Library", merged, isShows = false, onOpenDetails = ::openDetails, onPlayCloud = { tb ->
                 val url = if (tb.files.isNotEmpty()) com.flametv.data.network.TorBoxClient.playbackUrl(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id, tb.files.first().id) else com.flametv.data.network.TorBoxClient.playbackUrlZip(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id)
@@ -327,7 +327,7 @@ private fun FlameTvApp() {
                                 )
                             }
                         }
-                    libraryMovies + discoverMovies
+                    libraryMovies
                 }
                 LibraryScreen("Movies", merged, isShows = false, onOpenDetails = ::openDetails, onPlayCloud = { tb ->
                 val url = if (tb.files.isNotEmpty()) com.flametv.data.network.TorBoxClient.playbackUrl(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id, tb.files.first().id) else com.flametv.data.network.TorBoxClient.playbackUrlZip(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id)
@@ -357,7 +357,7 @@ private fun FlameTvApp() {
                                 )
                             }
                         }
-                    libraryShows + discoverShows
+                    libraryShows
                 }
                 LibraryScreen("TV Shows", merged, isShows = true, onOpenDetails = ::openDetails, onPlayCloud = { tb ->
                 val url = if (tb.files.isNotEmpty()) com.flametv.data.network.TorBoxClient.playbackUrl(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id, tb.files.first().id) else com.flametv.data.network.TorBoxClient.playbackUrlZip(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id)
