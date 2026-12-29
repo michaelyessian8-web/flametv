@@ -192,28 +192,6 @@ private fun FlameTvApp() {
         DirectLink.autoStart(serverContext, hostEnabled)
         viewModel.autoSetupAndSync()
         viewModel.refreshAIStatus()
-        // TV remote bridge: polls the FlameServer host for remote-control
-        // commands pushed from the phone app. TV-only; starts once the
-        // server URL is known so the phone can control this TV over the
-        // FlameServer :8000 link (hotspot, LAN, or Wi-Fi Direct).
-        val config = LocalConfiguration.current
-        val isTelevision =
-            (config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
-        val settingsState by viewModel.settings.collectAsState()
-        val remoteBridge = remember(serverContext, settingsState.serverUrl) {
-            RemoteBridge(
-                context = serverContext,
-                activity = this@MainActivity,
-                viewModel = viewModel,
-                serverBase = settingsState.serverUrl.trimEnd('/').let { if (it.isEmpty()) "" else it }
-            )
-        }
-        LaunchedEffect(settingsState.serverUrl, isTelevision) {
-            remoteBridge.stop()
-            if (isTelevision && settingsState.serverUrl.isNotBlank()) {
-                remoteBridge.start()
-            }
-        }
         // Library auto-refresh: newly finished downloads appear within a
         // minute without reopening the app or visiting Server Setup.
         while (true) {
@@ -262,6 +240,24 @@ private fun FlameTvApp() {
     val appContext = LocalContext.current
     val settings by viewModel.settings.collectAsState()
     val torboxAuthorized = settings.torboxApiKey.isNotBlank() || com.flametv.BuildConfig.TORBOX_API_KEY.isNotBlank()
+    // TV remote bridge: polls the FlameServer host for remote-control
+    // commands pushed from the phone app. TV-only; starts once the
+    // server URL is known so the phone can control this TV over the
+    // FlameServer :8000 link (hotspot, LAN, or Wi-Fi Direct).
+    val remoteBridge = remember(appContext, settings.serverUrl) {
+        RemoteBridge(
+            context = appContext,
+            activity = this@MainActivity,
+            viewModel = viewModel,
+            serverBase = settings.serverUrl.trimEnd('/').let { if (it.isEmpty()) "" else it }
+        )
+    }
+    LaunchedEffect(settings.serverUrl, isTv) {
+        remoteBridge.stop()
+        if (isTv && settings.serverUrl.isNotBlank()) {
+            remoteBridge.start()
+        }
+    }
     LaunchedEffect(settings.torboxApiKey) { viewModel.loadTorboxItems() }
     val torboxItems by viewModel.torboxItems.collectAsState()
     val torboxPlaybackItem by viewModel.torboxPlaybackItem.collectAsState()

@@ -23,13 +23,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flametv.ui.LibraryViewModel
-import com.flametv.server.DirectLink
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.net.HttpURLConnection
+import java.net.URL
 
 private val RemoteBg = Color(0xFF121212)
 private val RemoteBtn = Color(0xFF2A2A2A)
@@ -41,6 +39,35 @@ fun RemoteScreen(viewModel: LibraryViewModel) {
     val settings by viewModel.settings.collectAsState()
     val serverBase = settings.serverUrl.trimEnd('/')
     var status by remember { mutableStateOf("") }
+
+    fun sendCmd(op: String) {
+        status = "Sending $op…"
+        Handler(Looper.getMainLooper()).postDelayed({ status = "" }, 1200)
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                if (serverBase.isBlank()) {
+                    status = "No server URL set"
+                    return@launch
+                }
+                val url = "$serverBase/api/remote/send"
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.connectTimeout = 4000
+                conn.readTimeout = 6000
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                val body = """{"cmd":"ctl","op":"$op"}"""
+                conn.outputStream.write(body.toByteArray())
+                val code = conn.responseCode
+                conn.inputStream?.use { it.bufferedReader().readText() }
+                conn.disconnect()
+                if (code == 200) status = "$op → TV"
+                else status = "Failed ($code)"
+            } catch (e: Exception) {
+                status = "Error: ${e.message}"
+            }
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().background(RemoteBg).padding(16.dp),
@@ -83,35 +110,6 @@ fun RemoteScreen(viewModel: LibraryViewModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RemoteButton("⏪ -30s", "seekback") { sendCmd("seekback") }
             RemoteButton("⏩ +30s", "seekfwd") { sendCmd("seekfwd") }
-        }
-    }
-
-    private fun sendCmd(op: String) {
-        status = "Sending $op…"
-        new Handler(Looper.getMainLooper()).postDelayed({ status = "" }, 1200)
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                if (serverBase.isBlank()) {
-                    status = "No server URL set"
-                    return@launch
-                }
-                val url = "$serverBase/api/remote/send"
-                val conn = URL(url).openConnection() as HttpURLConnection
-                conn.connectTimeout = 4000
-                conn.readTimeout = 6000
-                conn.requestMethod = "POST"
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                val body = """{"cmd":"ctl","op":"$op"}"""
-                conn.outputStream.write(body.toByteArray())
-                val code = conn.responseCode
-                conn.inputStream?.use { it.bufferedReader().readText() }
-                conn.disconnect()
-                if (code == 200) status = "$op → TV"
-                else status = "Failed ($code)"
-            } catch (e: Exception) {
-                status = "Error: ${e.message}"
-            }
         }
     }
 }

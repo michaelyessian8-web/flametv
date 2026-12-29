@@ -2,21 +2,20 @@ package com.flametv.player
 
 import android.app.Activity
 import android.content.Context
-import android.view.KeyEvent
 import android.util.Log
+import android.view.KeyEvent
 import com.flametv.ui.LibraryViewModel
-import com.flametv.ui.player.PlayerOptionsSheet
+import com.flametv.ui.LibraryViewModel.RemoteCtl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import kotlin.concurrent.interval
-import kotlin.concurrent.scheduleAtFixedRate
 
 /**
  * TV-side remote-control bridge.
@@ -65,7 +64,7 @@ class RemoteBridge(
                     Log.d(TAG, "poll error: ${e.message}")
                 }
                 // poll() long-waits ~25s; brief sleep avoids a tight loop on error.
-                kotlin.coroutines.delay(500)
+                delay(500)
             }
         }
     }
@@ -116,12 +115,8 @@ class RemoteBridge(
             "ctl" -> when (c.op) {
                 "up", "down", "left", "right", "ok", "back", "home", "menu" ->
                     injectKey(c.op)
-                "play", "pause" -> viewModel.remoteCtl.value?.let { _ ->
-                    viewModel.remoteCtl.value = RemoteCtl(c.op)
-                } ?: run { viewModel.remoteCtl.value = RemoteCtl(c.op) }
-                "volup", "voldown" -> viewModel.remoteCtl.value = RemoteCtl(c.op)
-                "seek" -> viewModel.remoteCtl.value = RemoteCtl("seek", c.ms)
-                "stop" -> viewModel.remoteCtl.value = RemoteCtl("stop")
+                "play", "pause", "volup", "voldown", "seek", "stop" ->
+                    viewModel.remoteCtl.value = RemoteCtl(c.op, if (c.op == "seek") c.ms else 0L)
                 else -> Log.d(TAG, "unknown ctl op: ${c.op}")
             }
             "cast" -> {
@@ -153,8 +148,7 @@ class RemoteBridge(
 
     /** Send a command from this device to the host (phone side). */
     fun send(cmd: String, op: String? = null, ms: Long? = null) {
-        val scope = CoroutineScope(Dispatchers.IO)
-        scope.launch {
+        CoroutineScope(Dispatchers.IO).launch {
             try {
                 val url = "$serverBase/api/remote/send"
                 val conn = URL(url).openConnection() as HttpURLConnection
@@ -165,15 +159,13 @@ class RemoteBridge(
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 val body = buildString {
                     append("""{"cmd":"$cmd"""")
-                    if (op.isNotNull()) append(",").append("""op="${op}"""")
-                    if (ms != null) append(",").append("""ms=${ms}""")
+                    if (op != null) append(",").append("""op="$op"""")
+                    if (ms != null) append(",").append("""ms=$ms""")
                     append("}")
                 }
                 conn.outputStream.write(body.toByteArray())
-                val code = conn.responseCode
                 conn.inputStream?.use { it.bufferedReader().readText() }
                 conn.disconnect()
-                if (code != 200) Log.d(TAG, "send failed: $code")
             } catch (e: Exception) {
                 Log.d(TAG, "send error: ${e.message}")
             }
