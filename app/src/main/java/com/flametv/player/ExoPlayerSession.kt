@@ -19,8 +19,8 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.audio.DefaultAudioProcessorChain
 import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioProcessorChain
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
@@ -197,8 +197,7 @@ class ExoPlayerSession(
                 override fun buildAudioSink(
                     ctx: Context,
                     enableFloatOutput: Boolean,
-                    enableAudioTrackPlaybackParams: Boolean,
-                    enableOffload: Boolean
+                    enableAudioTrackPlaybackParams: Boolean
                 ): AudioSink = DefaultAudioSink.Builder(ctx)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)

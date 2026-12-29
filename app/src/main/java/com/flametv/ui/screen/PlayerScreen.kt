@@ -427,7 +427,7 @@ fun PlayerScreen(
     var externalPlayersAvailable by remember(item.id) { mutableStateOf(emptyList<ExternalVideoPlayer>()) }
 
     /** The session currently active (ExoPlayer preferred, else VLC). */
-    val activeSession: Any? = exoSession ?: vlcSession
+    val activeSession: com.flametv.player.PlayerController? = exoSession ?: vlcSession
 
     /** Human-readable label for the active player backend (shown prominently). */
     val playerBackend: String = when {

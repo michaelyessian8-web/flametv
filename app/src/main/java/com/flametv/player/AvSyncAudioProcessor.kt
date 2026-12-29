@@ -1,7 +1,8 @@
 package com.flametv.player
 
 import androidx.media3.common.C
-import androidx.media3.exoplayer.audio.AudioProcessor
+import androidx.media3.common.audio.AudioFormat
+import androidx.media3.common.audio.AudioProcessor
 import java.nio.ByteBuffer
 
 /**
@@ -14,43 +15,32 @@ import java.nio.ByteBuffer
  */
 class AvSyncAudioProcessor(private val offsetMs: Long) : AudioProcessor {
     @Volatile
-    private var sampleRateHz = 0
-    @Volatile
-    private var channelCount = 0
-    @Volatile
-    private var encoding = C.ENCODING_INVALID
-    private var frameSizeBytes = 0
+    private var format = AudioFormat.AUDIO_FORMAT_DEFAULT
     private var pending = ByteArray(0)
+    private var dropBytes = 0
 
     private fun bytesForOffset(): Int {
-        if (frameSizeBytes <= 0 || sampleRateHz <= 0) return 0
-        val frames = (kotlin.math.abs(offsetMs) * sampleRateHz / 1000L).coerceAtMost(5000L * sampleRateHz / 1000L)
-        return (frames * frameSizeBytes).toInt().coerceAtMost(MAX_PENDING_BYTES)
+        val rate = format.sampleRateHz
+        val frameSize = format.bytesPerFrame
+        if (rate <= 0 || frameSize <= 0) return 0
+        val frames = (kotlin.math.abs(offsetMs) * rate / 1000L)
+            .coerceAtMost(5000L * rate / 1000L)
+        return (frames * frameSize).toInt().coerceAtMost(MAX_PENDING_BYTES)
     }
 
-    override fun configure(
-        inputSampleRateHz: Int,
-        inputChannelCount: Int,
-        audioEncoding: Int
-    ) {
-        sampleRateHz = inputSampleRateHz
-        channelCount = inputChannelCount
-        encoding = audioEncoding
-        val bytesPerSample = when (audioEncoding) {
-            C.ENCODING_PCM_16BIT -> 2
-            C.ENCODING_PCM_24BIT -> 3
-            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 4
-            else -> 0
+    override fun configure(inputAudioFormat: AudioFormat): AudioFormat {
+        format = inputAudioFormat
+        val supported = when (inputAudioFormat.encoding) {
+            C.ENCODING_PCM_16BIT, C.ENCODING_PCM_24BIT,
+            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> true
+            else -> false
         }
-        frameSizeBytes = bytesPerSample * inputChannelCount
+        if (!supported) throw UnhandledAudioFormatException(inputAudioFormat)
         reset()
+        return inputAudioFormat
     }
 
-    override fun isActive(): Boolean = offsetMs != 0L && frameSizeBytes > 0
-
-    override fun getOutputSampleRateHz(): Int = sampleRateHz
-    override fun getOutputChannelCount(): Int = channelCount
-    override fun getOutputEncoding(): Int = encoding
+    override fun isActive(): Boolean = offsetMs != 0L && format.bytesPerFrame > 0
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!isActive() || !inputBuffer.hasRemaining()) {
@@ -85,8 +75,6 @@ class AvSyncAudioProcessor(private val offsetMs: Long) : AudioProcessor {
         pending = if (offsetMs > 0L && bytes > 0) ByteArray(bytes) else ByteArray(0)
         dropBytes = if (offsetMs < 0L) bytes else 0
     }
-
-    private var dropBytes = 0
 
     companion object {
         private const val MAX_PENDING_BYTES = 12 * 1024 * 1024
