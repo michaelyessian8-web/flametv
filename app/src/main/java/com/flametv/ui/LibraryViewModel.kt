@@ -2821,6 +2821,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val _remoteCtl = MutableStateFlow<RemoteCtl?>(null)
     val remoteCtl: StateFlow<RemoteCtl?> = _remoteCtl
 
+    /** Phone/remote bridge sends a control op to the active player. */
+    fun sendRemoteCtl(op: String, ms: Long = 0L) {
+        _remoteCtl.value = RemoteCtl(op, ms)
+    }
+
     private fun startForceUpdateListener(app: Context) {
         // Idempotent: only one listener at a time
         udpUpdateListenerThread?.interrupt()

@@ -5,7 +5,6 @@ import android.content.Context
 import android.util.Log
 import android.view.KeyEvent
 import com.flametv.ui.LibraryViewModel
-import com.flametv.ui.LibraryViewModel.RemoteCtl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -84,7 +83,7 @@ class RemoteBridge(
         val code = conn.responseCode
         if (code != 200) {
             conn.disconnect()
-            return@withContext emptyList() to since
+            return@withContext Pair(emptyList<RemoteCommand>(), since)
         }
         val body = conn.inputStream.bufferedReader().readText()
         conn.disconnect()
@@ -104,9 +103,9 @@ class RemoteBridge(
                     ))
                 }
             }
-            cmds to seq
+            Pair(cmds, seq)
         } catch (e: Exception) {
-            emptyList() to since
+            Pair(emptyList<RemoteCommand>(), since)
         }
     }
 
@@ -116,7 +115,7 @@ class RemoteBridge(
                 "up", "down", "left", "right", "ok", "back", "home", "menu" ->
                     injectKey(c.op)
                 "play", "pause", "volup", "voldown", "seek", "stop" ->
-                    viewModel.remoteCtl.value = RemoteCtl(c.op, if (c.op == "seek") c.ms else 0L)
+                    viewModel.sendRemoteCtl(c.op, if (c.op == "seek") c.ms else 0L)
                 else -> Log.d(TAG, "unknown ctl op: ${c.op}")
             }
             "cast" -> {

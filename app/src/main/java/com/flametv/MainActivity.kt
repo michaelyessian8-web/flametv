@@ -247,7 +247,7 @@ private fun FlameTvApp() {
     val remoteBridge = remember(appContext, settings.serverUrl) {
         RemoteBridge(
             context = appContext,
-            activity = this@MainActivity,
+            activity = this,
             viewModel = viewModel,
             serverBase = settings.serverUrl.trimEnd('/').let { if (it.isEmpty()) "" else it }
         )
