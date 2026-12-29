@@ -692,8 +692,7 @@ fun PlayerScreen(
                     else null,
                     subtitles = if (streamSubtitles.isNotEmpty())
                     streamSubtitles else null,
-                    prebufferSec = playerSettings.prebufferSec,
-                    audioDelayMs = playerSettings.audioDelayMs
+                    prebufferSec = playerSettings.prebufferSec
                 )
                 if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
                 s.play()
@@ -775,8 +774,7 @@ fun PlayerScreen(
                 if (streamHeaders.isNotEmpty()) streamHeaders else null,
                 subtitles = subtitleTracks,
                 mimeType = streamMime,
-                prebufferSec = playerSettings.prebufferSec,
-                audioDelayMs = playerSettings.audioDelayMs
+                prebufferSec = playerSettings.prebufferSec
             )
             if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
             s.play()
@@ -835,8 +833,7 @@ fun PlayerScreen(
                     tenBit = tenBit,
                     headers = if (streamHeaders.isNotEmpty()) streamHeaders else null,
                     subtitles = subtitleTracks,
-                    prebufferSec = playerSettings.prebufferSec,
-                    audioDelayMs = playerSettings.audioDelayMs
+                    prebufferSec = playerSettings.prebufferSec
                 )
                 if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
                 s.play()
