@@ -1120,7 +1120,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                             conn.requestMethod = "GET"
                             val body = conn.inputStream.bufferedReader().readText()
                             conn.disconnect()
-                            Regex("\"version\"[^\"]*\"([^\"]*)\").find(body)?.groupValues?.get(1).orEmpty()
+                            runCatching {
+                                val m = Regex("\"version\":\"([^\"]*)\"").find(body)
+                                m?.groupValues?.get(1).orEmpty()
+                            }.getOrElse("")
                         }
                         if (version.isNotBlank() && version != lastVersion) {
                             lastVersion = version
