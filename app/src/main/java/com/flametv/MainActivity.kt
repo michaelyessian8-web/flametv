@@ -245,10 +245,11 @@ private fun FlameTvApp() {
     // commands pushed from the phone app. TV-only; starts once the
     // server URL is known so the phone can control this TV over the
     // FlameServer :8000 link (hotspot, LAN, or Wi-Fi Direct).
-    val remoteBridge = remember(appContext, settings.serverUrl) {
+    val activity = LocalContext.current as? Activity
+    val remoteBridge = remember(appContext, settings.serverUrl, activity) {
         RemoteBridge(
             context = appContext,
-            activity = LocalContext.current as? Activity,
+            activity = activity,
             viewModel = viewModel,
             serverBase = settings.serverUrl.trimEnd('/').let { if (it.isEmpty()) "" else it }
         )
