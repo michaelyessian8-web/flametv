@@ -110,6 +110,41 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private var torboxEnrichJob: Job? = null
 
+    private val _avSyncStatus = MutableStateFlow("")
+    val avSyncStatus: StateFlow<String> = _avSyncStatus
+
+    /** Ask the host's AI + ffprobe for an A/V sync offset, then store it in
+     *  PlayerSettings so both ExoPlayer and VLC apply it on the next prepare.
+     *  Runs off the main thread and never blocks playback startup. */
+    fun applyAiAvSync(name: String, url: String) {
+        if (name.isBlank() && url.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val base = preferences.settings.first().serverUrl.trimEnd('/')
+            if (base.isBlank()) return@launch
+            try {
+                val qName = java.net.URLEncoder.encode(name, "UTF-8")
+                val qUrl = java.net.URLEncoder.encode(url, "UTF-8")
+                val conn = java.net.URL("$base/api/ai/sync?name=$qName&url=$qUrl").openConnection()
+                    as java.net.HttpURLConnection
+                conn.connectTimeout = 3000
+                conn.readTimeout = 9000
+                val body = conn.inputStream.bufferedReader().readText()
+                conn.disconnect()
+                val json = JSONObject(body)
+                val offset = json.optLong("offset_ms", 0L).coerceIn(-5000L, 5000L)
+                val source = json.optString("source", "none")
+                if (offset != 0L) {
+                    playerPreferences.update { s -> s.copy(audioDelayMs = offset) }
+                    _avSyncStatus.value = "AI A/V sync ($source): ${if (offset > 0) "+" else ""}$offset ms"
+                } else {
+                    _avSyncStatus.value = ""
+                }
+            } catch (e: Exception) {
+                _avSyncStatus.value = ""
+            }
+        }
+    }
+
     private fun cleanAiTitle(base: String, name: String): String {
         if (base.isBlank()) return ""
         val encoded = java.net.URLEncoder.encode(name, "UTF-8")

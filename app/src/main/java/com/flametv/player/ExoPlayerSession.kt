@@ -17,7 +17,11 @@ import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioProcessorChain
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
 /**
@@ -54,6 +58,9 @@ class ExoPlayerSession(
 
 
     private var exoPlayer: ExoPlayer? = null
+
+    override val bufferedAheadMs: Long
+        get() = exoPlayer?.let { (it.bufferedPosition - it.currentPosition).coerceAtLeast(0L) } ?: 0L
 
     /** Called when position changes (currentMs, durationMs). */
     var onPositionChanged: ((currentMs: Long, durationMs: Long) -> Unit)? = null
@@ -148,7 +155,9 @@ class ExoPlayerSession(
         mediaUrl: String,
         headers: Map<String, String>? = null,
         subtitles: List<Map<String, String>>? = null,
-        mimeType: String? = null
+        mimeType: String? = null,
+        prebufferSec: Int = 120,
+        audioDelayMs: Long = 0L
     ) {
         release()
         attachLayoutListener()
@@ -168,18 +177,38 @@ class ExoPlayerSession(
             // Configure Media3 media source factory with the data source factory,
             // so that .m3u8 adaptive streams (HLS) select the correct demuxer.
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+            // Pre-buffer [prebufferSec] (120s by default) before the first
+            // frame, and keep loading while paused all the way to end-of-stream.
+            // No video bytes are written to disk on the TV: the ~600MB target
+            // buffer caps RAM so a long/high-bitrate file cannot OOM the box.
+            val prebufferMs = (prebufferSec.coerceIn(5, 300) * 1000)
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    15_000, // minBufferMs
-                    60_000, // maxBufferMs
-                    1_500,  // bufferForPlaybackMs (fast start)
-                    3_000   // bufferForPlaybackAfterRebufferMs
+                    prebufferMs,    // minBufferMs
+                    Int.MAX_VALUE,  // maxBufferMs: keep loading while paused until EOF
+                    prebufferMs,    // bufferForPlaybackMs (wait for 120s before play)
+                    prebufferMs     // bufferForPlaybackAfterRebufferMs
                 )
+                .setTargetBufferBytes(600 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(false)
                 .setBackBuffer(10_000, true)
                 .build()
+            val renderersFactory = object : DefaultRenderersFactory(context) {
+                override fun buildAudioSink(
+                    ctx: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean,
+                    enableOffload: Boolean
+                ): AudioSink = DefaultAudioSink.Builder(ctx)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessorChain(DefaultAudioProcessorChain(AvSyncAudioProcessor(audioDelayMs)))
+                    .build()
+            }
             val player = ExoPlayer.Builder(context)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(loadControl)
+                .setRenderersFactory(renderersFactory)
                 .build()
             exoPlayer = player
             player.setAudioAttributes(

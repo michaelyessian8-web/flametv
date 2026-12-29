@@ -91,22 +91,15 @@ class VlcPlaybackSession(
 
     private val TAG = "VlcPlaybackSession"
 
-    /** LibVLC options for standard (8-bit) playback: full codec support, network caching.
+    /** LibVLC options for standard (8-bit) and 10-bit/HDR10 playback.
      *  Only documented, valid LibVLC 3.x options - unknown options crash
-     *  LibVLC init and take the whole app down with it. */
-    private val defaultOptions = listOf(
-        "--network-caching=2000",
-        "--codec=all",
-        "--avcodec-hw=auto"
-    )
-
-    /** Same options for 10-bit / HDR10 content: `--avcodec-hw=auto` already
-     *  routes 10-bit HEVC (Main10), AV1 and VP9 to the hardware decoder when
-     *  the device has one, and `--codec=all` keeps every codec available.
-     *  LibVLC falls back to software on its own when no 10-bit hardware
-     *  decoder exists - there is no separate (valid) 10-bit flag. */
-    private val tenBitOptions = listOf(
-        "--network-caching=2000",
+     *  LibVLC init and take the whole app down with it. Network/file caching
+     *  follows the player's pre-buffer setting (120s by default) so VLC
+     *  fallback also waits for a full buffer before starting playback. */
+    private fun vlcOptions(prebufferSec: Int, audioDelayMs: Long) = listOf(
+        "--network-caching=${(prebufferSec.coerceIn(5, 300) * 1000)}",
+        "--file-caching=${(prebufferSec.coerceIn(5, 300) * 1000)}",
+        "--audio-desync=${audioDelayMs.coerceIn(-5000L, 5000L)}",
         "--codec=all",
         "--avcodec-hw=auto"
     )
@@ -125,13 +118,15 @@ class VlcPlaybackSession(
         mediaUrl: String,
         tenBit: Boolean = false,
         headers: Map<String, String>? = null,
-        subtitles: List<Map<String, String>>? = null
+        subtitles: List<Map<String, String>>? = null,
+        prebufferSec: Int = 120,
+        audioDelayMs: Long = 0L
     ) {
         release()
         try {
             currentUrl = mediaUrl
             pendingSeekMs = null
-            val opts = if (tenBit && allowTenBitHw) tenBitOptions else defaultOptions
+            val opts = vlcOptions(prebufferSec, audioDelayMs)
             libVLC = LibVLC(context, ArrayList(opts))
             mediaPlayer = MediaPlayer(libVLC!!)
 

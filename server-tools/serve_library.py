@@ -1146,6 +1146,38 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             body = "(no direct_proxy.log yet - the phone-side proxy has not run)\n"
         self._send_text(body)
 
+    def _ffprobe_av_probe(self, url):
+        """Measure audio/video start_time delta with ffprobe (best-effort).
+
+        Only private/loopback hosts and the known TorBox stream host are
+        allowed, so this local-only endpoint cannot be used as an SSRF probe.
+        """
+        if not shutil.which("ffprobe"):
+            return None
+        try:
+            parsed = urllib.parse.urlparse(url)
+            host = (parsed.hostname or "").lower()
+            allowed = (
+                host in ("127.0.0.1", "localhost", "::1", "api.torbox.app")
+                or host.startswith("192.168.")
+                or host.startswith("10.")
+                or host.startswith("172.16.")
+                or host.startswith("172.31.")
+            )
+            if parsed.scheme not in ("http", "https") or not allowed:
+                return None
+            cmd = [
+                "ffprobe", "-v", "error", "-protocol_whitelist", "file,http,https,tcp,tls",
+                "-show_entries", "stream=codec_type,codec_name,start_time,duration",
+                "-of", "json", url,
+            ]
+            out = subprocess.check_output(
+                cmd, timeout=8, stderr=subprocess.DEVNULL, text=True
+            )
+            return json.loads(out)
+        except Exception:  # noqa: BLE001 - ffprobe is strictly best-effort
+            return None
+
     def _read_json_body(self):
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -1684,6 +1716,24 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                     "year": parsed.get("year"),
                     "media_type": parsed.get("media_type", ""),
                 }
+            self._send_json({"ok": True, **result})
+            return
+        if clean == "/api/ai/sync":
+            # Local-only AI A/V sync estimate (ffprobe start_time + Kilo AI).
+            # Positive offset_ms = delay audio relative to video.
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            name = (q.get("name") or q.get("title") or [""])[0].strip()
+            url = (q.get("url") or [""])[0].strip()
+            probe = None
+            if url and _ai is not None:
+                probe = self._ffprobe_av_probe(url)
+            result = {"offset_ms": 0, "source": "none"}
+            if _ai is not None and _ai.ai_enabled():
+                result = _ai.ai_estimate_av_sync(name, url, probe) or result
             self._send_json({"ok": True, **result})
             return
         if clean in ("/healthz", "/health"):

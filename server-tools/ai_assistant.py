@@ -292,6 +292,79 @@ def ai_parse_search_query(query: str) -> dict:
     return params
 
 
+def ai_estimate_av_sync(name: str, url: str = "", probe: Optional[dict] = None) -> dict:
+    """Estimate an audio/video sync offset in milliseconds.
+
+    Strategy (most reliable first):
+      1. ffprobe stream start_time delta (audio vs video) when a playable URL
+         is supplied - gives an exact measured offset for remuxed files.
+      2. Kilo AI checks the filename / probe data for explicit sync notes
+         (e.g. "audio delay +500ms", "out of sync") and returns a conservative
+         estimate. AI never invents an offset for ordinary titles.
+
+    Positive offset_ms means audio should be delayed (shifted later).
+    Returns {"offset_ms": int, "source": "ffprobe|ai|none"}.
+    """
+    result = {"offset_ms": 0, "source": "none"}
+
+    # 1) Measured start_time delta from ffprobe.
+    if probe:
+        video_starts = [
+            float(s.get("start_time") or 0)
+            for s in (probe.get("streams") or [])
+            if s.get("codec_type") == "video" and s.get("start_time") not in (None, "N/A")
+        ]
+        audio_starts = [
+            float(s.get("start_time") or 0)
+            for s in (probe.get("streams") or [])
+            if s.get("codec_type") == "audio" and s.get("start_time") not in (None, "N/A")
+        ]
+        if video_starts and audio_starts:
+            # Audio starting later than video -> shift audio earlier (negative).
+            delta_ms = int(round((min(audio_starts) - min(video_starts)) * 1000))
+            if abs(delta_ms) >= 40:
+                result = {"offset_ms": max(-5000, min(5000, -delta_ms)), "source": "ffprobe"}
+                return result
+
+    # 2) AI estimate from filename / explicit sync tags only.
+    if not _ai_available() or not name:
+        return result
+    cache_key = _ai_cache_key({"op": "av_sync", "name": name, "url": url})
+    cached = _ai_cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    instruction = (
+        "Estimate the audio/video synchronization offset in milliseconds for this media file. "
+        "Use the filename and ffprobe metadata; only report a non-zero offset when the filename "
+        "explicitly states an A/V delay/desync correction (e.g. 'audio delay 500ms', 'av sync -250ms', "
+        "'out of sync'). Otherwise report 0. "
+        'Output {"offset_ms": 0, "reason": "..."} where positive offset_ms delays audio.'
+    )
+    messages = [
+        {"role": "system", "content": "You are an A/V sync analyst. Respond in English only. Return JSON only."},
+        {"role": "user", "content": json.dumps({
+            "task": "estimate_av_sync",
+            "name": name[-400:],
+            "probe": probe,
+            "instruction": instruction,
+        })},
+    ]
+    response = _chat_completions(messages)
+    if response:
+        choice = (response.get("choices") or [{}])[0]
+        parsed = _extract_json_text(choice.get("message", {}).get("content", ""))
+        if parsed and isinstance(parsed, dict):
+            try:
+                offset = int(round(float(parsed.get("offset_ms") or 0)))
+                if abs(offset) >= 40:
+                    result = {"offset_ms": max(-5000, min(5000, offset)), "source": "ai"}
+            except (TypeError, ValueError):
+                pass
+    _ai_cache_put(cache_key, result)
+    return result
+
+
 def ai_rank_streams(streams: list, title: str) -> list:
     """Ask the AI to re-rank candidate streams.
 

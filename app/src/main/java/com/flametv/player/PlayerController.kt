@@ -19,8 +19,18 @@ interface PlayerController {
     fun release()
 
     val backendName: String
+    /** Milliseconds buffered ahead of the playhead (for pre-buffer status). */
+    val bufferedAheadMs: Long get() = 0L
     val supportsSpeedControl: Boolean get() = true
     val supportsHardwareDecoderToggle: Boolean get() = false
+}
+
+/** True when an ExoPlayer/VLC track label denotes English audio or subtitles.
+ *  Used to force English-only playback on multi-language videos. */
+fun isEnglishTrack(name: String): Boolean {
+    val n = name.lowercase()
+    return listOf("english", "eng", "(en)", "[en]", "en-", "en_", "en,", "en)", "en ")
+        .any { n.contains(it) } || n.trim() == "en"
 }
 
 /** Centered video transform shared by both backends for aspect modes. */

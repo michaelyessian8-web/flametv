@@ -85,37 +85,23 @@ import com.flametv.ui.component.TvDropdownMenu
 import java.io.File
 import kotlin.math.roundToInt
 import com.flametv.player.ExoPlayerSession
+import com.flametv.player.isEnglishTrack
 import com.flametv.ui.screen.VlcPlaybackSession
 
-/** Resolve the user's preferred audio/subtitle language to a track index.
- *  Falls back to English when no preference is saved. Auto-skip of opening
- *  credits/recaps is intentionally off: never seek past the start of a title. */
-private fun preferredLanguageTrackIndex(names: List<String>, pref: String): Int {
-    val aliases = mapOf(
-        "en" to listOf("english", "eng"),
-        "es" to listOf("spanish", "spa", "castellano"),
-        "fr" to listOf("french", "fre", "fra"),
-        "de" to listOf("german", "ger", "deu"),
-        "it" to listOf("italian", "ita"),
-        "ja" to listOf("japanese", "jpn")
-    )
-    val order = listOf(pref.lowercase().trim(), "en").filter { it.isNotBlank() }.distinct()
-    for (code in order) {
-        val terms = aliases[code].orEmpty() + code
-        val idx = names.indexOfFirst { name ->
-            val n = name.lowercase()
-            terms.any { t -> n == t || n.contains("($t)") || n.contains("$t ") || n.contains(" $t") || n.contains("$t,") }
-        }
-        if (idx >= 0) return idx
-    }
-    return -1
-}
+/** English is always forced on multi-language videos: pick the first English
+ *  audio/subtitle track, or -1 when the file has no English track (in which
+ *  case the player keeps its default rather than failing to start).
+ *  Auto-skip of opening credits/recaps is intentionally off. */
+private fun forcedEnglishTrackIndex(names: List<String>): Int =
+    names.indexOfFirst { isEnglishTrack(it) }
 
 /** Show the Up Next card this close to the end (closing credits). */
 private const val CREDITS_WINDOW_MS = 120_000L
 
 /** Stall timeout before auto-fallback to the next source candidate. */
 private const val STALL_TIMEOUT_MS = 25_000L
+/** Longer timeout while the initial 120s pre-buffer is still filling. */
+private const val PREBUFFER_STALL_TIMEOUT_MS = 180_000L
 
 /** YouTube red accent for the player controls. */
 private val YouTubeRed = Color(0xFFFF0000)
@@ -342,6 +328,7 @@ fun PlayerScreen(
     var lastRetryAtMs by remember(item.id) { mutableLongStateOf(0L) }
     var playbackRetryNonce by remember(item.id) { mutableIntStateOf(0) }
     var isBuffering by remember(item.id) { mutableStateOf(true) }
+    var bufferedAheadMs by remember(item.id) { mutableLongStateOf(0L) }
     // Bottom control bar: hidden by default; shown on any interaction, auto-hides
     // after 3s without interaction.
     var controlsVisible by remember(item.id) { mutableStateOf(false) }
@@ -682,9 +669,8 @@ fun PlayerScreen(
                         if (carryAudio in audioNames.indices) {
                             s.setAudioTrack(carryAudio)
                         } else {
-                            val prefIdx = preferredLanguageTrackIndex(
-                                audioNames, playerSettings.preferredAudioLanguage
-                            )
+                            val prefIdx = forcedEnglishTrackIndex(
+                                audioNames                            )
                             if (prefIdx >= 0) s.setAudioTrack(prefIdx)
                         }
                     }
@@ -693,9 +679,8 @@ fun PlayerScreen(
                         if (carrySubtitle in subtitleNames.indices) {
                             s.setSubtitleTrack(carrySubtitle)
                         } else {
-                            val prefSubIdx = preferredLanguageTrackIndex(
-                                subtitleNames, playerSettings.preferredSubtitleLanguage
-                            )
+                            val prefSubIdx = forcedEnglishTrackIndex(
+                                subtitleNames                            )
                             if (prefSubIdx >= 0) s.setSubtitleTrack(prefSubIdx)
                         }
                     }
@@ -706,7 +691,9 @@ fun PlayerScreen(
                     headers = if (streamHeaders.isNotEmpty()) streamHeaders
                     else null,
                     subtitles = if (streamSubtitles.isNotEmpty())
-                    streamSubtitles else null
+                    streamSubtitles else null,
+                    prebufferSec = playerSettings.prebufferSec,
+                    audioDelayMs = playerSettings.audioDelayMs
                 )
                 if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
                 s.play()
@@ -766,9 +753,8 @@ fun PlayerScreen(
                         s.setAudioTrack(carryAudio)
                     } else {
                         // Auto-select English audio if available
-                        val prefIdx = preferredLanguageTrackIndex(
-                            audioNames, playerSettings.preferredAudioLanguage
-                        )
+                        val prefIdx = forcedEnglishTrackIndex(
+                            audioNames                        )
                         if (prefIdx >= 0) s.setAudioTrack(prefIdx)
                     }
                 }
@@ -778,9 +764,8 @@ fun PlayerScreen(
                         s.setSubtitleTrack(carrySubtitle)
                     } else {
                         // Auto-select English subtitle if available
-                        val prefSubIdx = preferredLanguageTrackIndex(
-                            subtitleNames, playerSettings.preferredSubtitleLanguage
-                        )
+                        val prefSubIdx = forcedEnglishTrackIndex(
+                            subtitleNames                        )
                         if (prefSubIdx >= 0) s.setSubtitleTrack(prefSubIdx)
                     }
                 }
@@ -789,7 +774,9 @@ fun PlayerScreen(
                 streamUrl,
                 if (streamHeaders.isNotEmpty()) streamHeaders else null,
                 subtitles = subtitleTracks,
-                mimeType = streamMime
+                mimeType = streamMime,
+                prebufferSec = playerSettings.prebufferSec,
+                audioDelayMs = playerSettings.audioDelayMs
             )
             if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
             s.play()
@@ -827,9 +814,8 @@ fun PlayerScreen(
                         if (carryAudio in audioNames.indices) {
                             s.setAudioTrack(carryAudio)
                         } else {
-                            val prefIdx = preferredLanguageTrackIndex(
-                                audioNames, playerSettings.preferredAudioLanguage
-                            )
+                            val prefIdx = forcedEnglishTrackIndex(
+                                audioNames                            )
                             if (prefIdx >= 0) s.setAudioTrack(prefIdx)
                         }
                     }
@@ -838,9 +824,8 @@ fun PlayerScreen(
                         if (carrySubtitle in subtitleNames.indices) {
                             s.setSubtitleTrack(carrySubtitle)
                         } else {
-                            val prefSubIdx = preferredLanguageTrackIndex(
-                                subtitleNames, playerSettings.preferredSubtitleLanguage
-                            )
+                            val prefSubIdx = forcedEnglishTrackIndex(
+                                subtitleNames                            )
                             if (prefSubIdx >= 0) s.setSubtitleTrack(prefSubIdx)
                         }
                     }
@@ -849,7 +834,9 @@ fun PlayerScreen(
                     streamUrl,
                     tenBit = tenBit,
                     headers = if (streamHeaders.isNotEmpty()) streamHeaders else null,
-                    subtitles = subtitleTracks
+                    subtitles = subtitleTracks,
+                    prebufferSec = playerSettings.prebufferSec,
+                    audioDelayMs = playerSettings.audioDelayMs
                 )
                 if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
                 s.play()
@@ -904,6 +891,20 @@ fun PlayerScreen(
         }
     }
 
+    // Host AI + ffprobe A/V sync estimate (non-blocking, auto-applied).
+    LaunchedEffect(streamUrl, item.fileName) {
+        if (streamUrl.isNotBlank()) viewModel.applyAiAvSync(item.fileName, streamUrl)
+    }
+    val avSyncStatus by viewModel.avSyncStatus.collectAsState()
+
+    // Track buffered-ahead seconds for the 120s pre-buffer / pause-load status.
+    LaunchedEffect(exoSession, vlcSession) {
+        while (true) {
+            kotlinx.coroutines.delay(500)
+            bufferedAheadMs = activeSession?.bufferedAheadMs ?: 0L
+        }
+    }
+
     // Watchdog: sample the playhead every 1s; ~4s of healthy playback resets
     // the auto-retry budget. If ExoPlayer is "playing" but making no progress
     // for ~4s (silent decode failure), release it and fall back to VLC.
@@ -913,14 +914,23 @@ fun PlayerScreen(
             val active = activeSession
             // Source stalled at zero progress (dead torrent / unresponsive
             // URL): advance to the next untried candidate after the timeout.
+            // While the initial 120s pre-buffer is filling, use the longer
+            // timeout so a slow-but-progressing cloud stream is not dropped.
+            val prebufferTargetMs = playerSettings.prebufferSec * 1000L
+            val waitingForPrebuffer = active != null &&
+                active.bufferedAheadMs < prebufferTargetMs && !isPlaying()
+            val stallLimit = if (waitingForPrebuffer) PREBUFFER_STALL_TIMEOUT_MS else STALL_TIMEOUT_MS
             if (active != null &&
                 viewModel.streamStatus.value == null &&
                 viewModel.hasRemainingStreamFallbacks() &&
                 currentPosition() <= 0L && !isPlaying()
             ) {
-                if (streamStalledSince == 0L) {
+                if (active.bufferedAheadMs > 0L) {
+                    // Bytes are arriving: keep resetting the stall timer.
                     streamStalledSince = System.currentTimeMillis()
-                } else if (System.currentTimeMillis() - streamStalledSince > STALL_TIMEOUT_MS) {
+                } else if (streamStalledSince == 0L) {
+                    streamStalledSince = System.currentTimeMillis()
+                } else if (System.currentTimeMillis() - streamStalledSince > stallLimit) {
                     streamStalledSince = 0L
                     tryFallback("Source stalled — trying next source")
                 }
@@ -969,9 +979,8 @@ fun PlayerScreen(
                                         if (carryAudio in audioNames.indices) {
                                             s.setAudioTrack(carryAudio)
                                         } else {
-                                            val prefIdx = preferredLanguageTrackIndex(
-                                                audioNames, playerSettings.preferredAudioLanguage
-                                            )
+                                            val prefIdx = forcedEnglishTrackIndex(
+                                                audioNames                                            )
                                             if (prefIdx >= 0) s.setAudioTrack(prefIdx)
                                         }
                                     }
@@ -980,9 +989,8 @@ fun PlayerScreen(
                                         if (carrySubtitle in subtitleNames.indices) {
                                             s.setSubtitleTrack(carrySubtitle)
                                         } else {
-                                            val prefSubIdx = preferredLanguageTrackIndex(
-                                                subtitleNames, playerSettings.preferredSubtitleLanguage
-                                            )
+                                            val prefSubIdx = forcedEnglishTrackIndex(
+                                                subtitleNames                                            )
                                             if (prefSubIdx >= 0) s.setSubtitleTrack(prefSubIdx)
                                         }
                                     }
@@ -992,7 +1000,9 @@ fun PlayerScreen(
                                     streamUrl,
                                     tenBit = isTenBitContent(streamUrl, item.fileName),
                                     headers = if (streamHeaders.isNotEmpty()) streamHeaders else null,
-                                    subtitles = if (streamSubtitles.isNotEmpty()) streamSubtitles else null
+                                    subtitles = if (streamSubtitles.isNotEmpty()) streamSubtitles else null,
+                                    prebufferSec = playerSettings.prebufferSec,
+                                    audioDelayMs = playerSettings.audioDelayMs
                                 )
                                 if (pos > 0L) s.seekTo(pos, whenReady = true)
                                 s.play()
@@ -1525,6 +1535,32 @@ fun PlayerScreen(
                     modifier = Modifier.padding(top = 10.dp))
             }
         }
+        // Pre-buffer / paused-loading status so a 120s wait never looks frozen.
+        if (playbackError.isBlank() && !isPlaying() &&
+            (isBuffering || bufferedAheadMs > 0L)
+        ) {
+            val targetSec = playerSettings.prebufferSec
+            val loadedSec = bufferedAheadMs / 1000L
+            val status = if (isBuffering) {
+                "Pre-buffering ${targetSec}s before play… (${minOf(loadedSec, targetSec.toLong())}/${targetSec}s)"
+            } else {
+                "Paused · loading full video… (${loadedSec}s buffered)"
+            }
+            PlaybackStatusBanner(
+                text = status,
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .padding(top = 72.dp).padding(horizontal = 20.dp)
+            )
+        }
+
+        if (avSyncStatus.isNotBlank() && playbackError.isBlank()) {
+            PlaybackStatusBanner(
+                text = avSyncStatus,
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .padding(top = 120.dp).padding(horizontal = 20.dp)
+            )
+        }
+
         // Plain-language resolution/buffering state (non-blocking).
         if (playbackError.isBlank() && isBuffering && !streamState?.detail.isNullOrBlank()) {
             PlaybackStatusBanner(

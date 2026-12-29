@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flametv.data.repository.PlayerSettings
+import com.flametv.player.isEnglishTrack
 import com.flametv.ui.tvActivate
 import com.flametv.ui.tvFocusBorder
 
@@ -170,11 +171,18 @@ fun PlayerOptionsSheet(
                         )
                     }
                     "Audio" -> {
-                        ChoiceRow("Audio track", if (audioNames.isEmpty()) "No tracks reported" else "") {
-                            if (audioNames.isEmpty()) {
+                        // English-only playback: show only English tracks when
+                        // present; non-English tracks are never selectable.
+                        val englishAudio = audioNames.mapIndexed { idx, name -> idx to name }
+                            .filter { isEnglishTrack(it.second) }
+                        val audioChoices = englishAudio.ifEmpty {
+                            audioNames.mapIndexed { idx, name -> idx to name }
+                        }
+                        ChoiceRow("Audio track (English forced)", if (audioNames.isEmpty()) "No tracks reported" else "") {
+                            if (audioChoices.isEmpty()) {
                                 Text("Default", color = Muted, fontSize = 13.sp)
                             } else {
-                                audioNames.forEachIndexed { idx, name ->
+                                audioChoices.forEach { (idx, name) ->
                                     OptionChip(
                                         label = name.take(32),
                                         selected = idx == currentAudioIndex,
@@ -183,15 +191,12 @@ fun PlayerOptionsSheet(
                                 }
                             }
                         }
-                        ChoiceRow("Preferred audio language", "Remembered for future titles") {
-                            listOf("", "en", "multi", "es", "fr", "de", "it", "ja").forEach { lang ->
-                                OptionChip(
-                                    label = if (lang.isBlank()) "Auto" else lang,
-                                    selected = settings.preferredAudioLanguage == lang,
-                                    onClick = { onUpdate(settings.copy(preferredAudioLanguage = lang)) }
-                                )
-                            }
-                        }
+                        Text(
+                            if (englishAudio.isNotEmpty())
+                                "English audio is always selected on multi-language videos."
+                            else "No English audio track in this file; using default.",
+                            color = Muted, fontSize = 13.sp
+                        )
                         StepperRow(
                             "Audio delay",
                             "${settings.audioDelayMs} ms",
@@ -205,13 +210,16 @@ fun PlayerOptionsSheet(
                         ) { onUpdate(settings.copy(volumeBoost = it)) }
                     }
                     "Subtitles" -> {
-                        ChoiceRow("Subtitle track", if (subtitleNames.isEmpty()) "None available" else "") {
+                        val englishSubs = subtitleNames.mapIndexed { idx, name -> idx to name }
+                            .filter { isEnglishTrack(it.second) }
+                        val subChoices = englishSubs.ifEmpty { emptyList() }
+                        ChoiceRow("Subtitle track (English forced)", if (subtitleNames.isEmpty()) "None available" else "") {
                             OptionChip(
                                 label = "Off",
                                 selected = currentSubtitleIndex < 0,
                                 onClick = { onSubtitleTrack(-1) }
                             )
-                            subtitleNames.forEachIndexed { idx, name ->
+                            subChoices.forEach { (idx, name) ->
                                 OptionChip(
                                     label = name.take(32),
                                     selected = idx == currentSubtitleIndex,
@@ -219,15 +227,12 @@ fun PlayerOptionsSheet(
                                 )
                             }
                         }
-                        ChoiceRow("Preferred subtitle language", "Remembered for future titles") {
-                            listOf("", "en", "es", "fr", "de", "it", "ja").forEach { lang ->
-                                OptionChip(
-                                    label = if (lang.isBlank()) "Auto" else lang,
-                                    selected = settings.preferredSubtitleLanguage == lang,
-                                    onClick = { onUpdate(settings.copy(preferredSubtitleLanguage = lang)) }
-                                )
-                            }
-                        }
+                        Text(
+                            if (englishSubs.isNotEmpty())
+                                "Only English subtitles are available for selection."
+                            else "No English subtitles in this file.",
+                            color = Muted, fontSize = 13.sp
+                        )
                         StepperRow(
                             "Subtitle delay",
                             "${settings.subtitleDelayMs} ms",

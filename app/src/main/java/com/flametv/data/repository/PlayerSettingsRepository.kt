@@ -22,8 +22,8 @@ data class PlayerSettings(
     val playbackSpeed: Float = 1f,
     val autoHideControlsSec: Int = 3,
     val showDiagnostics: Boolean = false,
-    val preferredAudioLanguage: String = "",
-    val preferredSubtitleLanguage: String = "",
+    val preferredAudioLanguage: String = "en",
+    val preferredSubtitleLanguage: String = "en",
     val subtitleDelayMs: Long = 0L,
     val audioDelayMs: Long = 0L,
     val aspectRatio: String = "Fit",
@@ -32,7 +32,8 @@ data class PlayerSettings(
     val controlsLocked: Boolean = false,
     val volumeBoost: Boolean = false,
     val wifiOnly: Boolean = false,
-    val prebufferSec: Int = 30,
+    /** Seconds of video buffered before playback starts (120s by default). */
+    val prebufferSec: Int = 120,
     val downloadSpeedCapKbps: Int = 0,
     val lastWorkingSource: String = ""
 )
@@ -50,8 +51,8 @@ class PlayerSettingsRepository(context: Context) {
             playbackSpeed = p[PLAYBACK_SPEED] ?: 1f,
             autoHideControlsSec = p[AUTO_HIDE_CONTROLS] ?: 3,
             showDiagnostics = p[SHOW_DIAGNOSTICS] ?: false,
-            preferredAudioLanguage = p[PREFERRED_AUDIO_LANG] ?: "",
-            preferredSubtitleLanguage = p[PREFERRED_SUB_LANG] ?: "",
+            preferredAudioLanguage = p[PREFERRED_AUDIO_LANG] ?: "en",
+            preferredSubtitleLanguage = p[PREFERRED_SUB_LANG] ?: "en",
             subtitleDelayMs = p[SUBTITLE_DELAY_MS] ?: 0L,
             audioDelayMs = p[AUDIO_DELAY_MS] ?: 0L,
             aspectRatio = p[ASPECT_RATIO] ?: "Fit",
@@ -60,7 +61,7 @@ class PlayerSettingsRepository(context: Context) {
             controlsLocked = p[CONTROLS_LOCKED] ?: false,
             volumeBoost = p[VOLUME_BOOST] ?: false,
             wifiOnly = p[WIFI_ONLY] ?: false,
-            prebufferSec = p[PREBUFFER_SEC] ?: 30,
+            prebufferSec = p[PREBUFFER_SEC] ?: 120,
             downloadSpeedCapKbps = p[SPEED_CAP_KBPS] ?: 0,
             lastWorkingSource = p[LAST_WORKING_SOURCE] ?: ""
         )
@@ -87,7 +88,7 @@ class PlayerSettingsRepository(context: Context) {
                     controlsLocked = p[CONTROLS_LOCKED] ?: false,
                     volumeBoost = p[VOLUME_BOOST] ?: false,
                     wifiOnly = p[WIFI_ONLY] ?: false,
-                    prebufferSec = p[PREBUFFER_SEC] ?: 30,
+                    prebufferSec = p[PREBUFFER_SEC] ?: 120,
                     downloadSpeedCapKbps = p[SPEED_CAP_KBPS] ?: 0,
                     lastWorkingSource = p[LAST_WORKING_SOURCE] ?: ""
                 )
