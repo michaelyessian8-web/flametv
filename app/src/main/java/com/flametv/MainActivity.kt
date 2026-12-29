@@ -1,5 +1,6 @@
 package com.flametv
 
+import android.app.Activity
 import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -247,7 +248,7 @@ private fun FlameTvApp() {
     val remoteBridge = remember(appContext, settings.serverUrl) {
         RemoteBridge(
             context = appContext,
-            activity = this,
+            activity = LocalContext.current as? Activity,
             viewModel = viewModel,
             serverBase = settings.serverUrl.trimEnd('/').let { if (it.isEmpty()) "" else it }
         )
