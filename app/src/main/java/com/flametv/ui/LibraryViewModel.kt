@@ -1010,6 +1010,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** Persists the TorBox API key as soon as it is edited. */
+    fun saveTorboxKey(key: String) {
+        viewModelScope.launch {
+            val current = preferences.settings.first()
+            if (current.torboxApiKey != key.trim()) {
+                preferences.save(current.copy(torboxApiKey = key.trim()), mirrorForHosting = false)
+            }
+        }
+    }
+
     /** Start/Stop the built-in server and remember the choice permanently. */
     fun setHostServerEnabled(enabled: Boolean) {
         viewModelScope.launch {
