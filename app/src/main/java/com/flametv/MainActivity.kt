@@ -220,7 +220,8 @@ private fun FlameTvApp() {
         navController.navigate("player/0") { launchSingleTop = true }
     }
     fun openCloudShow(title: String) {
-        navController.navigate("cloudshow?title=${java.net.URLEncoder.encode(title, "UTF-8")}") {
+        val encoded = java.net.URLEncoder.encode(title, "UTF-8").replace("+", "%20")
+        navController.navigate("cloudshow?title=$encoded") {
             launchSingleTop = true
         }
     }
