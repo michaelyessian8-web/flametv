@@ -509,11 +509,16 @@ fun PlayerScreen(
                 val session = exoSession ?: vlcSession
                 val names = audioOptions
                 val current = session?.getCurrentAudioTrackIndex() ?: -1
-                if (names.isNotEmpty()) {
-                    val next = if (current < 0 || current >= names.size) 0 else (current + 1) % names.size
-                    session?.setAudioTrack(next)
-                    hint = names[next].take(32)
+                // Force English audio first if available, then cycle through tracks.
+                // Works even when audioOptions hasn't been populated yet (mid-buffer).
+                val engIdx = if (names.isNotEmpty()) forcedEnglishTrackIndex(names) else -1
+                val next = when {
+                    engIdx >= 0 && current != engIdx -> engIdx
+                    names.isNotEmpty() && current >= 0 && current < names.size -> (current + 1) % names.size
+                    else -> 0
                 }
+                session?.setAudioTrack(next)
+                hint = if (names.isNotEmpty()) names[next].take(32) else "Audio"
             }
             "ok" -> togglePlay()
             "seek" -> {
@@ -1219,8 +1224,7 @@ fun PlayerScreen(
                             label = if (idx == currentAudioIdx) "● $name" else name,
                             onClick = {
                                 showAudio = false
-                                exoSession?.setAudioTrack(idx)
-                                vlcSession?.setAudioTrack(idx)
+                                (exoSession ?: vlcSession)?.setAudioTrack(idx)
                             }
                         )
                     },
@@ -1616,12 +1620,10 @@ fun PlayerScreen(
                     vlcSession?.setPlaybackSpeed(sp)
                 },
                 onAudioTrack = { idx ->
-                    exoSession?.setAudioTrack(idx)
-                    vlcSession?.setAudioTrack(idx)
+                    (exoSession ?: vlcSession)?.setAudioTrack(idx)
                 },
                 onSubtitleTrack = { idx ->
-                    exoSession?.setSubtitleTrack(idx)
-                    vlcSession?.setSubtitleTrack(idx)
+                    (exoSession ?: vlcSession)?.setSubtitleTrack(idx)
                 },
                 onAspectRatio = { mode ->
                     exoSession?.aspectMode = mode

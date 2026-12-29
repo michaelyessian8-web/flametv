@@ -192,7 +192,14 @@ fun LibraryScreen(
         val key = normalizeShowTitle(it.title)
         if (key.isBlank()) false else seen.add(key)
     }
-    val display = baseDedup + cloudDedup
+    // Local library files (synced from the host, real URL) play instantly
+    // without buffering - surface them before cloud/TorBox titles so
+    // downloaded episodes (e.g. Harry Potter S01E01/E02) are at the top
+    // and tap-to-play immediately.
+    val display = (baseDedup + cloudDedup).sortedWith(
+        compareBy { it.url.isBlank() }
+            .thenBy { it.title.lowercase() }
+    )
     val pagePad = pagePadding()
     Column(Modifier.fillMaxSize().background(BackgroundBlack)) {
         Text(
