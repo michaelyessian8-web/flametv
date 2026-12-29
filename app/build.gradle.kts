@@ -13,8 +13,8 @@ android {
         applicationId = "com.flametv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 199
-        versionName = "1.7.31"
+        versionCode = 200
+        versionName = "1.7.32"
         multiDexEnabled = true
         // TMDB key baked in from the TMDB_API_KEY repo secret (CI) so fresh
         // installs never need it typed in. A key pasted in Server Setup
@@ -107,6 +107,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.compose.foundation:foundation")
 
     // Media3 / ExoPlayer (HTTP Range streaming, .mkv/.mp4/.avi, HEVC, AC3/EAC3)

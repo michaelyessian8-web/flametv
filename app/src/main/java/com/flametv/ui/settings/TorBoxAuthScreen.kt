@@ -1,5 +1,6 @@
 package com.flametv.ui.settings
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,8 +28,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import com.flametv.ui.LibraryViewModel
 import com.flametv.ui.TorBoxAuthState
 import com.flametv.ui.theme.BackgroundBlack
@@ -127,6 +131,26 @@ fun TorBoxAuthScreen(
                         Text("Enter this code at:", color = TextSecondary, fontSize = 16.sp)
                         Text(s.verificationUrl, color = Color.White, fontSize = 14.sp)
                         Spacer(Modifier.height(8.dp))
+                        // QR code for easy scan on phone
+                        val qrBitmap = remember(s.verificationUrl, s.userCode) {
+                            try {
+                                val writer = QRCodeWriter()
+                                val matrix = writer.encode(s.verificationUrl, BarcodeFormat.QR_CODE, 256, 256)
+                                val bmp = android.graphics.Bitmap.createBitmap(256, 256, android.graphics.Bitmap.Config.RGB_565)
+                                for (x in 0 until 256) for (y in 0 until 256) {
+                                    bmp.setPixel(x, y, if (matrix.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+                                }
+                                bmp.asImageBitmap()
+                            } catch (e: Exception) { null }
+                        }
+                        if (qrBitmap != null) {
+                            androidx.compose.foundation.Image(
+                                bitmap = qrBitmap,
+                                contentDescription = "QR code",
+                                modifier = Modifier.size(200.dp)
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
                         Text(s.userCode, color = FlameRed, fontSize = 48.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         Text("Waiting for you to approve…", color = TextSecondary, fontSize = 14.sp)

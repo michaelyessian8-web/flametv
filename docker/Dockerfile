@@ -12,6 +12,6 @@ EXPOSE 8000
 
 # TCP-level check (an HTTP check would 401 when FLAMETV_PASSWORD is set)
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-  CMD-SHELL python3 -c "import socket; socket.create_connection(('127.0.0.1', 8000), 2)"
+  CMD python3 -c "import socket; socket.create_connection(('127.0.0.1', 8000), 2)"
 
 CMD ["python3", "/serve_library.py", "--port", "8000", "--bind", "0.0.0.0", "--directory", "/library"]
