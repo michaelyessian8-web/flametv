@@ -477,12 +477,23 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 return True
         return False
 
+    def _server_token(self):
+        # Token can come from env var or a file written by the phone (auto-push).
+        t = os.environ.get("FLAMETV_AUTH_TOKEN", "").strip()
+        if t:
+            return t
+        try:
+            with open(os.path.expanduser("~/.flametv_auth_token")) as f:
+                return f.read().strip()
+        except Exception:
+            return ""
+
     def _authorized(self):
         # If FLAMETV_AUTH_TOKEN is set: local/LAN clients are auto-authorized
         # (any device that joins the hotspot works out of the box); remote/
         # internet clients must present the token (Bearer header or ?token=
         # query param for stream URLs that cannot carry headers).
-        token = os.environ.get("FLAMETV_AUTH_TOKEN", "").strip()
+        token = self._server_token()
         if token:
             if self._is_local_client():
                 return True  # auto-authorized on hotspot/LAN
@@ -1436,6 +1447,26 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         if clean == "/proxy-log/clear":
             if self._require_auth():
                 self._proxy_log(True)
+            return
+        if clean == "/api/auth/token":
+            # Local-only: phone pushes its generated token so the host
+            # picks it up without manual env-var editing.
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            try:
+                body = self._read_json_body()
+                token = str(body.get("token") or "").strip()
+                if not token:
+                    self._send_json({"ok": False, "detail": "missing token"}, 400)
+                    return
+                path = os.path.expanduser("~/.flametv_auth_token")
+                with open(path, "w") as f:
+                    f.write(token)
+                os.environ["FLAMETV_AUTH_TOKEN"] = token
+                self._send_json({"ok": True})
+            except Exception as error:  # noqa: BLE001
+                self._send_json({"ok": False, "detail": str(error)}, 500)
             return
         if clean == "/api/torbox/device/token":
             if self._require_auth():

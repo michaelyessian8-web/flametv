@@ -54,6 +54,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -1049,6 +1050,24 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             val token = java.util.UUID.randomUUID().toString().replace("-", "") + java.util.UUID.randomUUID().toString().replace("-", "")
             val current = preferences.settings.first()
             preferences.save(current.copy(serverAuthToken = token), mirrorForHosting = false)
+            // Push to the host server so it picks up the token automatically.
+            try {
+                val base = current.serverUrl.trimEnd('/')
+                if (base.isNotBlank()) {
+                    withContext(Dispatchers.IO) {
+                        val url = java.net.URL("$base/api/auth/token")
+                        val conn = url.openConnection() as java.net.HttpURLConnection
+                        conn.requestMethod = "POST"
+                        conn.doOutput = true
+                        conn.setRequestProperty("Content-Type", "application/json")
+                        conn.outputStream.use { os ->
+                            os.write("""{"token":"$token"}""".toByteArray())
+                        }
+                        conn.responseCode
+                        conn.disconnect()
+                    }
+                }
+            } catch (_: Exception) { }
         }
     }
 
