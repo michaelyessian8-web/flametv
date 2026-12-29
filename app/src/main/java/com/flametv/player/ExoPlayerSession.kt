@@ -277,15 +277,16 @@ class ExoPlayerSession(
         }
     }
 
-    /** Select subtitle track by [index]. */
+    /** Select subtitle track by [index], or disable subtitles with -1. */
     override fun setSubtitleTrack(index: Int) {
-        if (index < 0) return
         val player = exoPlayer ?: return
-        val (group, trackIndex) = textTrackEntries().getOrNull(index) ?: return
-        player.trackSelectionParameters = player.trackSelectionParameters
-            .buildUpon()
-            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
-            .build()
+        val builder = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, index < 0)
+        if (index >= 0) {
+            val (group, trackIndex) = textTrackEntries().getOrNull(index) ?: return
+            builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+        }
+        player.trackSelectionParameters = builder.build()
         enumerateTracks()
     }
 

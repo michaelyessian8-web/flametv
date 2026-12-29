@@ -66,7 +66,9 @@ class PreferencesRepository(context: Context) {
             torboxApiKey = p[TORBOX_KEY] ?: "",
             torboxRefreshKey = p[TORBOX_REFRESH_KEY] ?: "",
             serverAuthToken = p[SERVER_AUTH_KEY] ?: "",
-            autoSkipOpening = p[AUTO_SKIP_OPENING] ?: false
+            // Opening/recap auto-skip is permanently off: playback always
+            // starts at the beginning with no surprise seek past the intro.
+            autoSkipOpening = false
         )
     }
 
@@ -78,9 +80,9 @@ class PreferencesRepository(context: Context) {
         store.edit { p -> p[HOST_SERVER] = enabled }
     }
 
-    /** Persists the auto-skip-opening playback choice across restarts/updates. */
+    /** Auto-skip opening/recap is disabled; clear any legacy saved choice. */
     suspend fun setAutoSkipOpening(enabled: Boolean) {
-        store.edit { p -> p[AUTO_SKIP_OPENING] = enabled }
+        store.edit { p -> p.remove(AUTO_SKIP_OPENING) }
     }
 
     /**

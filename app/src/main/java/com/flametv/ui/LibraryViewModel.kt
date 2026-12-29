@@ -209,7 +209,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                                 .getOrNull()
                         }
                     else null
-                    tb.copy(displayTitle = label, posterPath = poster)
+                    tb.copy(displayTitle = label, showTitle = showTitle, posterPath = poster)
                 }
                 _torboxItems.value = enriched
             }

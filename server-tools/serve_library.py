@@ -1612,7 +1612,8 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                     return
                 req = urllib.request.Request(
                     "https://api.torbox.app/v1/api/torrents/mylist",
-                    headers={"Authorization": "Bearer " + key})
+                    headers={"Authorization": "Bearer " + key,
+                             "User-Agent": "FlameTV/1.7"})
                 with urllib.request.urlopen(req, timeout=20) as resp:
                     payload = json.load(resp)
                 # Include the key so client devices use the same valid key

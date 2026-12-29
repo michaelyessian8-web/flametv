@@ -87,14 +87,29 @@ import kotlin.math.roundToInt
 import com.flametv.player.ExoPlayerSession
 import com.flametv.ui.screen.VlcPlaybackSession
 
-/**
- * Opening credits/recap skip for TV episodes when the "Auto-skip opening
- * credits/recaps" setting is on. Only applies when playback starts near
- * the top of the episode (resume point below the guard) - never when
- * resuming mid-episode. Seeks to at least [INTRO_MIN_SKIP_MS].
- */
-private const val INTRO_RESUME_GUARD_MS = 120_000L
-private const val INTRO_MIN_SKIP_MS = 90_000L
+/** Resolve the user's preferred audio/subtitle language to a track index.
+ *  Falls back to English when no preference is saved. Auto-skip of opening
+ *  credits/recaps is intentionally off: never seek past the start of a title. */
+private fun preferredLanguageTrackIndex(names: List<String>, pref: String): Int {
+    val aliases = mapOf(
+        "en" to listOf("english", "eng"),
+        "es" to listOf("spanish", "spa", "castellano"),
+        "fr" to listOf("french", "fre", "fra"),
+        "de" to listOf("german", "ger", "deu"),
+        "it" to listOf("italian", "ita"),
+        "ja" to listOf("japanese", "jpn")
+    )
+    val order = listOf(pref.lowercase().trim(), "en").filter { it.isNotBlank() }.distinct()
+    for (code in order) {
+        val terms = aliases[code].orEmpty() + code
+        val idx = names.indexOfFirst { name ->
+            val n = name.lowercase()
+            terms.any { t -> n == t || n.contains("($t)") || n.contains("$t ") || n.contains(" $t") || n.contains("$t,") }
+        }
+        if (idx >= 0) return idx
+    }
+    return -1
+}
 
 /** Show the Up Next card this close to the end (closing credits). */
 private const val CREDITS_WINDOW_MS = 120_000L
@@ -667,13 +682,10 @@ fun PlayerScreen(
                         if (carryAudio in audioNames.indices) {
                             s.setAudioTrack(carryAudio)
                         } else {
-                            val enIdx = audioNames.indexOfFirst {
-                                it.contains("english", ignoreCase = true) ||
-                                it.contains("eng", ignoreCase = true) ||
-                                it.contains("(en)", ignoreCase = true) ||
-                                it.contains("en)", ignoreCase = true)
-                            }
-                            if (enIdx >= 0) s.setAudioTrack(enIdx)
+                            val prefIdx = preferredLanguageTrackIndex(
+                                audioNames, playerSettings.preferredAudioLanguage
+                            )
+                            if (prefIdx >= 0) s.setAudioTrack(prefIdx)
                         }
                     }
                     if (!vlcSubtitleRestored && subtitleNames.isNotEmpty()) {
@@ -681,13 +693,10 @@ fun PlayerScreen(
                         if (carrySubtitle in subtitleNames.indices) {
                             s.setSubtitleTrack(carrySubtitle)
                         } else {
-                            val enSubIdx = subtitleNames.indexOfFirst {
-                                it.contains("english", ignoreCase = true) ||
-                                it.contains("eng", ignoreCase = true) ||
-                                it.contains("(en)", ignoreCase = true) ||
-                                it.contains("en)", ignoreCase = true)
-                            }
-                            if (enSubIdx >= 0) s.setSubtitleTrack(enSubIdx)
+                            val prefSubIdx = preferredLanguageTrackIndex(
+                                subtitleNames, playerSettings.preferredSubtitleLanguage
+                            )
+                            if (prefSubIdx >= 0) s.setSubtitleTrack(prefSubIdx)
                         }
                     }
                 }
@@ -757,13 +766,10 @@ fun PlayerScreen(
                         s.setAudioTrack(carryAudio)
                     } else {
                         // Auto-select English audio if available
-                        val enIdx = audioNames.indexOfFirst {
-                            it.contains("english", ignoreCase = true) ||
-                            it.contains("eng", ignoreCase = true) ||
-                            it.contains("(en)", ignoreCase = true) ||
-                            it.contains("en)", ignoreCase = true)
-                        }
-                        if (enIdx >= 0) s.setAudioTrack(enIdx)
+                        val prefIdx = preferredLanguageTrackIndex(
+                            audioNames, playerSettings.preferredAudioLanguage
+                        )
+                        if (prefIdx >= 0) s.setAudioTrack(prefIdx)
                     }
                 }
                 if (!exoSubtitleRestored && subtitleNames.isNotEmpty()) {
@@ -772,13 +778,10 @@ fun PlayerScreen(
                         s.setSubtitleTrack(carrySubtitle)
                     } else {
                         // Auto-select English subtitle if available
-                        val enSubIdx = subtitleNames.indexOfFirst {
-                            it.contains("english", ignoreCase = true) ||
-                            it.contains("eng", ignoreCase = true) ||
-                            it.contains("(en)", ignoreCase = true) ||
-                            it.contains("en)", ignoreCase = true)
-                        }
-                        if (enSubIdx >= 0) s.setSubtitleTrack(enSubIdx)
+                        val prefSubIdx = preferredLanguageTrackIndex(
+                            subtitleNames, playerSettings.preferredSubtitleLanguage
+                        )
+                        if (prefSubIdx >= 0) s.setSubtitleTrack(prefSubIdx)
                     }
                 }
             }
@@ -824,13 +827,10 @@ fun PlayerScreen(
                         if (carryAudio in audioNames.indices) {
                             s.setAudioTrack(carryAudio)
                         } else {
-                            val enIdx = audioNames.indexOfFirst {
-                                it.contains("english", ignoreCase = true) ||
-                                it.contains("eng", ignoreCase = true) ||
-                                it.contains("(en)", ignoreCase = true) ||
-                                it.contains("en)", ignoreCase = true)
-                            }
-                            if (enIdx >= 0) s.setAudioTrack(enIdx)
+                            val prefIdx = preferredLanguageTrackIndex(
+                                audioNames, playerSettings.preferredAudioLanguage
+                            )
+                            if (prefIdx >= 0) s.setAudioTrack(prefIdx)
                         }
                     }
                     if (!vlcSubtitleRestored && subtitleNames.isNotEmpty()) {
@@ -838,13 +838,10 @@ fun PlayerScreen(
                         if (carrySubtitle in subtitleNames.indices) {
                             s.setSubtitleTrack(carrySubtitle)
                         } else {
-                            val enSubIdx = subtitleNames.indexOfFirst {
-                                it.contains("english", ignoreCase = true) ||
-                                it.contains("eng", ignoreCase = true) ||
-                                it.contains("(en)", ignoreCase = true) ||
-                                it.contains("en)", ignoreCase = true)
-                            }
-                            if (enSubIdx >= 0) s.setSubtitleTrack(enSubIdx)
+                            val prefSubIdx = preferredLanguageTrackIndex(
+                                subtitleNames, playerSettings.preferredSubtitleLanguage
+                            )
+                            if (prefSubIdx >= 0) s.setSubtitleTrack(prefSubIdx)
                         }
                     }
                 }
@@ -972,13 +969,10 @@ fun PlayerScreen(
                                         if (carryAudio in audioNames.indices) {
                                             s.setAudioTrack(carryAudio)
                                         } else {
-                                            val enIdx = audioNames.indexOfFirst {
-                                                it.contains("english", ignoreCase = true) ||
-                                                it.contains("eng", ignoreCase = true) ||
-                                                it.contains("(en)", ignoreCase = true) ||
-                                                it.contains("en)", ignoreCase = true)
-                                            }
-                                            if (enIdx >= 0) s.setAudioTrack(enIdx)
+                                            val prefIdx = preferredLanguageTrackIndex(
+                                                audioNames, playerSettings.preferredAudioLanguage
+                                            )
+                                            if (prefIdx >= 0) s.setAudioTrack(prefIdx)
                                         }
                                     }
                                     if (!vlcSubtitleRestored && subtitleNames.isNotEmpty()) {
@@ -986,13 +980,10 @@ fun PlayerScreen(
                                         if (carrySubtitle in subtitleNames.indices) {
                                             s.setSubtitleTrack(carrySubtitle)
                                         } else {
-                                            val enSubIdx = subtitleNames.indexOfFirst {
-                                                it.contains("english", ignoreCase = true) ||
-                                                it.contains("eng", ignoreCase = true) ||
-                                                it.contains("(en)", ignoreCase = true) ||
-                                                it.contains("en)", ignoreCase = true)
-                                            }
-                                            if (enSubIdx >= 0) s.setSubtitleTrack(enSubIdx)
+                                            val prefSubIdx = preferredLanguageTrackIndex(
+                                                subtitleNames, playerSettings.preferredSubtitleLanguage
+                                            )
+                                            if (prefSubIdx >= 0) s.setSubtitleTrack(prefSubIdx)
                                         }
                                     }
                                 }

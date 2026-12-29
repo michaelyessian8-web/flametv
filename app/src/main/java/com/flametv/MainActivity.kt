@@ -60,6 +60,8 @@ import com.flametv.ui.screen.RemoteScreen
 import com.flametv.ui.screen.DetailsScreen
 import com.flametv.ui.screen.HomeScreen
 import com.flametv.ui.screen.LibraryScreen
+import com.flametv.ui.screen.CloudShowScreen
+import com.flametv.data.network.TorBoxClient
 import com.flametv.ui.screen.PlayerScreen
 import com.flametv.ui.screen.SearchScreen
 import com.flametv.ui.screen.AddTorrentScreen
@@ -203,6 +205,25 @@ private fun FlameTvApp() {
             launchSingleTop = true
         }
     }
+    fun playCloud(tb: TorBoxClient.TorBoxItem) {
+        val key = viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
+        val url = if (tb.files.isNotEmpty()) {
+            TorBoxClient.playbackUrl(key, tb.id, tb.files.first().id)
+        } else {
+            TorBoxClient.playbackUrlZip(key, tb.id)
+        }
+        viewModel.setTorboxPlayback(MediaItemEntity(
+            url = url,
+            fileName = tb.name,
+            title = tb.displayTitle.ifBlank { tb.name }
+        ))
+        navController.navigate("player/0") { launchSingleTop = true }
+    }
+    fun openCloudShow(title: String) {
+        navController.navigate("cloudshow?title=${java.net.URLEncoder.encode(title, "UTF-8")}") {
+            launchSingleTop = true
+        }
+    }
 
     // Adaptive chrome: side rail on TV / large / landscape windows, bottom bar on
     // compact phone windows. Recomposes automatically when a phone rotates
@@ -285,29 +306,20 @@ private fun FlameTvApp() {
             composable("library") {
                 val allItems by viewModel.allItems.collectAsState()
                 LaunchedEffect(Unit) { viewModel.loadTorboxItems() }
-                LibraryScreen("Library", allItems, isShows = false, torboxItems = torboxItems, onOpenDetails = ::openDetails, onPlayCloud = { tb ->
-                val url = if (tb.files.isNotEmpty()) com.flametv.data.network.TorBoxClient.playbackUrl(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id, tb.files.first().id) else com.flametv.data.network.TorBoxClient.playbackUrlZip(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id)
-                viewModel.setTorboxPlayback(com.flametv.data.database.MediaItemEntity(url = url, fileName = tb.name, title = tb.name))
-                navController.navigate("player/0") { launchSingleTop = true }
-            })
+                LibraryScreen("Library", allItems, isShows = false, torboxItems = torboxItems, onOpenDetails = ::openDetails, onPlayCloud = { tb -> playCloud(tb) },
+                    onOpenCloudShow = { show -> openCloudShow(show) })
             }
             composable("movies") {
                 val allItems by viewModel.allItems.collectAsState()
                 LaunchedEffect(Unit) { viewModel.loadTorboxItems() }
-                LibraryScreen("Movies", allItems.filter { !it.isTv }, isShows = false, torboxItems = torboxItems, onOpenDetails = ::openDetails, onPlayCloud = { tb ->
-                val url = if (tb.files.isNotEmpty()) com.flametv.data.network.TorBoxClient.playbackUrl(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id, tb.files.first().id) else com.flametv.data.network.TorBoxClient.playbackUrlZip(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id)
-                viewModel.setTorboxPlayback(com.flametv.data.database.MediaItemEntity(url = url, fileName = tb.name, title = tb.name))
-                navController.navigate("player/0") { launchSingleTop = true }
-            })
+                LibraryScreen("Movies", allItems.filter { !it.isTv }, isShows = false, torboxItems = torboxItems, onOpenDetails = ::openDetails, onPlayCloud = { tb -> playCloud(tb) },
+                    onOpenCloudShow = { show -> openCloudShow(show) })
             }
             composable("tv") {
                 val allItems by viewModel.allItems.collectAsState()
                 LaunchedEffect(Unit) { viewModel.loadTorboxItems() }
-                LibraryScreen("TV Shows", allItems.filter { it.isTv }, isShows = true, torboxItems = torboxItems, onOpenDetails = ::openDetails, onPlayCloud = { tb ->
-                val url = if (tb.files.isNotEmpty()) com.flametv.data.network.TorBoxClient.playbackUrl(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id, tb.files.first().id) else com.flametv.data.network.TorBoxClient.playbackUrlZip(viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }, tb.id)
-                viewModel.setTorboxPlayback(com.flametv.data.database.MediaItemEntity(url = url, fileName = tb.name, title = tb.name))
-                navController.navigate("player/0") { launchSingleTop = true }
-            })
+                LibraryScreen("TV Shows", allItems.filter { it.isTv }, isShows = true, torboxItems = torboxItems, onOpenDetails = ::openDetails, onPlayCloud = { tb -> playCloud(tb) },
+                    onOpenCloudShow = { show -> openCloudShow(show) })
             }
             composable("sync") {
                 // Manual Sync trigger: rediscover the host and re-sync the
@@ -355,6 +367,28 @@ private fun FlameTvApp() {
 
 
 
+            composable(
+                route = "cloudshow?title={title}",
+                arguments = listOf(navArgument("title") { type = NavType.StringType; defaultValue = "" })
+            ) { entry ->
+                val show = entry.arguments?.getString("title").orEmpty()
+                val norm = show.replace(Regex("""\s+"""), " ").trim().lowercase()
+                val eps = torboxItems.filter { tb ->
+                    val label = tb.showTitle.ifBlank {
+                        tb.displayTitle.replace(Regex("""\s*[-–]\s*S\d{1,2}E\d{1,2}.*$""", RegexOption.IGNORE_CASE), "")
+                    }
+                    val key = label.replace(Regex("""\s+"""), " ").trim().lowercase()
+                    key == norm && Regex("""S\d{1,2}E\d{1,2}""", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(tb.displayTitle.ifBlank { tb.name } + " " + tb.name)
+                }
+                CloudShowScreen(
+                    showTitle = show,
+                    episodes = eps,
+                    posterUrl = eps.firstOrNull()?.posterPath?.let { "https://image.tmdb.org/t/p/w500$it" } ?: "",
+                    onPlayCloud = { tb -> playCloud(tb) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
             composable(
                 route = "details/{itemId}",
                 arguments = listOf(navArgument("itemId") { type = NavType.IntType })

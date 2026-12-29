@@ -42,6 +42,8 @@ object TorBoxClient {
         val posterPath: String? = null,
         /** AI/TMDB-cleaned display title (falls back to [name] when blank). */
         val displayTitle: String = "",
+        /** Show/movie title without the SxxExx suffix, used to group episodes. */
+        val showTitle: String = "",
         /** Unique positive id for library cards (episodes share [id] = torrent id). */
         val cardId: Int = 0
     )

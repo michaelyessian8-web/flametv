@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.OutlinedTextField
@@ -24,10 +26,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.flametv.data.database.MediaItemEntity
 import com.flametv.data.network.TorBoxClient
 import com.flametv.ui.LibraryViewModel
@@ -37,6 +41,28 @@ import com.flametv.ui.distinctMovies
 import com.flametv.ui.pagePadding
 import com.flametv.ui.theme.BackgroundBlack
 import com.flametv.ui.theme.TextSecondary
+import com.flametv.ui.tvClickable
+
+private val episodeMarker = Regex("""S\d{1,2}E\d{1,2}""", RegexOption.IGNORE_CASE)
+private val episodeNumber = Regex("""S(\d{1,2})E(\d{1,2})""", RegexOption.IGNORE_CASE)
+
+/** Movies / TV Shows library - adaptive poster grid. */
+private fun normalizeShowTitle(raw: String): String =
+    raw.replace(Regex("""\s*[\(\[]\s*(?:19|20)\d{2}\s*[\)\]]\s*$"""), "")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+        .lowercase()
+
+/** Show title for a cloud card, stripped of any SxxExx / episode noise. */
+private fun cloudShowLabel(tb: TorBoxClient.TorBoxItem): String {
+    val raw = tb.showTitle.ifBlank {
+        tb.displayTitle.replace(Regex("""\s*[-–]\s*S\d{1,2}E\d{1,2}.*$""", RegexOption.IGNORE_CASE), "")
+    }
+    return raw.trim().ifBlank { tb.name }
+}
+
+private fun cloudPosterUrl(tb: TorBoxClient.TorBoxItem): String =
+    tb.posterPath?.let { "https://image.tmdb.org/t/p/w500$it" } ?: ""
 
 /**
  * Adaptive poster grid shared by Movies / TV Shows / Search.
@@ -48,9 +74,11 @@ import com.flametv.ui.theme.TextSecondary
 private fun PosterGrid(
     display: List<MediaItemEntity>,
     torboxItems: List<TorBoxClient.TorBoxItem> = emptyList(),
+    cloudShowCardIds: Set<Int> = emptySet(),
     topPadding: androidx.compose.ui.unit.Dp = 0.dp,
     onOpenDetails: (MediaItemEntity) -> Unit,
-    onPlayCloud: (TorBoxClient.TorBoxItem) -> Unit = {}
+    onPlayCloud: (TorBoxClient.TorBoxItem) -> Unit = {},
+    onOpenCloudShow: (Int) -> Unit = {}
 ) {
     val torboxNames = torboxItems.map { it.name.lowercase() }.toSet()
     val pagePad = pagePadding()
@@ -71,10 +99,14 @@ private fun PosterGrid(
                         }
                         PosterCard(item = item, width = cellWidth, torboxAvailable = torboxAvailable, onClick = {
                             if (item.id < 0) {
-                                val tb = torboxItems.firstOrNull {
-                                    -(if (it.cardId != 0) it.cardId else it.id) == item.id
+                                if (item.id in cloudShowCardIds) {
+                                    onOpenCloudShow(item.id)
+                                } else {
+                                    val tb = torboxItems.firstOrNull {
+                                        -(if (it.cardId != 0) it.cardId else it.id) == item.id
+                                    }
+                                    if (tb != null) onPlayCloud(tb) else onOpenDetails(item)
                                 }
-                                if (tb != null) onPlayCloud(tb) else onOpenDetails(item)
                             } else onOpenDetails(item)
                         })
                     }
@@ -84,13 +116,6 @@ private fun PosterGrid(
     }
 }
 
-/** Movies / TV Shows library - adaptive poster grid. */
-private fun normalizeShowTitle(raw: String): String =
-    raw.replace(Regex("""\s*[\(\[]\s*(?:19|20)\d{2}\s*[\)\]]\s*$"""), "")
-        .replace(Regex("""\s+"""), " ")
-        .trim()
-        .lowercase()
-
 @Composable
 fun LibraryScreen(
     title: String,
@@ -98,27 +123,60 @@ fun LibraryScreen(
     isShows: Boolean,
     torboxItems: List<TorBoxClient.TorBoxItem> = emptyList(),
     onOpenDetails: (MediaItemEntity) -> Unit,
-    onPlayCloud: (TorBoxClient.TorBoxItem) -> Unit = {}
+    onPlayCloud: (TorBoxClient.TorBoxItem) -> Unit = {},
+    onOpenCloudShow: (String) -> Unit = {}
 ) {
-    // Merge TorBox cloud titles into the library display so there's no
-    // separate tab. Convert cloud items to MediaItemEntity (negative ids
-    // to avoid colliding with real rows).
-    val cloudAsItems = torboxItems.map { tb ->
-        val cleanTitle = tb.displayTitle.ifBlank { tb.name }
-        val parsed = com.flametv.data.parser.TorrentFilenameParser.parse(tb.name)
-        MediaItemEntity(
-            id = -(if (tb.cardId != 0) tb.cardId else tb.id),
-            url = "",
-            fileName = tb.name,
-            title = cleanTitle,
-            isTv = parsed.isTv || Regex("""S\d{1,2}E\d{1,2}""", RegexOption.IGNORE_CASE).containsMatchIn(cleanTitle),
-            posterUrl = tb.posterPath?.let { "https://image.tmdb.org/t/p/w500$it" } ?: "",
-            tmdbId = null
-        )
+    // Merge TorBox cloud titles into the library display (no separate tab).
+    // TV season packs collapse to ONE poster per show; tapping it opens the
+    // episode list so any episode can be played without repeating the poster.
+    val episodeGroups = linkedMapOf<String, MutableList<TorBoxClient.TorBoxItem>>()
+    val movies = linkedMapOf<String, TorBoxClient.TorBoxItem>()
+    torboxItems.forEach { tb ->
+        val label = tb.displayTitle.ifBlank { tb.name }
+        val showKey = normalizeShowTitle(cloudShowLabel(tb))
+        if (episodeMarker.containsMatchIn(label) || episodeMarker.containsMatchIn(tb.name)) {
+            episodeGroups.getOrPut(showKey) { mutableListOf() }.add(tb)
+        } else if (showKey.isNotBlank() && !movies.containsKey(showKey)) {
+            movies[showKey] = tb
+        }
+    }
+    var nextShowCardId = -10_000_000
+    val cloudShowCardIds = mutableSetOf<Int>()
+    val showCardTitles = mutableMapOf<Int, String>()
+    val cloudCards = buildList {
+        episodeGroups.forEach { (_, eps) ->
+            val first = eps.first()
+            val cardId = nextShowCardId--
+            val showLabel = cloudShowLabel(first)
+            cloudShowCardIds.add(cardId)
+            showCardTitles[cardId] = showLabel
+            add(MediaItemEntity(
+                id = cardId,
+                url = "",
+                fileName = first.name,
+                title = showLabel,
+                isTv = true,
+                posterUrl = cloudPosterUrl(first),
+                tmdbId = null
+            ))
+        }
+        movies.forEach { (_, tb) ->
+            add(MediaItemEntity(
+                id = -(if (tb.cardId != 0) tb.cardId else tb.id),
+                url = "",
+                fileName = tb.name,
+                title = tb.displayTitle.ifBlank { tb.name },
+                isTv = false,
+                posterUrl = cloudPosterUrl(tb),
+                tmdbId = null
+            ))
+        }
     }
     val baseDisplay = if (isShows) groupedShows(items.filter { it.isTv }) else distinctMovies(items)
-    val cloudFiltered = cloudAsItems.filter { ci ->
-        if (isShows) ci.isTv else !ci.isTv
+    val cloudFiltered = when {
+        title.equals("Movies", ignoreCase = true) -> cloudCards.filter { !it.isTv }
+        isShows -> cloudCards.filter { it.isTv }
+        else -> cloudCards
     }
     // Dedupe: a title already in the local library (or repeated) appears once.
     val seen = LinkedHashSet<String>()
@@ -145,7 +203,84 @@ fun LibraryScreen(
                 )
             }
         } else {
-            PosterGrid(display = display, torboxItems = torboxItems, onOpenDetails = onOpenDetails, onPlayCloud = onPlayCloud)
+            PosterGrid(
+                display = display,
+                torboxItems = torboxItems,
+                cloudShowCardIds = cloudShowCardIds,
+                onOpenDetails = onOpenDetails,
+                onPlayCloud = onPlayCloud,
+                onOpenCloudShow = { id -> showCardTitles[id]?.let(onOpenCloudShow) }
+            )
+        }
+    }
+}
+
+/** Episode picker for a single cloud TV show (one poster in Library/TV Shows). */
+@Composable
+fun CloudShowScreen(
+    showTitle: String,
+    episodes: List<TorBoxClient.TorBoxItem>,
+    posterUrl: String,
+    onPlayCloud: (TorBoxClient.TorBoxItem) -> Unit,
+    onBack: () -> Unit
+) {
+    val pagePad = pagePadding()
+    val sorted = remember(episodes) {
+        episodes.sortedWith(compareBy<TorBoxClient.TorBoxItem> { tb ->
+            val m = episodeNumber.find(tb.name)
+            (m?.groupValues?.get(1)?.toIntOrNull() ?: 99) * 1000 +
+                (m?.groupValues?.get(2)?.toIntOrNull() ?: 999)
+        })
+    }
+    LazyColumn(
+        Modifier.fillMaxSize().background(BackgroundBlack),
+        contentPadding = PaddingValues(start = pagePad, end = pagePad, top = 24.dp, bottom = 48.dp)
+    ) {
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                Text(
+                    "← Back", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.tvClickable(onBack).padding(8.dp)
+                )
+                if (posterUrl.isNotBlank()) {
+                    AsyncImage(
+                        posterUrl, null,
+                        Modifier.width(110.dp).height(160.dp),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(showTitle, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${sorted.size} cloud episode${if (sorted.size == 1) "" else "s"}",
+                        color = TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+            }
+        }
+        items(sorted, key = { it.cardId }) { ep ->
+            val m = episodeNumber.find(ep.name)
+            val badge = if (m != null) "S%02dE%02d".format(m.groupValues[1].toInt(), m.groupValues[2].toInt()) else "▶"
+            val epLabel = ep.name.substringAfterLast('/').substringBeforeLast('.')
+                .replace(episodeNumber, "")
+                .replace(Regex("""[._]+"""), " ")
+                .trim(' ', '-', '.', '_')
+            Row(
+                Modifier.fillMaxWidth().tvClickable { onPlayCloud(ep) }
+                    .background(Color(0xFF1C1C22), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(badge, color = Color(0xFFFF5252), fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.width(76.dp))
+                Text(epLabel, color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Text("▶", color = TextSecondary, fontSize = 16.sp)
+            }
+            androidx.compose.foundation.layout.Spacer(Modifier.height(10.dp))
         }
     }
 }
