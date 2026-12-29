@@ -92,9 +92,9 @@ fun TorBoxScreen(
                                         contentDescription = null,
                                         modifier = Modifier
                                             .size(64.dp)
-                                            .clip(compose.foundation.shape.RoundedCornerShape(8.dp))
+                                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
                                             .weight(0f),
-                                        contentScale = androidx.compose.ui.graphics.ContentScale.Crop
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                     )
                                 } else {
                                     Box(
