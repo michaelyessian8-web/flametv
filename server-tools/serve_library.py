@@ -1546,6 +1546,19 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             self._download_page(True)
             return
         if clean in ("/install", "/install.apk"):
+            # APK bootstrap is LOCAL-ONLY: a device must join the hotspot
+            # (or LAN) to install. Remote/internet clients get 403 - the
+            # public install path is deliberately closed so tokens are
+            # never handed to uncontrolled installs.
+            if not self._is_local_client():
+                self.send_response(403)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                body = b"Install is only available on the local network. Join the FlameServer-Direct hotspot."
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(body)
+                return
             self._serve_install_apk()
             return
         if self.path.split("?", 1)[0].rstrip("/") == "/flametv-version.json":

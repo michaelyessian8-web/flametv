@@ -21,6 +21,10 @@ data class ServerSettings(
     val password: String = "",
     val tmdbApiKey: String = "",
     val torboxApiKey: String = "",
+    /** Server auth token: generated on the client, copied to the Debian host's
+     *  FLAMETV_AUTH_TOKEN env var. Required for remote (internet) access;
+     *  local hotspot/LAN clients are auto-authorized. */
+    val serverAuthToken: String = "",
     /** Auto-skip opening credits/recaps on TV episodes (player setting). */
     val autoSkipOpening: Boolean = false
 )
@@ -37,6 +41,7 @@ class PreferencesRepository(context: Context) {
         private val PASSWORD = stringPreferencesKey("password")
         private val TMDB_KEY = stringPreferencesKey("tmdb_api_key")
         private val TORBOX_KEY = stringPreferencesKey("torbox_api_key")
+        private val SERVER_AUTH_KEY = stringPreferencesKey("server_auth_token")
         private val HOST_SERVER = booleanPreferencesKey("host_server_enabled")
         private val AUTO_SKIP_OPENING = booleanPreferencesKey("auto_skip_opening")
     }
@@ -56,6 +61,7 @@ class PreferencesRepository(context: Context) {
             tmdbApiKey = p[TMDB_KEY]?.takeIf { it.isNotBlank() }
                 ?: BuildConfig.TMDB_API_KEY,
             torboxApiKey = p[TORBOX_KEY] ?: "",
+            serverAuthToken = p[SERVER_AUTH_KEY] ?: "",
             autoSkipOpening = p[AUTO_SKIP_OPENING] ?: false
         )
     }
@@ -89,6 +95,7 @@ class PreferencesRepository(context: Context) {
             p[PASSWORD] = settings.password
             p[TMDB_KEY] = settings.tmdbApiKey.trim()
             p[TORBOX_KEY] = settings.torboxApiKey.trim()
+            p[SERVER_AUTH_KEY] = settings.serverAuthToken.trim()
             p[AUTO_SKIP_OPENING] = settings.autoSkipOpening
         }
         if (mirrorForHosting) {
