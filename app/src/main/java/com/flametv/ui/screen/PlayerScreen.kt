@@ -508,10 +508,10 @@ fun PlayerScreen(
             "audio" -> {
                 val session = exoSession ?: vlcSession
                 val names = audioOptions
-                val current = session?.getCurrentAudioTrackIndex()
-                if (names.isNotEmpty() && session != null) {
+                val current = session?.getCurrentAudioTrackIndex() ?: -1
+                if (names.isNotEmpty()) {
                     val next = if (current < 0 || current >= names.size) 0 else (current + 1) % names.size
-                    session.setAudioTrack(next)
+                    session?.setAudioTrack(next)
                     hint = names[next].take(32)
                 }
             }
