@@ -82,9 +82,33 @@ jobs:
           # Baked into the APK as BuildConfig.TMDB_API_KEY so installs work
           # without typing the key in Server Setup. Empty if unset.
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TORBOX_API_KEY: ${{ secrets.TORBOX_API_KEY }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify baked API keys (no secrets printed)
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TORBOX_API_KEY: ${{ secrets.TORBOX_API_KEY }}
+        run: |
+          python3 - << 'PY'
+          import json, urllib.request
+          if TORBOX_API_KEY:
+              try:
+                  req = urllib.request.Request(
+                      "https://api.torbox.app/v1/api/torrents/mylist",
+                      headers={"Authorization": "Bearer " + TORBOX_API_KEY})
+                  with urllib.request.urlopen(req, timeout=15) as r:
+                      d = json.load(r)
+                  data = d.get("data")
+                  items = data if isinstance(data, list) else (data or {}).get("items", [])
+                  print("TorBox key:", "OK, %d items" % len(items) if d.get("success") else "INVALID (%s)" % d.get("error"))
+              except Exception as e:
+                  print("TorBox key: check failed (%s)" % type(e).__name__)
+          else:
+              print("TorBox key: not set")
+          PY
 
       - name: Stage APK
         run: |
