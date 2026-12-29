@@ -57,6 +57,7 @@ import com.flametv.automation.DeviceRole
 import com.flametv.ui.LibraryViewModel
 import com.flametv.ui.screen.DiscoverScreen
 import com.flametv.ui.screen.RemoteScreen
+import com.flametv.player.RemoteBridge
 import com.flametv.ui.screen.DetailsScreen
 import com.flametv.ui.screen.HomeScreen
 import com.flametv.ui.screen.LibraryScreen
@@ -114,6 +115,8 @@ private fun railDestinationsFor(isTelevision: Boolean, torboxAuthorized: Boolean
     add(RailDestination("sync", "Sync Library", "⟳"))
     // Magnet/torrent adder moved off Discover into its own phone-only tab
     if (!isTelevision) add(RailDestination("addtorrent", "Add Torrent", "◆"))
+    // Phone-only TV remote: controls the TV over the FlameServer :8000 link
+    if (!isTelevision) add(RailDestination("remote", "TV Remote", "📱"))
     if (!torboxAuthorized) add(RailDestination("torbox-auth", "TorBox Auth", "🔑"))
     // AI & Playback Optimization settings (phone and TV)
     add(RailDestination("settings", "Settings", "⚙"))
@@ -189,6 +192,28 @@ private fun FlameTvApp() {
         DirectLink.autoStart(serverContext, hostEnabled)
         viewModel.autoSetupAndSync()
         viewModel.refreshAIStatus()
+        // TV remote bridge: polls the FlameServer host for remote-control
+        // commands pushed from the phone app. TV-only; starts once the
+        // server URL is known so the phone can control this TV over the
+        // FlameServer :8000 link (hotspot, LAN, or Wi-Fi Direct).
+        val config = LocalConfiguration.current
+        val isTelevision =
+            (config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+        val settingsState by viewModel.settings.collectAsState()
+        val remoteBridge = remember(serverContext, settingsState.serverUrl) {
+            RemoteBridge(
+                context = serverContext,
+                activity = this@MainActivity,
+                viewModel = viewModel,
+                serverBase = settingsState.serverUrl.trimEnd('/').let { if (it.isEmpty()) "" else it }
+            )
+        }
+        LaunchedEffect(settingsState.serverUrl, isTelevision) {
+            remoteBridge.stop()
+            if (isTelevision && settingsState.serverUrl.isNotBlank()) {
+                remoteBridge.start()
+            }
+        }
         // Library auto-refresh: newly finished downloads appear within a
         // minute without reopening the app or visiting Server Setup.
         while (true) {
@@ -353,7 +378,7 @@ private fun FlameTvApp() {
                 AddTorrentScreen(viewModel = viewModel)
             }
             composable("remote") {
-                RemoteScreen()
+                RemoteScreen(viewModel = viewModel)
             }
             composable("settings") {
                 AISettingsScreen(

@@ -134,6 +134,45 @@ _PROBE_CACHE = {}
 # server spawned but lost track of.
 _active_transcodes = {}
 
+# Remote-control command queue: phone app posts commands via
+# POST /api/remote/send; the TV long-polls GET /api/remote/poll?since=<seq>.
+# Commands are local-only / token-gated and restricted to a strict allowlist.
+# Each entry: {"seq": int, "cmd": str, "op": str|None, "ms": int|None, "ts": float}
+_remote_cmds = []
+_remote_seq = 0
+_remote_lock = __import__("threading").Lock()
+_MAX_REMOTE_CMDS = 200
+
+
+def _remote_allow(op):
+    return op in {
+        "up", "down", "left", "right", "ok", "back", "home",
+        "play", "pause", "volup", "voldown", "seek", "stop", "menu",
+    }
+
+
+def _remote_push(cmd, op=None, ms=None):
+    global _remote_seq
+    with _remote_lock:
+        _remote_seq += 1
+        entry = {
+            "seq": _remote_seq,
+            "cmd": cmd,
+            "op": op,
+            "ms": int(ms) if ms else None,
+            "ts": time.time(),
+        }
+        _remote_cmds.append(entry)
+        # Cap the queue so a disconnected TV never lets it grow unbounded.
+        if len(_remote_cmds) > _MAX_REMOTE_CMDS:
+            del _remote_cmds[: len(_remote_cmds) - _MAX_REMOTE_CMDS]
+        return _remote_seq
+
+
+def _remote_pop(since):
+    with _remote_lock:
+        return [e for e in _remote_cmds if e["seq"] > since], _remote_seq
+
 
 def _kill_proc(proc, why):
     try:
@@ -1500,6 +1539,25 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             except Exception as error:  # noqa: BLE001
                 self._send_json({"ok": False, "detail": str(error)}, 500)
             return
+        if clean == "/api/remote/send":
+            # Phone app pushes a remote-control command; TV polls /api/remote/poll.
+            # Local-only / token-gated; strict command allowlist.
+            if not self._authorized():
+                self._send_json({"ok": False, "detail": "unauthorized"}, 401)
+                return
+            try:
+                body = self._read_json_body()
+                cmd = str(body.get("cmd") or "ctl").strip()
+                op = str(body.get("op") or "").strip()
+                ms = body.get("ms")
+                if cmd not in ("cast", "ctl") or (cmd == "ctl" and not _remote_allow(op)):
+                    self._send_json({"ok": False, "detail": "bad command"}, 400)
+                    return
+                _remote_push(cmd, op=op, ms=ms)
+                self._send_json({"ok": True, "seq": _remote_seq})
+            except Exception as error:  # noqa: BLE001
+                self._send_json({"ok": False, "detail": str(error)}, 500)
+            return
         if clean == "/api/torbox/key":
             # Local-only: phone pushes its TorBox API key; TV fetches it.
             if not self._is_local_client():
@@ -2231,6 +2289,29 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                         self._send_json({"ok": True, **_ai.ai_status()})
                 except Exception as error:  # noqa: BLE001
                     self._send_json({"ok": False, "provider": "local-only", "detail": str(error)}, 500)
+            return
+        if clean == "/api/remote/poll":
+            # TV long-polls for remote-control commands from the phone.
+            # Local-only / token-gated.
+            if not self._authorized():
+                self._send_json({"ok": False, "detail": "unauthorized"}, 401)
+                return
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            since = int((q.get("since") or ["0"])[0])
+            # Long-poll up to 25s for a new command.
+            deadline = time.time() + 25
+            last_seq = since
+            while time.time() < deadline:
+                cmds, current_seq = _remote_pop(since)
+                if cmds:
+                    break
+                time.sleep(0.5)
+                cmds, current_seq = _remote_pop(since)
+                if cmds:
+                    break
+            cmds, current_seq = _remote_pop(since)
+            self._send_json({"ok": True, "since": since, "seq": current_seq, "cmds": cmds})
             return
         if self.path.split("?", 1)[0].rstrip("/") == "/library/torrents":
             if self._require_auth():
