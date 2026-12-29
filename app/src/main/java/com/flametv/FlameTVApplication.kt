@@ -16,6 +16,17 @@ import java.util.concurrent.TimeUnit
 class FlameTVApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Always display English UI/metadata regardless of TV system locale.
+        java.util.Locale.setDefault(java.util.Locale.ENGLISH)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            runCatching {
+                getSystemService(android.content.Context.LOCALE_SERVICE)?.let { lm ->
+                    val manager = lm as android.app.LocaleManager
+                    manager.applicationLocales =
+                        android.os.LocaleList.forLanguageTags("en")
+                }
+            }
+        }
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)

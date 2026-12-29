@@ -155,7 +155,7 @@ object TorBoxClient {
         if (tmdbApiKey.isBlank() || title.isBlank()) return null
         return try {
             val encoded = java.net.URLEncoder.encode(title, "UTF-8")
-            val url = "https://api.themoviedb.org/3/search/multi?api_key=$tmdbApiKey&query=$encoded&include_adult=false"
+            val url = "https://api.themoviedb.org/3/search/multi?api_key=$tmdbApiKey&query=$encoded&include_adult=false&language=en-US"
             val req = Request.Builder().url(url).header("User-Agent", "FlameTV/1.6").get().build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null

@@ -226,12 +226,12 @@ def ai_rewrite_query(title: str, year: Optional[int] = None) -> str:
 
     year_str = f" ({year})" if year else ""
     messages = [
-        {"role": "system", "content": "You are a search-query optimizer. Return JSON only."},
+        {"role": "system", "content": "You are a search-query optimizer. Always respond in English only. Return JSON only."},
         {"role": "user", "content": json.dumps({
             "task": "rewrite_query",
             "title": title,
             "year": year_str,
-            "instruction": "Produce a concise, search-friendly query string for finding this movie or TV show on torrent indexers. Strip noise words, keep the title and year. Output {\"query\": \"...\"}.",
+            "instruction": "Produce a concise English search-friendly query string for finding this movie or TV show on torrent indexers. Strip noise words, keep the official English title and year. Output {\"query\": \"...\"}.",
         })},
     ]
     result = _chat_completions(messages)
@@ -266,9 +266,9 @@ def ai_parse_search_query(query: str) -> dict:
                    "Extract: media_type (movie/tv/show/series), year (int), actor (string), "
                    "genre (string), keyword (string), title (string). "
                    'Output {"media_type": "movie|tv", "year": 2008, "actor": "adam sandler", ...}. '
-                   "Only include fields that are clearly specified.")
+                   "Use the official English title. Only include fields that are clearly specified.")
     messages = [
-        {"role": "system", "content": "You are a media search query parser. Return JSON only."},
+        {"role": "system", "content": "You are a media metadata parser. Always respond in English only. Return JSON only."},
         {"role": "user", "content": json.dumps({
             "task": "parse_search_query",
             "query": query,
