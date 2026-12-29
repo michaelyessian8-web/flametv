@@ -62,21 +62,32 @@ fun TorBoxScreen(
                 items.isEmpty() -> Text("No cached videos found in TorBox.", color = TextSecondary, fontSize = 16.sp)
                 else -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(items) { item ->
+                        var expanded by remember { mutableStateOf(false) }
                         Column(Modifier.fillMaxWidth().background(Color(0xFF1A1A22)).padding(12.dp)) {
-                            Text(item.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            item.files.forEach { f ->
-                                Text(
-                                    "  ▶ ${f.name}",
-                                    color = Color(0xFF4CAF50),
-                                    fontSize = 14.sp,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(item.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text(if (expanded) "▲" else "▼", color = TextSecondary, fontSize = 14.sp)
+                            }
+                            if (expanded) {
+                                Spacer(Modifier.height(8.dp))
+                                item.files.forEach { f ->
+                                    Button(
+                                        onClick = {
                                             val url = TorBoxClient.playbackUrl(apiKey, item.id, f.id)
                                             onPlay(MediaItemEntity(url = url, fileName = f.name, title = item.name))
-                                        }
-                                        .padding(vertical = 4.dp)
-                                )
+                                        },
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(48.dp),
+                                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF2A2A3A),
+                                            contentColor = Color(0xFF4CAF50)
+                                        )
+                                    ) {
+                                        Text("▶ ${f.name}", fontSize = 14.sp, maxLines = 1)
+                                    }
+                                }
                             }
                         }
                     }
