@@ -82,6 +82,26 @@ fun TorBoxAuthScreen(
                 Text("✅ API key saved (${settings.torboxApiKey.take(8)}…)", color = Color(0xFF4CAF50), fontSize = 14.sp)
             }
 
+            Spacer(Modifier.height(16.dp))
+
+            // Server auth token: generate one to use for remote (internet)
+            // access. Copy it to the Debian host's FLAMETV_AUTH_TOKEN env var.
+            if (settings.serverAuthToken.isNotBlank()) {
+                Text("Server auth token saved (${settings.serverAuthToken.take(8)}…)", color = Color(0xFF4CAF50), fontSize = 14.sp)
+            }
+            Button(
+                onClick = { viewModel.generateServerAuthToken() },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A32), contentColor = Color.White),
+                modifier = Modifier.height(40.dp).tvActivate { viewModel.generateServerAuthToken() }
+            ) {
+                Text("Generate Token", fontSize = 14.sp)
+            }
+            if (settings.serverAuthToken.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text("Set this on the server:", color = TextSecondary, fontSize = 14.sp)
+                Text("FLAMETV_AUTH_TOKEN=" + settings.serverAuthToken, color = Color.White, fontSize = 14.sp)
+            }
+
             Spacer(Modifier.height(8.dp))
 
             TextButton(onClick = { showDeviceCode = !showDeviceCode }) {

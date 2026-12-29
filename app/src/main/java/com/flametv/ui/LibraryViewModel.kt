@@ -1010,6 +1010,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** Generates a random server auth token and saves it.
+     *  The user copies it to the Debian host's FLAMETV_AUTH_TOKEN env var. */
+    fun generateServerAuthToken() {
+        viewModelScope.launch {
+            val token = java.util.UUID.randomUUID().toString().replace("-", "") + java.util.UUID.randomUUID().toString().replace("-", "")
+            val current = preferences.settings.first()
+            preferences.save(current.copy(serverAuthToken = token), mirrorForHosting = false)
+        }
+    }
+
     /** Persists the TorBox API key as soon as it is edited. */
     fun saveTorboxKey(key: String) {
         viewModelScope.launch {
