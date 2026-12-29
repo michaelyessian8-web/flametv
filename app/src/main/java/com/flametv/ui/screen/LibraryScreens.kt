@@ -71,7 +71,9 @@ private fun PosterGrid(
                         }
                         PosterCard(item = item, width = cellWidth, torboxAvailable = torboxAvailable, onClick = {
                             if (item.id < 0) {
-                                val tb = torboxItems.firstOrNull { -it.id == item.id }
+                                val tb = torboxItems.firstOrNull {
+                                    -(if (it.cardId != 0) it.cardId else it.id) == item.id
+                                }
                                 if (tb != null) onPlayCloud(tb) else onOpenDetails(item)
                             } else onOpenDetails(item)
                         })
@@ -105,7 +107,7 @@ fun LibraryScreen(
         val cleanTitle = tb.displayTitle.ifBlank { tb.name }
         val parsed = com.flametv.data.parser.TorrentFilenameParser.parse(tb.name)
         MediaItemEntity(
-            id = -tb.id,
+            id = -(if (tb.cardId != 0) tb.cardId else tb.id),
             url = "",
             fileName = tb.name,
             title = cleanTitle,

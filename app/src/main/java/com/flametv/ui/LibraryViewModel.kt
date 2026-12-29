@@ -110,9 +110,22 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private var torboxEnrichJob: Job? = null
 
-    /** Fetch TorBox cloud library items, then auto-clean titles with AI and
-     *  attach TMDB posters in the background. Call from screens that need
-     *  TorBox availability badges. */
+    private fun cleanAiTitle(base: String, name: String): String {
+        if (base.isBlank()) return ""
+        val encoded = java.net.URLEncoder.encode(name, "UTF-8")
+        val conn = java.net.URL("$base/api/ai/title?name=$encoded").openConnection()
+            as java.net.HttpURLConnection
+        conn.connectTimeout = 4000
+        conn.readTimeout = 12000
+        val body = conn.inputStream.bufferedReader().readText()
+        conn.disconnect()
+        return runCatching { org.json.JSONObject(body).optString("title", "").trim() }
+            .getOrDefault("")
+    }
+
+    /** Fetch TorBox cloud library items, expand multi-episode season packs into
+     *  individual episode cards, then auto-clean titles with AI and attach
+     *  TMDB posters in the background (no APK reinstall needed). */
     fun loadTorboxItems() {
         viewModelScope.launch(Dispatchers.IO) {
             val settings = preferences.settings.first()
@@ -121,39 +134,58 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 _torboxItems.value = emptyList()
                 return@launch
             }
-            val items = runCatching { TorBoxClient.getLibrary(apiKey) }.getOrDefault(emptyList())
-            _torboxItems.value = items
-            if (items.isEmpty()) return@launch
+            val raw = runCatching { TorBoxClient.getLibrary(apiKey) }.getOrDefault(emptyList())
+            // Season packs contain one video file per episode; expose each
+            // episode as its own playable card instead of a single season blob.
+            val episodeRegex = Regex("""S\d{1,2}E\d{1,2}""", RegexOption.IGNORE_CASE)
+            val expanded = mutableListOf<TorBoxClient.TorBoxItem>()
+            for (tb in raw) {
+                val videoFiles = tb.files.filter { episodeRegex.containsMatchIn(it.name) }
+                if (videoFiles.size > 1) {
+                    for (f in videoFiles) {
+                        val epName = f.name.substringAfterLast('/')
+                        expanded.add(tb.copy(
+                            name = epName,
+                            files = listOf(f),
+                            displayTitle = "",
+                            posterPath = tb.posterPath,
+                            cardId = 0
+                        ))
+                    }
+                } else {
+                    expanded.add(tb.copy(cardId = 0))
+                }
+            }
+            val entries = expanded.mapIndexed { idx, tb -> tb.copy(cardId = idx + 1) }
+            _torboxItems.value = entries
+            if (entries.isEmpty()) return@launch
             torboxEnrichJob?.cancel()
             torboxEnrichJob = viewModelScope.launch(Dispatchers.IO) {
                 val tmdbKey = settings.tmdbApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
                 val base = settings.serverUrl.trimEnd('/')
-                val enriched = items.take(40).map { tb ->
+                val posterCache = mutableMapOf<String, String?>()
+                var aiCalls = 0
+                val enriched = entries.map { tb ->
                     val parsed = TorrentFilenameParser.parse(tb.name)
-                    var title = parsed.title.ifBlank { tb.name }
-                    // Messy torrent name? Ask the host's AI title cleaner.
-                    val looksMessy = title.contains('.') || title.contains('_') ||
-                        title.contains('[') || title.length > 60
-                    if (looksMessy && base.isNotBlank()) {
-                        val aiTitle = runCatching {
-                            val encoded = java.net.URLEncoder.encode(tb.name, "UTF-8")
-                            val conn = java.net.URL("$base/api/ai/title?name=$encoded").openConnection()
-                                as java.net.HttpURLConnection
-                            conn.connectTimeout = 4000
-                            conn.readTimeout = 12000
-                            val body = conn.inputStream.bufferedReader().readText()
-                            conn.disconnect()
-                            runCatching {
-                                org.json.JSONObject(body).optString("title", "").trim()
-                            }.getOrDefault("")
-                        }.getOrDefault("")
-                        if (aiTitle.isNotBlank()) title = aiTitle
+                    var showTitle = parsed.title.ifBlank { tb.name }
+                    val looksMessy = showTitle.contains('.') || showTitle.contains('_') ||
+                        showTitle.contains('[') || showTitle.length > 60
+                    if (looksMessy && base.isNotBlank() && aiCalls < 15) {
+                        aiCalls++
+                        val aiTitle = runCatching { cleanAiTitle(base, tb.name) }.getOrDefault("")
+                        if (aiTitle.isNotBlank()) showTitle = aiTitle
                     }
+                    val label = if (parsed.season != null && parsed.episode != null)
+                        "$showTitle - S%02dE%02d".format(parsed.season, parsed.episode)
+                    else showTitle
                     val poster = if (tmdbKey.isNotBlank())
-                        TorBoxClient.tmdbPosterPath(tmdbKey, title)
+                        posterCache.getOrPut(showTitle.lowercase()) {
+                            runCatching { TorBoxClient.tmdbPosterPath(tmdbKey, showTitle) }
+                                .getOrNull()
+                        }
                     else null
-                    tb.copy(displayTitle = title, posterPath = poster)
-                } + items.drop(40)
+                    tb.copy(displayTitle = label, posterPath = poster)
+                }
                 _torboxItems.value = enriched
             }
         }

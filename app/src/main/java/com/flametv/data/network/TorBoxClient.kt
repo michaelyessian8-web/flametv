@@ -39,7 +39,9 @@ object TorBoxClient {
         val files: List<TorBoxFile>,
         val posterPath: String? = null,
         /** AI/TMDB-cleaned display title (falls back to [name] when blank). */
-        val displayTitle: String = ""
+        val displayTitle: String = "",
+        /** Unique positive id for library cards (episodes share [id] = torrent id). */
+        val cardId: Int = 0
     )
 
     private val VIDEO_EXTS = setOf("mp4", "mkv", "avi", "mov", "webm", "m4v", "ts")
