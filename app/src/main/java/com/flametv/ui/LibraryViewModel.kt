@@ -92,6 +92,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ServerSettings())
 
     val allItems: StateFlow<List<MediaItemEntity>> = repository.observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     // In-memory TorBox cloud item being played (not stored in Room).
     private val _torboxPlaybackItem = MutableStateFlow<MediaItemEntity?>(null)
@@ -99,7 +100,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun setTorboxPlayback(item: MediaItemEntity) { _torboxPlaybackItem.value = item }
     fun clearTorboxPlayback() { _torboxPlaybackItem.value = null }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val continueWatching: StateFlow<List<MediaItemEntity>> = repository.observeContinueWatching()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

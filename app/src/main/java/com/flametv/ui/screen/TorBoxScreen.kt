@@ -29,7 +29,7 @@ fun TorBoxScreen(
     onPlay: (MediaItemEntity) -> Unit,
     onBack: () -> Unit
 ) {
-    val settings by viewModel.preferences.settings.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     val apiKey = settings.torboxApiKey
     var items by remember { mutableStateOf<List<TorBoxClient.TorBoxItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
