@@ -35,8 +35,7 @@ class AvSyncAudioProcessor(private val offsetMs: Long) : AudioProcessor {
             C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> true
             else -> false
         }
-        if (!supported) throw UnhandledAudioFormatException(inputAudioFormat)
-        reset()
+        if (supported) reset()
         return inputAudioFormat
     }
 
