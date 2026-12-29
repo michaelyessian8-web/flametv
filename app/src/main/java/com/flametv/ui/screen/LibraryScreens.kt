@@ -83,6 +83,12 @@ private fun PosterGrid(
 }
 
 /** Movies / TV Shows library - adaptive poster grid. */
+private fun normalizeShowTitle(raw: String): String =
+    raw.replace(Regex("""\s*[\(\[]\s*(?:19|20)\d{2}\s*[\)\]]\s*$"""), "")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+        .lowercase()
+
 @Composable
 fun LibraryScreen(
     title: String,
@@ -107,9 +113,20 @@ fun LibraryScreen(
         )
     }
     val baseDisplay = if (isShows) groupedShows(items.filter { it.isTv }) else distinctMovies(items)
-    val display = baseDisplay + cloudAsItems.filter { ci ->
+    val cloudFiltered = cloudAsItems.filter { ci ->
         if (isShows) ci.isTv else !ci.isTv
     }
+    // Dedupe: a title already in the local library (or repeated) appears once.
+    val seen = LinkedHashSet<String>()
+    val baseDedup = baseDisplay.filter {
+        val key = normalizeShowTitle(it.title)
+        seen.add(key)
+    }
+    val cloudDedup = cloudFiltered.filter {
+        val key = normalizeShowTitle(it.title)
+        if (key.isBlank()) false else seen.add(key)
+    }
+    val display = baseDedup + cloudDedup
     val pagePad = pagePadding()
     Column(Modifier.fillMaxSize().background(BackgroundBlack)) {
         Text(
