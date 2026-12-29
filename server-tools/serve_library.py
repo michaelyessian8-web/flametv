@@ -1468,6 +1468,24 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             except Exception as error:  # noqa: BLE001
                 self._send_json({"ok": False, "detail": str(error)}, 500)
             return
+        if clean == "/api/torbox/key":
+            # Local-only: phone pushes its TorBox API key; TV fetches it.
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            try:
+                    body = self._read_json_body()
+                    key = str(body.get("key") or "").strip()
+                    if not key:
+                        self._send_json({"ok": False, "detail": "missing key"}, 400)
+                        return
+                    path = os.path.expanduser("~/.flametv_torbox_key")
+                    with open(path, "w") as f:
+                        f.write(key)
+                    self._send_json({"ok": True})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "detail": str(error)}, 500)
+                return
         if clean == "/api/torbox/device/token":
             if self._require_auth():
                 try:
@@ -1544,6 +1562,17 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "/install")
             self.end_headers()
+            return
+        if clean == "/api/torbox/key":
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            try:
+                with open(os.path.expanduser("~/.flametv_torbox_key")) as f:
+                    key = f.read().strip()
+                self._send_json({"ok": True, "key": key})
+            except Exception:
+                self._send_json({"ok": True, "key": ""})
             return
         if clean in ("/healthz", "/health"):
             self._health()

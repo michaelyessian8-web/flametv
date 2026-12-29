@@ -1074,10 +1074,55 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     /** Persists the TorBox API key as soon as it is edited. */
     fun saveTorboxKey(key: String) {
         viewModelScope.launch {
+            val trimmed = key.trim()
             val current = preferences.settings.first()
-            if (current.torboxApiKey != key.trim()) {
-                preferences.save(current.copy(torboxApiKey = key.trim()), mirrorForHosting = false)
+            if (current.torboxApiKey != trimmed) {
+                preferences.save(current.copy(torboxApiKey = trimmed), mirrorForHosting = false)
             }
+            // Push to host so other devices (TV) inherit it automatically.
+            try {
+                val base = current.serverUrl.trimEnd('/')
+                if (base.isNotBlank() && trimmed.isNotBlank()) {
+                    withContext(Dispatchers.IO) {
+                        val url = java.net.URL("$base/api/torbox/key")
+                        val conn = url.openConnection() as java.net.HttpURLConnection
+                        conn.requestMethod = "POST"
+                        conn.doOutput = true
+                        conn.setRequestProperty("Content-Type", "application/json")
+                        conn.outputStream.use { os ->
+                            os.write("""{"key":"$trimmed"}""".toByteArray())
+                        }
+                        conn.responseCode
+                        conn.disconnect()
+                    }
+                }
+            } catch (_: Exception) { }
+        }
+    }
+
+    /** Pull TorBox API key from host if missing locally (TV inherits from phone). */
+    fun fetchTorboxKeyFromHost() {
+        viewModelScope.launch {
+            val current = preferences.settings.first()
+            if (current.torboxApiKey.isNotBlank()) return@launch
+            try {
+                val base = current.serverUrl.trimEnd('/')
+                if (base.isBlank()) return@launch
+                val key = withContext(Dispatchers.IO) {
+                    val url = java.net.URL("$base/api/torbox/key")
+                    val conn = url.openConnection() as java.net.HttpURLConnection
+                    conn.requestMethod = "GET"
+                    val body = conn.inputStream.bufferedReader().readText()
+                    conn.disconnect()
+                    // parse "key" field
+                    val m = Regex("\"key\"\\s*:\\s*\"([^\"]*)\"").find(body)
+                    m?.groupValues?.get(1).orEmpty()
+                }
+                if (key.isNotBlank()) {
+                    val c = preferences.settings.first()
+                    preferences.save(c.copy(torboxApiKey = key), mirrorForHosting = false)
+                }
+            } catch (_: Exception) { }
         }
     }
 
