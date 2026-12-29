@@ -128,13 +128,38 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
      *  TMDB posters in the background (no APK reinstall needed). */
     fun loadTorboxItems() {
         viewModelScope.launch(Dispatchers.IO) {
-            val settings = preferences.settings.first()
-            val apiKey = settings.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
-            if (apiKey.isBlank()) {
-                _torboxItems.value = emptyList()
-                return@launch
+            var settings = preferences.settings.first()
+            val hostBase = settings.serverUrl.trimEnd('/')
+            // Prefer the FlameTV host: it has the valid key and outbound
+            // internet, so TV/phone on the direct hotspot always see cloud
+            // titles even if their own internet/DNS path is unavailable.
+            val (hostItems, hostKey) = TorBoxClient.getLibraryFromHost(hostBase)
+            var raw = hostItems
+            var effectiveKey = hostKey.ifBlank {
+                settings.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
             }
-            val raw = runCatching { TorBoxClient.getLibrary(apiKey) }.getOrDefault(emptyList())
+            if (hostKey.isNotBlank() && hostKey != settings.torboxApiKey) {
+                preferences.save(settings.copy(torboxApiKey = hostKey), mirrorForHosting = false)
+                settings = preferences.settings.first()
+            }
+            if (raw.isEmpty()) {
+                // Direct fallback (also works when the Debian host is off).
+                effectiveKey = settings.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
+                if (effectiveKey.isBlank()) {
+                    _torboxItems.value = emptyList()
+                    return@launch
+                }
+                raw = TorBoxClient.getLibrary(effectiveKey)
+                val baked = com.flametv.BuildConfig.TORBOX_API_KEY.trim()
+                if (raw.isEmpty() && baked.isNotBlank() && baked != effectiveKey) {
+                    raw = TorBoxClient.getLibrary(baked)
+                    if (raw.isNotEmpty()) {
+                        effectiveKey = baked
+                        preferences.save(settings.copy(torboxApiKey = baked), mirrorForHosting = false)
+                        settings = preferences.settings.first()
+                    }
+                }
+            }
             // Season packs contain one video file per episode; expose each
             // episode as its own playable card instead of a single season blob.
             val episodeRegex = Regex("""S\d{1,2}E\d{1,2}""", RegexOption.IGNORE_CASE)
@@ -161,7 +186,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             if (entries.isEmpty()) return@launch
             torboxEnrichJob?.cancel()
             torboxEnrichJob = viewModelScope.launch(Dispatchers.IO) {
-                val tmdbKey = settings.tmdbApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
+                val tmdbKey = settings.tmdbApiKey.ifBlank { com.flametv.BuildConfig.TMDB_API_KEY }
                 val base = settings.serverUrl.trimEnd('/')
                 val posterCache = mutableMapOf<String, String?>()
                 var aiCalls = 0
@@ -1176,8 +1201,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         if (!autoRefresh) return
         viewModelScope.launch {
             var lastVersion = ""
+            var poll = 0
             while (true) {
                 try {
+                    // Re-check the host's TorBox key even if this device
+                    // started with a blank serverUrl or a stale saved key.
+                    if (poll % 6 == 0) fetchTorboxKeyFromHost()
+                    poll++
                     val base = preferences.settings.first().serverUrl.trimEnd('/')
                     if (base.isNotBlank()) {
                         val version = withContext(Dispatchers.IO) {
@@ -1195,6 +1225,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                             lastVersion = version
                             // Re-sync so new/removed/renamed titles appear instantly.
                             runCatching { syncVirtualFolder(currentSettings()) }
+                            loadTorboxItems()
                         }
                     }
                 } catch (_: Exception) { }
@@ -1207,7 +1238,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun fetchTorboxKeyFromHost() {
         viewModelScope.launch {
             val current = preferences.settings.first()
-            if (current.torboxApiKey.isNotBlank()) return@launch
             try {
                 val base = current.serverUrl.trimEnd('/')
                 if (base.isBlank()) return@launch
@@ -1223,8 +1253,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 }
                 if (key.isNotBlank()) {
                     val c = preferences.settings.first()
-                    preferences.save(c.copy(torboxApiKey = key), mirrorForHosting = false)
-                    loadTorboxItems()
+                    if (c.torboxApiKey != key) {
+                        preferences.save(c.copy(torboxApiKey = key), mirrorForHosting = false)
+                        loadTorboxItems()
+                    }
                 }
             } catch (_: Exception) { }
         }

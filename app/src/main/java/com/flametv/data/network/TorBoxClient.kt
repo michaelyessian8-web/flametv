@@ -3,6 +3,7 @@ package com.flametv.data.network
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.flametv.server.AppNet
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -17,6 +18,7 @@ object TorBoxClient {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .proxySelector(AppNet.proxySelector)
         .build()
 
     private fun authHeader(apiKey: String) = "Bearer $apiKey"
@@ -51,18 +53,10 @@ object TorBoxClient {
         return ext in VIDEO_EXTS
     }
 
-    /** Fetch the user's TorBox torrent list. Returns only items with download_present. */
-    fun getLibrary(apiKey: String): List<TorBoxItem> {
-        if (apiKey.isBlank()) return emptyList()
+    /** Parse a TorBox /mylist JSON response into cloud items. */
+    private fun parseLibrary(body: String): List<TorBoxItem> {
+        if (body.isBlank()) return emptyList()
         return try {
-            val req = Request.Builder()
-                .url("$BASE/v1/api/torrents/mylist")
-                .header("Authorization", authHeader(apiKey))
-                .get()
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return emptyList()
-                val body = resp.body?.string().orEmpty()
                 val json = JSONObject(body)
                 if (!json.optBoolean("success", true)) return emptyList()
                 val data = json.opt("data")
@@ -106,9 +100,48 @@ object TorBoxClient {
                     out.add(TorBoxItem(id, name, hash, downloadState, downloadPresent, files))
                 }
                 out
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Fetch the user's TorBox torrent list directly. */
+    fun getLibrary(apiKey: String): List<TorBoxItem> {
+        if (apiKey.isBlank()) return emptyList()
+        return try {
+            val req = Request.Builder()
+                .url("$BASE/v1/api/torrents/mylist")
+                .header("Authorization", authHeader(apiKey))
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                parseLibrary(resp.body?.string().orEmpty())
             }
         } catch (e: Exception) {
             emptyList()
+        }
+    }
+
+    /** Fetch the cloud list via the FlameTV host (works on TVs/phones whose
+     *  own link has no outbound internet). Returns items + the host's key. */
+    fun getLibraryFromHost(baseUrl: String): Pair<List<TorBoxItem>, String> {
+        val base = baseUrl.trim().trimEnd('/')
+        if (base.isBlank()) return emptyList<TorBoxItem>() to ""
+        return try {
+            val req = Request.Builder()
+                .url("$base/api/torbox/library")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList<TorBoxItem>() to ""
+                val body = resp.body?.string().orEmpty()
+                val json = JSONObject(body)
+                if (!json.optBoolean("ok", false)) return emptyList<TorBoxItem>() to ""
+                parseLibrary(body) to json.optString("key", "").trim()
+            }
+        } catch (e: Exception) {
+            emptyList<TorBoxItem>() to ""
         }
     }
 

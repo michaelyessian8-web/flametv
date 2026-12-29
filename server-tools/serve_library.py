@@ -1596,6 +1596,33 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             except Exception:
                 self._send_json({"ok": True, "key": ""})
             return
+        if clean == "/api/torbox/library":
+            # Local-only TorBox cloud list fetched by the host (which always
+            # has outbound internet + the valid key) so TVs/phones on the
+            # direct hotspot never depend on their own DNS/internet route.
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            try:
+                import urllib.request
+                with open(os.path.expanduser("~/.flametv_torbox_key")) as f:
+                    key = f.read().strip()
+                if not key:
+                    self._send_json({"ok": True, "key": "", "data": []})
+                    return
+                req = urllib.request.Request(
+                    "https://api.torbox.app/v1/api/torrents/mylist",
+                    headers={"Authorization": "Bearer " + key})
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    payload = json.load(resp)
+                # Include the key so client devices use the same valid key
+                # for direct playback permalinks.
+                payload["ok"] = True
+                payload["key"] = key
+                self._send_json(payload)
+            except Exception as error:  # noqa: BLE001
+                self._send_json({"ok": False, "detail": str(error)}, 502)
+            return
         if clean == "/api/library/version":
             # Local-only library fingerprint for instant-change detection.
             if not self._is_local_client():
