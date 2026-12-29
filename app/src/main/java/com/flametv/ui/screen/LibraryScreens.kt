@@ -197,7 +197,7 @@ fun LibraryScreen(
     // downloaded episodes (e.g. Harry Potter S01E01/E02) are at the top
     // and tap-to-play immediately.
     val display = (baseDedup + cloudDedup).sortedWith(
-        compareBy { it.url.isBlank() }
+        compareBy<MediaItemEntity> { it.url.isBlank() }
             .thenBy { it.title.lowercase() }
     )
     val pagePad = pagePadding()
