@@ -64,7 +64,7 @@ fun DetailsScreen(
     onPlay: (MediaItemEntity, Boolean) -> Unit
 ) {
     val all by viewModel.allItems.collectAsState()
-    val start = all.firstOrNull { it.id == startItemId } ?: all.firstOrNull()
+    val start = all.firstOrNull { it.id == startItemId }
     if (start == null) {
         Box(Modifier.fillMaxSize().background(BackgroundBlack), contentAlignment = Alignment.Center) {
             Text("Loading…", color = Color.White, fontSize = 18.sp)
