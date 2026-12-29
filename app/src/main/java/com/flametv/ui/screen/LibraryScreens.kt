@@ -102,13 +102,15 @@ fun LibraryScreen(
     // separate tab. Convert cloud items to MediaItemEntity (negative ids
     // to avoid colliding with real rows).
     val cloudAsItems = torboxItems.map { tb ->
+        val cleanTitle = tb.displayTitle.ifBlank { tb.name }
+        val parsed = com.flametv.data.parser.TorrentFilenameParser.parse(tb.name)
         MediaItemEntity(
             id = -tb.id,
             url = "",
             fileName = tb.name,
-            title = tb.name,
-            isTv = Regex("""S\d{1,2}E\d{1,2}""", RegexOption.IGNORE_CASE).containsMatchIn(tb.name),
-            posterUrl = "",
+            title = cleanTitle,
+            isTv = parsed.isTv || Regex("""S\d{1,2}E\d{1,2}""", RegexOption.IGNORE_CASE).containsMatchIn(cleanTitle),
+            posterUrl = tb.posterPath?.let { "https://image.tmdb.org/t/p/w500$it" } ?: "",
             tmdbId = null
         )
     }

@@ -1632,6 +1632,32 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
             return
+        if clean == "/api/ai/title":
+            # Local-only AI title cleanup (Kilo Gateway via ai_assistant).
+            # Returns clean title/year/media_type for a messy filename.
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            name = (q.get("name") or q.get("title") or [""])[0].strip()
+            if not name:
+                self._send_json({"ok": False, "detail": "missing name"}, 400)
+                return
+            result = {}
+            if _ai is not None and _ai.ai_enabled():
+                parsed = _ai.ai_parse_search_query(name) or {}
+                # ai_parse_search_query extracts natural-language queries;
+                # for filenames also ask for an optimized title string.
+                rewritten = _ai.ai_rewrite_query(name)
+                title = str(parsed.get("title") or rewritten or name).strip()
+                result = {
+                    "title": title,
+                    "year": parsed.get("year"),
+                    "media_type": parsed.get("media_type", ""),
+                }
+            self._send_json({"ok": True, **result})
+            return
         if clean in ("/healthz", "/health"):
             self._health()
             return

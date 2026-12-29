@@ -37,7 +37,9 @@ object TorBoxClient {
         val downloadState: String,
         val downloadPresent: Boolean,
         val files: List<TorBoxFile>,
-        val posterPath: String? = null
+        val posterPath: String? = null,
+        /** AI/TMDB-cleaned display title (falls back to [name] when blank). */
+        val displayTitle: String = ""
     )
 
     private val VIDEO_EXTS = setOf("mp4", "mkv", "avi", "mov", "webm", "m4v", "ts")

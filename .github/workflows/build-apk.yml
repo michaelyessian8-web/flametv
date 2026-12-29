@@ -93,12 +93,13 @@ jobs:
           TORBOX_API_KEY: ${{ secrets.TORBOX_API_KEY }}
         run: |
           python3 - << 'PY'
-          import json, urllib.request
-          if TORBOX_API_KEY:
+          import json, os, urllib.request
+          tb_key = os.environ.get("TORBOX_API_KEY", "").strip()
+          if tb_key:
               try:
                   req = urllib.request.Request(
                       "https://api.torbox.app/v1/api/torrents/mylist",
-                      headers={"Authorization": "Bearer " + TORBOX_API_KEY})
+                      headers={"Authorization": "Bearer " + tb_key})
                   with urllib.request.urlopen(req, timeout=15) as r:
                       d = json.load(r)
                   data = d.get("data")

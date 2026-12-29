@@ -108,17 +108,54 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val _torboxItems = MutableStateFlow<List<TorBoxClient.TorBoxItem>>(emptyList())
     val torboxItems: StateFlow<List<TorBoxClient.TorBoxItem>> = _torboxItems
 
-    /** Fetch TorBox cloud library items. Call from screens that need TorBox availability badges. */
+    private var torboxEnrichJob: Job? = null
+
+    /** Fetch TorBox cloud library items, then auto-clean titles with AI and
+     *  attach TMDB posters in the background. Call from screens that need
+     *  TorBox availability badges. */
     fun loadTorboxItems() {
         viewModelScope.launch(Dispatchers.IO) {
-            val apiKey = preferences.settings.first().torboxApiKey
-                .ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
+            val settings = preferences.settings.first()
+            val apiKey = settings.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
             if (apiKey.isBlank()) {
                 _torboxItems.value = emptyList()
                 return@launch
             }
             val items = runCatching { TorBoxClient.getLibrary(apiKey) }.getOrDefault(emptyList())
             _torboxItems.value = items
+            if (items.isEmpty()) return@launch
+            torboxEnrichJob?.cancel()
+            torboxEnrichJob = viewModelScope.launch(Dispatchers.IO) {
+                val tmdbKey = settings.tmdbApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
+                val base = settings.serverUrl.trimEnd('/')
+                val enriched = items.take(40).map { tb ->
+                    val parsed = TorrentFilenameParser.parse(tb.name)
+                    var title = parsed.title.ifBlank { tb.name }
+                    // Messy torrent name? Ask the host's AI title cleaner.
+                    val looksMessy = title.contains('.') || title.contains('_') ||
+                        title.contains('[') || title.length > 60
+                    if (looksMessy && base.isNotBlank()) {
+                        val aiTitle = runCatching {
+                            val encoded = java.net.URLEncoder.encode(tb.name, "UTF-8")
+                            val conn = java.net.URL("$base/api/ai/title?name=$encoded").openConnection()
+                                as java.net.HttpURLConnection
+                            conn.connectTimeout = 4000
+                            conn.readTimeout = 12000
+                            val body = conn.inputStream.bufferedReader().readText()
+                            conn.disconnect()
+                            runCatching {
+                                org.json.JSONObject(body).optString("title", "").trim()
+                            }.getOrDefault("")
+                        }.getOrDefault("")
+                        if (aiTitle.isNotBlank()) title = aiTitle
+                    }
+                    val poster = if (tmdbKey.isNotBlank())
+                        TorBoxClient.tmdbPosterPath(tmdbKey, title)
+                    else null
+                    tb.copy(displayTitle = title, posterPath = poster)
+                } + items.drop(40)
+                _torboxItems.value = enriched
+            }
         }
     }
 
