@@ -97,7 +97,7 @@ private data class RailDestination(val route: String, val label: String, val gly
  * Discover is available on TV too: "Play now" streams through the phone host,
  * so the TV stores nothing. Queueing permanent downloads stays phone-only.
  */
-private fun railDestinationsFor(isTelevision: Boolean): List<RailDestination> = buildList {
+private fun railDestinationsFor(isTelevision: Boolean, torboxAuthorized: Boolean = false): List<RailDestination> = buildList {
     add(RailDestination("search", "Search", "⌕"))
     add(RailDestination("home", "Home", "⌂"))
     // Streaming service catalogue (Most Popular, Trending, per-provider, Stream)
@@ -112,7 +112,7 @@ private fun railDestinationsFor(isTelevision: Boolean): List<RailDestination> = 
     add(RailDestination("sync", "Sync Library", "⟳"))
     // Magnet/torrent adder moved off Discover into its own phone-only tab
     if (!isTelevision) add(RailDestination("addtorrent", "Add Torrent", "◆"))
-    add(RailDestination("torbox-auth", "TorBox Auth", "🔑"))
+    if (!torboxAuthorized) add(RailDestination("torbox-auth", "TorBox Auth", "🔑"))
     // AI & Playback Optimization settings (phone and TV)
     add(RailDestination("settings", "Settings", "⚙"))
 }
@@ -210,8 +210,10 @@ private fun FlameTvApp() {
     val isTv = (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
     val largeScreen = isTv || configuration.screenWidthDp >= 600
     val appContext = LocalContext.current
+    val settings by viewModel.settings.collectAsState()
+    val torboxAuthorized = settings.torboxApiKey.isNotBlank() || com.flametv.BuildConfig.TORBOX_API_KEY.isNotBlank()
     val isTelevision = remember(appContext) { DeviceRole.isTelevision(appContext) }
-    val destinations = remember(isTelevision) { railDestinationsFor(isTelevision) }
+    val destinations = remember(isTelevision, torboxAuthorized) { railDestinationsFor(isTelevision, torboxAuthorized) }
     val onSelectDest: (String) -> Unit = { dest ->
         navController.navigate(dest) {
             popUpTo("home") { saveState = true }
