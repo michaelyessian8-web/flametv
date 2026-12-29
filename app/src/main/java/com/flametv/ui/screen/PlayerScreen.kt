@@ -497,13 +497,23 @@ fun PlayerScreen(
             "down" -> adjustVolume(-1)
             "volup" -> adjustVolume(1)
             "voldown" -> adjustVolume(-1)
-            "left", "rewind", "seekback" -> {
+            "left", "rewind", "seekback", "reverse" -> {
                 val step = playerSettings.seekSeconds * 1000L
                 seekTo((currentPosition() - step).coerceAtLeast(0))
             }
             "right", "forward", "seekfwd" -> {
                 val step = playerSettings.seekSeconds * 1000L
                 seekTo((currentPosition() + step).coerceAtMost(duration()))
+            }
+            "audio" -> {
+                val session = exoSession ?: vlcSession
+                val names = audioOptions
+                val current = session?.getCurrentAudioTrackIndex()
+                if (names.isNotEmpty() && session != null) {
+                    val next = if (current < 0 || current >= names.size) 0 else (current + 1) % names.size
+                    session.setAudioTrack(next)
+                    hint = names[next].take(32)
+                }
             }
             "ok" -> togglePlay()
             "seek" -> {

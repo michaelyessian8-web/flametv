@@ -92,24 +92,23 @@ fun RemoteScreen(viewModel: LibraryViewModel) {
             RemoteButton("▼ Down", "down") { sendCmd("down") }
         }
 
-        // Playback controls
+        // Playback controls (icons only)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            RemoteButton("⏮ Rewind", "rewind") { sendCmd("rewind") }
-            RemoteButton("⏯ Play/Pause", "play") { sendCmd("play") }
-            RemoteButton("Forward ⏭", "forward") { sendCmd("forward") }
+            RemoteButton("<<<", "reverse") { sendCmd("reverse") }
+            RemoteButton("▶⏸", "play") { sendCmd("play") }
+            RemoteButton(">>>", "forward") { sendCmd("forward") }
         }
 
         // Volume
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            RemoteButton("🔊 Vol +", "volup") { sendCmd("volup") }
-            RemoteButton("🔇 Vol -", "voldown") { sendCmd("voldown") }
-            RemoteButton("⏹ Stop", "stop") { sendCmd("stop") }
+            RemoteButton("🔊+", "volup") { sendCmd("volup") }
+            RemoteButton("🔊-", "voldown") { sendCmd("voldown") }
+            RemoteButton("⏹", "stop") { sendCmd("stop") }
         }
 
-        // Seek
+        // Audio track
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            RemoteButton("⏪ -30s", "seekback") { sendCmd("seekback") }
-            RemoteButton("⏩ +30s", "seekfwd") { sendCmd("seekfwd") }
+            RemoteButton("🎵", "audio") { sendCmd("audio") }
         }
     }
 }
