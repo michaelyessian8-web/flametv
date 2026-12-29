@@ -85,7 +85,24 @@ fun LibraryScreen(
     torboxItems: List<TorBoxClient.TorBoxItem> = emptyList(),
     onOpenDetails: (MediaItemEntity) -> Unit
 ) {
-    val display = if (isShows) groupedShows(items.filter { it.isTv }) else distinctMovies(items)
+    // Merge TorBox cloud titles into the library display so there's no
+    // separate tab. Convert cloud items to MediaItemEntity (negative ids
+    // to avoid colliding with real rows).
+    val cloudAsItems = torboxItems.map { tb ->
+        MediaItemEntity(
+            id = -tb.id,
+            url = "",
+            fileName = tb.name,
+            title = tb.name,
+            isTv = Regex("""S\d{1,2}E\d{1,2}""", RegexOption.IGNORE_CASE).containsMatchIn(tb.name),
+            posterUrl = "",
+            tmdbId = null
+        )
+    }
+    val baseDisplay = if (isShows) groupedShows(items.filter { it.isTv }) else distinctMovies(items)
+    val display = baseDisplay + cloudAsItems.filter { ci ->
+        if (isShows) ci.isTv else !ci.isTv
+    }
     val pagePad = pagePadding()
     Column(Modifier.fillMaxSize().background(BackgroundBlack)) {
         Text(

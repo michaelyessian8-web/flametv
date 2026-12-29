@@ -113,7 +113,6 @@ private fun railDestinationsFor(isTelevision: Boolean): List<RailDestination> = 
     // Magnet/torrent adder moved off Discover into its own phone-only tab
     if (!isTelevision) add(RailDestination("addtorrent", "Add Torrent", "◆"))
     add(RailDestination("torbox-auth", "TorBox Auth", "🔑"))
-    add(RailDestination("torbox", "TorBox", "☁"))
     // AI & Playback Optimization settings (phone and TV)
     add(RailDestination("settings", "Settings", "⚙"))
 }
@@ -398,13 +397,7 @@ private fun FlameTvApp() {
                 )
             }
 
-            composable("torbox") {
-                TorBoxScreen(
-                    viewModel = viewModel,
-                    onPlay = { item -> viewModel.setTorboxPlayback(item); navController.navigate("player/0") { launchSingleTop = true } },
-                    onBack = { navController.popBackStack() }
-                )
-            }
+
 
             composable(
                 route = "details/{itemId}",
