@@ -1123,7 +1123,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                             runCatching {
                                 val m = Regex("\"version\":\"([^\"]*)\"").find(body)
                                 m?.groupValues?.get(1).orEmpty()
-                            }.getOrElse("")
+                            }.getOrElse { "" }
                         }
                         if (version.isNotBlank() && version != lastVersion) {
                             lastVersion = version
