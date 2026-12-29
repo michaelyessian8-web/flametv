@@ -291,7 +291,8 @@ fun PlayerScreen(
     val playerSettings by viewModel.playerSettings.collectAsState()
     val playerPrefs = remember(context) { PlayerSettingsRepository(context) }
     val transient = itemOverride != null
-    val item = itemOverride ?: remember(all, itemId) { all.firstOrNull { it.id == itemId } }
+    val torboxItem by viewModel.torboxPlaybackItem.collectAsState()
+    val item = itemOverride ?: (if (itemId == 0) torboxItem else null) ?: remember(all, itemId) { all.firstOrNull { it.id == itemId } }
 
     if (item == null) {
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {

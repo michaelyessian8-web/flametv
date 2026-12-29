@@ -1,0 +1,137 @@
+package com.flametv.data.network
+
+import okhttp3.FormBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/**
+ * Direct client-side TorBox integration. Talks straight to api.torbox.app
+ * so FlameTV can stream TorBox cloud videos even when the Debian host is off.
+ */
+object TorBoxClient {
+
+    const val BASE = "https://api.torbox.app"
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private fun authHeader(apiKey: String) = "Bearer $apiKey"
+
+    /** A single file entry inside a TorBox torrent. */
+    data class TorBoxFile(
+        val id: Int,
+        val name: String,
+        val size: Long,
+        val mimeType: String
+    )
+
+    /** A TorBox torrent item with its files. */
+    data class TorBoxItem(
+        val id: Int,
+        val name: String,
+        val hash: String,
+        val downloadPresent: Boolean,
+        val files: List<TorBoxFile>
+    )
+
+    private val VIDEO_EXTS = setOf("mp4", "mkv", "avi", "mov", "webm", "m4v", "ts")
+
+    private fun isVideo(name: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return ext in VIDEO_EXTS
+    }
+
+    /** Fetch the user's TorBox torrent list. Returns only items with download_present. */
+    fun getLibrary(apiKey: String): List<TorBoxItem> {
+        if (apiKey.isBlank()) return emptyList()
+        return try {
+            val req = Request.Builder()
+                .url("$BASE/v1/api/torrents/mylist")
+                .header("Authorization", authHeader(apiKey))
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val body = resp.body?.string().orEmpty()
+                val json = JSONObject(body)
+                if (!json.optBoolean("success", true)) return emptyList()
+                val data = json.opt("data")
+                val list = when (data) {
+                    is JSONArray -> data
+                    is JSONObject -> data.optJSONArray("items") ?: JSONArray()
+                    else -> JSONArray()
+                }
+                val out = mutableListOf<TorBoxItem>()
+                for (i in 0 until list.length()) {
+                    val o = list.optJSONObject(i) ?: continue
+                    val id = o.optInt("id", -1)
+                    if (id < 0) continue
+                    val name = o.optString("name", o.optString("title", "Unknown"))
+                    val hash = o.optString("hash", "")
+                    val downloadPresent = o.optBoolean("download_present", false)
+                    if (!downloadPresent) continue
+                    val filesArr = o.optJSONArray("files")
+                    val files = mutableListOf<TorBoxFile>()
+                    if (filesArr != null) {
+                        for (j in 0 until filesArr.length()) {
+                            val f = filesArr.optJSONObject(j) ?: continue
+                            val fid = f.optInt("id", -1)
+                            if (fid < 0) continue
+                            val fname = f.optString("name", f.optString("short_name", ""))
+                            if (!isVideo(fname)) continue
+                            files.add(TorBoxFile(
+                                id = fid,
+                                name = fname,
+                                size = f.optLong("size", 0L),
+                                mimeType = f.optString("mimetype", "")
+                            ))
+                        }
+                    }
+                    if (files.isNotEmpty()) {
+                        out.add(TorBoxItem(id, name, hash, downloadPresent, files))
+                    }
+                }
+                out
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Add a magnet/torrent to TorBox. Returns torrent_id or null. */
+    fun addMagnet(apiKey: String, magnet: String): Int? {
+        if (apiKey.isBlank() || magnet.isBlank()) return null
+        return try {
+            val body = FormBody.Builder()
+                .add("magnet", magnet)
+                .build()
+            val req = Request.Builder()
+                .url("$BASE/v1/api/torrents/createtorrent")
+                .header("Authorization", authHeader(apiKey))
+                .post(body)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val json = JSONObject(resp.body?.string().orEmpty())
+                if (!json.optBoolean("success", true)) return null
+                val data = json.opt("data")
+                when (data) {
+                    is JSONObject -> data.optInt("torrent_id", data.optInt("id", -1)).takeIf { it >= 0 }
+                    is Int -> data
+                    else -> null
+                }
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** Build a direct permalink playback URL (redirect=true). */
+    fun playbackUrl(apiKey: String, torrentId: Int, fileId: Int): String {
+        return "$BASE/v1/api/torrents/requestdl?token=$apiKey&torrent_id=$torrentId&file_id=$fileId&redirect=true"
+    }
+}

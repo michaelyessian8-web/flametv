@@ -20,6 +20,7 @@ data class ServerSettings(
     val username: String = "",
     val password: String = "",
     val tmdbApiKey: String = "",
+    val torboxApiKey: String = "",
     /** Auto-skip opening credits/recaps on TV episodes (player setting). */
     val autoSkipOpening: Boolean = false
 )
@@ -35,6 +36,7 @@ class PreferencesRepository(context: Context) {
         private val USERNAME = stringPreferencesKey("username")
         private val PASSWORD = stringPreferencesKey("password")
         private val TMDB_KEY = stringPreferencesKey("tmdb_api_key")
+        private val TORBOX_KEY = stringPreferencesKey("torbox_api_key")
         private val HOST_SERVER = booleanPreferencesKey("host_server_enabled")
         private val AUTO_SKIP_OPENING = booleanPreferencesKey("auto_skip_opening")
     }
@@ -53,6 +55,7 @@ class PreferencesRepository(context: Context) {
             // fresh installs work without typing it; a pasted key overrides.
             tmdbApiKey = p[TMDB_KEY]?.takeIf { it.isNotBlank() }
                 ?: BuildConfig.TMDB_API_KEY,
+            torboxApiKey = p[TORBOX_KEY] ?: "",
             autoSkipOpening = p[AUTO_SKIP_OPENING] ?: false
         )
     }
@@ -85,6 +88,7 @@ class PreferencesRepository(context: Context) {
             p[USERNAME] = settings.username.trim()
             p[PASSWORD] = settings.password
             p[TMDB_KEY] = settings.tmdbApiKey.trim()
+            p[TORBOX_KEY] = settings.torboxApiKey.trim()
             p[AUTO_SKIP_OPENING] = settings.autoSkipOpening
         }
         if (mirrorForHosting) {

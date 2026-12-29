@@ -65,6 +65,7 @@ import com.flametv.ui.screen.SearchScreen
 import com.flametv.ui.screen.AddTorrentScreen
 import com.flametv.ui.settings.AISettingsScreen
 import com.flametv.ui.settings.TorBoxAuthScreen
+import com.flametv.ui.screen.TorBoxScreen
 // removed: ServerSetupScreen (auto-discovery only, no manual server setup UI)
 
 import com.flametv.ui.theme.BackgroundBlack
@@ -112,6 +113,7 @@ private fun railDestinationsFor(isTelevision: Boolean): List<RailDestination> = 
     // Magnet/torrent adder moved off Discover into its own phone-only tab
     if (!isTelevision) add(RailDestination("addtorrent", "Add Torrent", "◆"))
     add(RailDestination("torbox-auth", "TorBox Auth", "🔑"))
+    add(RailDestination("torbox", "TorBox", "☁"))
     // AI & Playback Optimization settings (phone and TV)
     add(RailDestination("settings", "Settings", "⚙"))
 }
@@ -391,6 +393,14 @@ private fun FlameTvApp() {
             composable("torbox-auth") {
                 TorBoxAuthScreen(
                     viewModel = viewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable("torbox") {
+                TorBoxScreen(
+                    viewModel = viewModel,
+                    onPlay = { item -> viewModel.setTorboxPlayback(item); navController.navigate("player/0") { launchSingleTop = true } },
                     onBack = { navController.popBackStack() }
                 )
             }
