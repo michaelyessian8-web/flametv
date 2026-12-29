@@ -110,18 +110,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     /** Fetch TorBox cloud library items. Call from screens that need TorBox availability badges. */
     fun loadTorboxItems() {
-        val apiKey = runBlocking { preferences.settings.first().torboxApiKey }.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
-        if (apiKey.isBlank()) {
-            _torboxItems.value = emptyList()
-            return
-        }
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val items = TorBoxClient.getLibrary(apiKey)
-                _torboxItems.value = items
-            } catch (e: Exception) {
+            val apiKey = preferences.settings.first().torboxApiKey
+                .ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
+            if (apiKey.isBlank()) {
                 _torboxItems.value = emptyList()
+                return@launch
             }
+            val items = runCatching { TorBoxClient.getLibrary(apiKey) }.getOrDefault(emptyList())
+            _torboxItems.value = items
         }
     }
 
@@ -1158,6 +1155,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 if (key.isNotBlank()) {
                     val c = preferences.settings.first()
                     preferences.save(c.copy(torboxApiKey = key), mirrorForHosting = false)
+                    loadTorboxItems()
                 }
             } catch (_: Exception) { }
         }
