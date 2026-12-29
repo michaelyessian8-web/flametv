@@ -92,7 +92,9 @@ class ExoPlayerSession(
     }
 
     private fun applyAspectFit(viewWidth: Int, viewHeight: Int) {
-        VideoTransform.apply(textureView, lastVideoWidth, lastVideoHeight, lastPixelRatio, aspectMode)
+        val w = if (lastVideoWidth > 0) lastVideoWidth else 1920
+        val h = if (lastVideoHeight > 0) lastVideoHeight else 1080
+        VideoTransform.apply(textureView, w, h, lastPixelRatio, aspectMode)
     }
 
     init {
