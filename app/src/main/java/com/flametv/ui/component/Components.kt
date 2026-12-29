@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.flametv.data.database.MediaItemEntity
+import com.flametv.data.network.TorBoxClient
 import com.flametv.ui.isCompactWidth
 import com.flametv.ui.pagePadding
 import com.flametv.ui.tvClickable
@@ -87,6 +88,7 @@ fun MediaCard(
     modifier: Modifier = Modifier,
     titleOverride: String? = null,
     subtitleOverride: String? = null,
+    torboxAvailable: Boolean = false,
     onClick: () -> Unit
 ) {
     val imageUrl = item.backdropUrl.ifBlank { item.episodeStillUrl }.ifBlank { item.posterUrl }
@@ -127,6 +129,16 @@ fun MediaCard(
                         contentAlignment = Alignment.Center
                     ) { Text("▶", color = Color.White, fontSize = 22.sp) }
                 }
+                if (torboxAvailable) {
+                    Text(
+                        "☁ TorBox",
+                        color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .background(Color(0xFF4CAF50), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
             }
         }
         Text(
@@ -153,6 +165,7 @@ fun PosterCard(
     item: MediaItemEntity,
     modifier: Modifier = Modifier,
     width: Dp = 160.dp,
+    torboxAvailable: Boolean = false,
     onClick: () -> Unit
 ) {
     Column(modifier = modifier.width(width)) {
@@ -181,6 +194,16 @@ fun PosterCard(
                         modifier = Modifier.align(Alignment.TopStart)
                             .padding(6.dp)
                             .background(Color(0xFFE50914), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                if (torboxAvailable) {
+                    Text(
+                        "☁ TorBox",
+                        color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .background(Color(0xFF4CAF50), RoundedCornerShape(4.dp))
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }

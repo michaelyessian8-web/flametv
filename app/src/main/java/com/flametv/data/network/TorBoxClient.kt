@@ -34,8 +34,10 @@ object TorBoxClient {
         val id: Int,
         val name: String,
         val hash: String,
+        val downloadState: String,
         val downloadPresent: Boolean,
-        val files: List<TorBoxFile>
+        val files: List<TorBoxFile>,
+        val posterPath: String? = null
     )
 
     private val VIDEO_EXTS = setOf("mp4", "mkv", "avi", "mov", "webm", "m4v", "ts")
@@ -77,11 +79,7 @@ object TorBoxClient {
                     // download finishes, but cached items should have files.
                     val downloadState = o.optString("download_state", "").lowercase()
                     val downloadPresent = o.optBoolean("download_present", false)
-                    val isCached = downloadState == "cached" || downloadPresent
-                    if (!isCached && downloadState != "completed" && downloadState != "uploading") {
-                        // Skip items that aren't ready yet
-                        if (downloadState.isNotBlank()) continue
-                    }
+                    // Show ALL items including queued/downloading/cached
                     val filesArr = o.optJSONArray("files")
                     val files = mutableListOf<TorBoxFile>()
                     if (filesArr != null) {
@@ -99,10 +97,9 @@ object TorBoxClient {
                             ))
                         }
                     }
-                    // Include ALL ready items even if files is null (cached items
-                    // may have no files listed). Show the torrent name so the
-                    // user can tap to stream it directly via zip_link.
-                    out.add(TorBoxItem(id, name, hash, downloadPresent || isCached, files))
+                    // Show every item - cached ones stream directly, queued ones
+                    // can be downloaded via TorBox.
+                    out.add(TorBoxItem(id, name, hash, downloadState, downloadPresent, files))
                 }
                 out
             }
@@ -147,5 +144,30 @@ object TorBoxClient {
     /** Build a zip permalink for torrents with no file_id (redirect=true). */
     fun playbackUrlZip(apiKey: String, torrentId: Int): String {
         return "$BASE/v1/api/torrents/requestdl?token=$apiKey&torrent_id=$torrentId&zip_link=true&redirect=true"
+    }
+
+    /** TMDB poster path lookup by title. Returns poster_path or null. */
+    fun tmdbPosterPath(tmdbApiKey: String, title: String): String? {
+        if (tmdbApiKey.isBlank() || title.isBlank()) return null
+        return try {
+            val encoded = java.net.URLEncoder.encode(title, "UTF-8")
+            val url = "https://api.themoviedb.org/3/search/multi?api_key=$tmdbApiKey&query=$encoded&include_adult=false"
+            val req = Request.Builder().url(url).header("User-Agent", "FlameTV/1.6").get().build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val results = json.optJSONArray("results")
+                if (results == null || results.length() == 0) return null
+                // Find first result with a poster_path
+                for (i in 0 until results.length()) {
+                    val item = results.optJSONObject(i) ?: continue
+                    val poster = item.optString("poster_path", null)
+                    if (poster.isNotEmpty()) return poster
+                }
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
     }
 }

@@ -263,7 +263,13 @@ private fun TvShowDetails(
     // Main button target: resume the in-progress episode, else the next
     // unfinished one, else episode 1 (replay). Never a finished episode
     // resumed into its closing seconds.
-    val continueTarget = remember(episodes) { continueEpisodeForShow(episodes) } ?: start
+    // When no episodes can be selected (empty list), fall back to the show
+    // representative (groupedShows already picks the first episode, i.e. S1E1)
+    // and force season/episode to 1 so the stream starts at S1E1.
+    val continueTarget = remember(episodes) {
+        continueEpisodeForShow(episodes)
+            ?: start.copy(season = start.season ?: 1, episode = start.episode ?: 1)
+    }
     val resumeEpisode = episodes.filter { it.isInProgress }.maxByOrNull { it.lastPlayedAt }
     val pagePad = pagePadding()
     val textFraction = if (isCompactWidth()) 0.95f else 0.65f
@@ -310,17 +316,17 @@ private fun TvShowDetails(
                             Text(
                                 when {
                                     continueTarget.incomplete ->
-                                        "▶  Stream S${continueTarget.season ?: 0}E${continueTarget.episode ?: 0}" +
+                                        "▶  Stream S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}" +
                                             " · ${(continueTarget.downloadPercent * 100).toInt()}% downloaded"
                                     resumeEpisode != null && resumeEpisode.id == continueTarget.id &&
                                         resumeEpisode.durationMs > 0 ->
-                                        "▶  Resume S${continueTarget.season ?: 0}E${continueTarget.episode ?: 0}" +
+                                        "▶  Resume S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}" +
                                             " · ${formatWatchTime(resumeEpisode.durationMs - resumeEpisode.positionMs)} left"
                                     resumeEpisode != null && resumeEpisode.id == continueTarget.id ->
-                                        "▶  Resume S${continueTarget.season ?: 0}E${continueTarget.episode ?: 0}" +
+                                        "▶  Resume S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}" +
                                             " · ${formatWatchTime(resumeEpisode.positionMs)}"
                                     episodes.all { it.isFinished } -> "▶  Play Again"
-                                    else -> "▶  Play S${continueTarget.season ?: 0}E${continueTarget.episode ?: 0}"
+                                    else -> "▶  Play S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}"
                                 },
                                 fontSize = 17.sp, fontWeight = FontWeight.Bold
                             )

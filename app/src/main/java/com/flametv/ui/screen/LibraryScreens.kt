@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flametv.data.database.MediaItemEntity
+import com.flametv.data.network.TorBoxClient
 import com.flametv.ui.LibraryViewModel
 import com.flametv.ui.component.PosterCard
 import com.flametv.ui.groupedShows
@@ -46,9 +47,11 @@ import com.flametv.ui.theme.TextSecondary
 @Composable
 private fun PosterGrid(
     display: List<MediaItemEntity>,
+    torboxItems: List<TorBoxClient.TorBoxItem> = emptyList(),
     topPadding: androidx.compose.ui.unit.Dp = 0.dp,
     onOpenDetails: (MediaItemEntity) -> Unit
 ) {
+    val torboxNames = torboxItems.map { it.name.lowercase() }.toSet()
     val pagePad = pagePadding()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val cols = (maxWidth.value / 180f).toInt().coerceIn(2, 8)
@@ -62,7 +65,10 @@ private fun PosterGrid(
             items(rows, key = { row -> "row-${row.firstOrNull()?.id}-${row.size}" }) { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     row.forEach { item ->
-                        PosterCard(item = item, width = cellWidth, onClick = { onOpenDetails(item) })
+                        val torboxAvailable = torboxNames.any { tbName ->
+                            item.title.lowercase() in tbName || tbName.take(25) in item.title.lowercase()
+                        }
+                        PosterCard(item = item, width = cellWidth, torboxAvailable = torboxAvailable, onClick = { onOpenDetails(item) })
                     }
                 }
             }
@@ -76,6 +82,7 @@ fun LibraryScreen(
     title: String,
     items: List<MediaItemEntity>,
     isShows: Boolean,
+    torboxItems: List<TorBoxClient.TorBoxItem> = emptyList(),
     onOpenDetails: (MediaItemEntity) -> Unit
 ) {
     val display = if (isShows) groupedShows(items.filter { it.isTv }) else distinctMovies(items)
@@ -93,7 +100,7 @@ fun LibraryScreen(
                 )
             }
         } else {
-            PosterGrid(display = display, onOpenDetails = onOpenDetails)
+            PosterGrid(display = display, torboxItems = torboxItems, onOpenDetails = onOpenDetails)
         }
     }
 }
@@ -102,6 +109,7 @@ fun LibraryScreen(
 @Composable
 fun SearchScreen(
     viewModel: LibraryViewModel,
+    torboxItems: List<TorBoxClient.TorBoxItem> = emptyList(),
     onOpenDetails: (MediaItemEntity) -> Unit
 ) {
     val all by viewModel.allItems.collectAsState()
@@ -141,7 +149,7 @@ fun SearchScreen(
                 Text("No matches. Try another title.", color = TextSecondary, fontSize = 17.sp)
             }
         } else {
-            PosterGrid(display = display, topPadding = 24.dp, onOpenDetails = onOpenDetails)
+            PosterGrid(display = display, torboxItems = torboxItems, topPadding = 24.dp, onOpenDetails = onOpenDetails)
         }
     }
 }

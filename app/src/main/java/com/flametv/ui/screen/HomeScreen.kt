@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.flametv.automation.DownloadRequest
 import com.flametv.data.database.MediaItemEntity
+import com.flametv.data.network.TorBoxClient
 import com.flametv.data.network.TmdbItem
 import com.flametv.ui.DiscoverRow
 import com.flametv.ui.LibraryViewModel
@@ -69,6 +70,7 @@ fun HomeScreen(
     val requested by viewModel.requestedKeys.collectAsState()
     val requestStates by viewModel.requestStates.collectAsState()
     val library by viewModel.allItems.collectAsState()
+    val torboxItems by viewModel.torboxItems.collectAsState()
     val discoverStatus by viewModel.discoverStatus.collectAsState()
 
     LaunchedEffect(Unit) {
@@ -165,7 +167,8 @@ fun HomeScreen(
                     items(continueWatching, key = { "cw-${it.id}" }) { item ->
                         // Poster tap opens the detail page (like every other
                         // row); the hero Play button stays the direct-play path.
-                        MediaCard(item = item, onClick = { onOpenDetails(item) })
+                        val tbAvailable = isTorboxAvailable(item.title, torboxItems)
+                        MediaCard(item = item, torboxAvailable = tbAvailable, onClick = { onOpenDetails(item) })
                     }
                 }
             }
@@ -284,7 +287,8 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     items(recentlyAdded.take(20), key = { "ra-${it.id}" }) { item ->
-                        MediaCard(item = item, onClick = { onOpenDetails(item) })
+                        val tbAvailable = isTorboxAvailable(item.title, torboxItems)
+                        MediaCard(item = item, torboxAvailable = tbAvailable, onClick = { onOpenDetails(item) })
                     }
                 }
             }
@@ -298,7 +302,8 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     items(movies, key = { "mv-${it.id}" }) { item ->
-                        MediaCard(item = item, onClick = { onOpenDetails(item) })
+                        val tbAvailable = isTorboxAvailable(item.title, torboxItems)
+                        MediaCard(item = item, torboxAvailable = tbAvailable, onClick = { onOpenDetails(item) })
                     }
                 }
             }
@@ -313,15 +318,26 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     items(shows, key = { "tv-${it.showKey}" }) { item ->
+                        val tbAvailable = isTorboxAvailable(item.title, torboxItems)
                         MediaCard(
                             item = item,
                             subtitleOverride = if (item.year != null) "${item.year}" else "TV Series",
+                            torboxAvailable = tbAvailable,
                             onClick = { onOpenDetails(item) }
                         )
                     }
                 }
             }
         }
+    }
+}
+
+/** Check if a title is available in TorBox cloud. */
+private fun isTorboxAvailable(title: String, torboxItems: List<TorBoxClient.TorBoxItem>): Boolean {
+    if (title.isBlank() || torboxItems.isEmpty()) return false
+    val t = title.lowercase()
+    return torboxItems.any { item ->
+        item.name.lowercase().contains(t) || t.contains(item.name.lowercase().take(20))
     }
 }
 

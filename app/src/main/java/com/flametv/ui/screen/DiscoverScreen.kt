@@ -367,10 +367,12 @@ fun DiscoverScreen(
                             else -> item.id in libraryIds ||
                                 normalizedTitle(item.displayTitle) in libraryTitles
                         }
+                        val tbAvailable = isTorboxAvailable(item.displayTitle, torboxItems)
                         TmdbRequestCard(
                             item = item,
                             width = cardWidth,
                             inLibrary = inLibrary,
+                            torboxAvailable = tbAvailable,
                             requestState = if (key in requested) {
                                 requestStates[key] ?: "queued"
                             } else null,
@@ -393,11 +395,13 @@ fun DiscoverScreen(
                 ) {
                     items(uniqueItems, key = { "${row.mediaType}-${it.id}" }) { item ->
                         val key = DownloadRequest.keyFor(row.mediaType, item.id)
+                        val tbAvailable2 = isTorboxAvailable(item.displayTitle, torboxItems)
                         TmdbRequestCard(
                             item = item,
                             width = cardWidth,
                             inLibrary = item.id in libraryIds ||
                                 normalizedTitle(item.displayTitle) in libraryTitles,
+                            torboxAvailable = tbAvailable2,
                             requestState = if (key in requested) {
                                 requestStates[key] ?: "queued"
                             } else null,
@@ -452,6 +456,7 @@ fun TmdbRequestCard(
     item: TmdbItem,
     width: androidx.compose.ui.unit.Dp,
     inLibrary: Boolean,
+    torboxAvailable: Boolean = false,
     requestState: String?,
     onOpen: () -> Unit
 ) {
@@ -491,9 +496,16 @@ fun TmdbRequestCard(
                     )
                 }
                 val badge = when {
+                    torboxAvailable -> "TORBOX CLOUD"
                     inLibrary -> "IN LIBRARY"
                     requestState != null -> requestStateLabel(requestState).uppercase()
                     else -> null
+                }
+                val badgeColor = when {
+                    torboxAvailable -> Color(0xFF4CAF50)
+                    inLibrary -> Color(0xFF2E7D32)
+                    requestState != null -> FlameRed
+                    else -> Color.White
                 }
                 if (badge != null) {
                     Text(
@@ -503,7 +515,7 @@ fun TmdbRequestCard(
                         modifier = Modifier.align(Alignment.TopStart)
                             .padding(6.dp)
                             .background(
-                                if (inLibrary) Color(0xFF2E7D32) else FlameRed,
+                                badgeColor,
                                 RoundedCornerShape(4.dp)
                             )
                             .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -930,6 +942,15 @@ private fun discoverFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedContainerColor = Color(0xFF1C1C22),
     cursorColor = Color.White
 )
+
+/** Check if a TMDB title is available in TorBox cloud. */
+private fun isTorboxAvailable(title: String, torboxItems: List<TorBoxClient.TorBoxItem>): Boolean {
+    if (title.isBlank() || torboxItems.isEmpty()) return false
+    val t = title.lowercase()
+    return torboxItems.any { item ->
+        item.name.lowercase().contains(t) || t.contains(item.name.lowercase().take(20))
+    }
+}
 
 private fun requestStateLabel(state: String): String = when (state) {
     "queued" -> "Queued ✓"

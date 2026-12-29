@@ -30,6 +30,7 @@ import okhttp3.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.flametv.player.StreamResolver
 import com.flametv.data.network.TmdbItem
+import com.flametv.data.network.TorBoxClient
 import com.flametv.data.repository.MediaRepository
 import com.flametv.data.repository.PreferencesRepository
 import com.flametv.data.repository.ServerSettings
@@ -100,6 +101,36 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun setTorboxPlayback(item: MediaItemEntity) { _torboxPlaybackItem.value = item }
     fun clearTorboxPlayback() { _torboxPlaybackItem.value = null }
+
+    // TorBox cloud items fetched on demand (not stored in Room).
+    private val _torboxItems = MutableStateFlow<List<TorBoxClient.TorBoxItem>>(emptyList())
+    val torboxItems: StateFlow<List<TorBoxClient.TorBoxItem>> = _torboxItems
+
+    /** Fetch TorBox cloud library items. Call from screens that need TorBox availability badges. */
+    fun loadTorboxItems() {
+        val apiKey = preferences.settings.first().torboxApiKey
+        if (apiKey.isBlank()) {
+            _torboxItems.value = emptyList()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val items = TorBoxClient.getLibrary(apiKey)
+                _torboxItems.value = items
+            } catch (e: Exception) {
+                _torboxItems.value = emptyList()
+            }
+        }
+    }
+
+    /** Returns true if any TorBox cloud item matches the given title (case-insensitive, partial match). */
+    fun isTorboxAvailable(title: String): Boolean {
+        if (title.isBlank()) return false
+        val t = title.lowercase()
+        return _torboxItems.value.any { item ->
+            item.name.lowercase().contains(t) || t.contains(item.name.lowercase().take(20))
+        }
+    }
 
     val continueWatching: StateFlow<List<MediaItemEntity>> = repository.observeContinueWatching()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -1027,6 +1058,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             if (current.torboxApiKey != key.trim()) {
                 preferences.save(current.copy(torboxApiKey = key.trim()), mirrorForHosting = false)
             }
+        }
+    }
+
+    /** Increments a refresh key so TorBoxScreen re-fetches the library.
+     *  Called after adding a magnet to see updated download states. */
+    fun refreshTorBox() {
+        viewModelScope.launch {
+            val current = preferences.settings.first()
+            val newKey = (current.torboxRefreshKey.orEmpty().toIntOrNull() ?: 0) + 1
+            preferences.save(current.copy(torboxRefreshKey = newKey.toString()), mirrorForHosting = false)
         }
     }
 
