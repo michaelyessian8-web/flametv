@@ -1548,6 +1548,28 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             except Exception:  # noqa: BLE001
                 pass
 
+    def _library_version(self):
+        """Cheap fingerprint of the library folder so clients can detect changes."""
+        import os as _os
+        root = os.environ.get("FLAMETV_MEDIA_DIR", "/media/filth/MOVIES2")
+        # Resolve the actual served directory from argv instead of hardcoding.
+        root = _os.environ.get("SERVE_DIR", root)
+        count = 0
+        newest = 0.0
+        try:
+            for dirpath, _, files in _os.walk(root):
+                for fn in files:
+                    try:
+                        st = _os.stat(_os.path.join(dirpath, fn))
+                        count += 1
+                        if st.st_mtime > newest:
+                            newest = st.st_mtime
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        return f"{count}:{int(newest)}"
+
     def _do_get_body(self):
         global _streams
         if self._is_absolute_uri():
@@ -1573,6 +1595,42 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 self._send_json({"ok": True, "key": key})
             except Exception:
                 self._send_json({"ok": True, "key": ""})
+            return
+        if clean == "/api/library/version":
+            # Local-only library fingerprint for instant-change detection.
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            self._send_json({"ok": True, "version": self._library_version()})
+            return
+        if clean == "/api/library/stream":
+            # Server-Sent Events: push the current library version immediately
+            # and re-push whenever it changes (new/removed/renamed files).
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            import json as _json
+            import time as _time
+            self.close_connection = False
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            last = self._library_version()
+            try:
+                self.wfile.write(b"data: " + _json.dumps({"version": last}).encode() + b"\n\n")
+                self.wfile.flush()
+                while True:
+                    _time.sleep(1)
+                    v = self._library_version()
+                    if v != last:
+                        last = v
+                        self.wfile.write(b"data: " + _json.dumps({"version": v}).encode() + b"\n\n")
+                        self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
             return
         if clean in ("/healthz", "/health"):
             self._health()
@@ -2266,6 +2324,7 @@ def main():
 
     handler = partial(RangeRequestHandler, directory=args.directory)
     try:
+        os.environ["SERVE_DIR"] = args.directory
         httpd = FastThreadingHTTPServer((args.bind, args.port), handler)
     except OSError as e:
         # Usually an orphaned previous instance (Termux kill) still holds

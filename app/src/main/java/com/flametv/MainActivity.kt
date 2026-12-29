@@ -122,6 +122,7 @@ private fun FlameTvApp() {
     val navController = rememberNavController()
     val viewModel: LibraryViewModel = viewModel()
     LaunchedEffect(Unit) { viewModel.fetchTorboxKeyFromHost() }
+    LaunchedEffect(Unit) { viewModel.watchLibrary(autoRefresh = true) }
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = (backStack?.destination?.route ?: "home").substringBefore("?")
     val isPlayer = currentRoute.startsWith("player") || currentRoute.startsWith("stream")

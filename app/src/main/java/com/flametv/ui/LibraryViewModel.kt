@@ -1100,6 +1100,40 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun currentSettings(): com.flametv.data.repository.ServerSettings =
+        runBlocking { preferences.settings.first() }
+
+    /** Poll server for library changes; when the version bumps, reload
+     *  the library so newly added/removed titles appear instantly (no APK
+     *  reinstall). Toggles autoRefresh. */
+    fun watchLibrary(autoRefresh: Boolean = true) {
+        if (!autoRefresh) return
+        viewModelScope.launch {
+            var lastVersion = ""
+            while (true) {
+                try {
+                    val base = preferences.settings.first().serverUrl.trimEnd('/')
+                    if (base.isNotBlank()) {
+                        val version = withContext(Dispatchers.IO) {
+                            val url = java.net.URL("$base/api/library/version")
+                            val conn = url.openConnection() as java.net.HttpURLConnection
+                            conn.requestMethod = "GET"
+                            val body = conn.inputStream.bufferedReader().readText()
+                            conn.disconnect()
+                            Regex("\"version\"\s*:\s*\"([^\"]*)\").find(body)?.groupValues?.get(1).orEmpty()
+                        }
+                        if (version.isNotBlank() && version != lastVersion) {
+                            lastVersion = version
+                            // Re-sync so new/removed/renamed titles appear instantly.
+                            runCatching { syncVirtualFolder(currentSettings()) }
+                        }
+                    }
+                } catch (_: Exception) { }
+                try { delay(10_000) } catch (_: CancellationException) { break }
+            }
+        }
+    }
+
     /** Pull TorBox API key from host if missing locally (TV inherits from phone). */
     fun fetchTorboxKeyFromHost() {
         viewModelScope.launch {
