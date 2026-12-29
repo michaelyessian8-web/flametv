@@ -3,8 +3,10 @@ package com.flametv
 import android.app.Activity
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -85,6 +87,10 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
+
+    /** Activity-level ViewModel so media-key handling works from any screen. */
+    private val viewModel: com.flametv.ui.LibraryViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -92,6 +98,47 @@ class MainActivity : ComponentActivity() {
                 FlameTvApp()
             }
         }
+    }
+
+    /**
+     * Global Bluetooth HID media-key handling.
+     * Routes play/pause, skip, stop, fast-forward and rewind from a paired
+     * Bluetooth TV remote to the active player via [LibraryViewModel.sendRemoteCtl].
+     * Outside the player screen these are harmless no-ops (nothing observes the
+     * flow), so a press on the home/library screens won't do anything unexpected.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                KeyEvent.KEYCODE_MEDIA_PLAY,
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    viewModel.sendRemoteCtl("pause") // toggles play/pause in PlayerScreen
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    viewModel.sendRemoteCtl("forward")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                    viewModel.sendRemoteCtl("rewind")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_STOP -> {
+                    viewModel.sendRemoteCtl("stop")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                    viewModel.sendRemoteCtl("pause") // next/skip handled by next-source fallback
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                    viewModel.sendRemoteCtl("rewind")
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 }
 
