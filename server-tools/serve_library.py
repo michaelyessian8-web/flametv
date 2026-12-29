@@ -459,29 +459,46 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
     credentials = None
 
     # -- auth -------------------------------------------------------------
+    def _is_local_client(self):
+        # Return True if the connecting IP is a private/LAN subnet that should
+        # be auto-authorized without needing a token. We trust devices on the
+        # same hotspot/LAN; remote/internet clients must present a valid token.
+        remote = self.client_address[0] if self.client_address else ""
+        # Hotspot/ LAN ranges
+        local_ranges = [
+            "127.0.0.1", "::1",
+            "192.168.", "169.254.",   # link-local
+            "10.", "10.0.0.0/8",
+            "172.16.", "172.31.",   # 172.16.0.0/12
+            "100.64.", "100.127.",  # CGNAT
+        ]
+        for r in local_ranges:
+            if remote.startswith(r):
+                return True
+        return False
+
     def _authorized(self):
-        # Optional remote-access token (FLAMETV_AUTH_TOKEN). When set, any
-        # request must carry it either as "Authorization: Bearer <token>" or
-        # as a "?token=<token>" query param (needed for media stream URLs
-        # which can't always carry headers). This makes the server safe when
-        # exposed via a public tunnel without breaking local Basic Auth.
+        # If FLAMETV_AUTH_TOKEN is set: local/LAN clients are auto-authorized
+        # (any device that joins the hotspot works out of the box); remote/
+        # internet clients must present the token (Bearer header or ?token=
+        # query param for stream URLs that cannot carry headers).
         token = os.environ.get("FLAMETV_AUTH_TOKEN", "").strip()
         if token:
-            # Check Bearer header first.
+            if self._is_local_client():
+                return True  # auto-authorized on hotspot/LAN
             header = self.headers.get("Authorization", "")
             if header.startswith("Bearer ") and hmac.compare_digest(header[7:].strip(), token):
                 return True
-            # Then check query param (stream URLs).
             qs = self.path.split("?", 1)[1] if "?" in self.path else ""
             for part in qs.split("&"):
                 if "=" in part:
                     k, v = part.split("=", 1)
                     if k.strip().lower() == "token" and hmac.compare_digest(urllib.parse.unquote(v).strip(), token):
                         return True
-            # Fall through to Basic Auth below (may still be required).
+            return False  # remote without token
+        # No token configured: fall back to Basic auth if set.
         if self.credentials is None:
-            # No Basic Auth configured; token check already failed (or no token set).
-            return not token
+            return True
         header = self.headers.get("Authorization", "")
         if not header.startswith("Basic "):
             return False
