@@ -57,6 +57,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import org.json.JSONArray
@@ -108,7 +109,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     /** Fetch TorBox cloud library items. Call from screens that need TorBox availability badges. */
     fun loadTorboxItems() {
-        val apiKey = preferences.settings.first().torboxApiKey
+        val apiKey = runBlocking { preferences.settings.first().torboxApiKey }
         if (apiKey.isBlank()) {
             _torboxItems.value = emptyList()
             return

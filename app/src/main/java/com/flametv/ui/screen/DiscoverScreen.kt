@@ -53,6 +53,7 @@ import com.flametv.data.database.MediaItemEntity
 import com.flametv.data.network.StreamStatus
 import com.flametv.data.network.TmdbEpisode
 import com.flametv.data.network.TmdbItem
+import com.flametv.data.network.TorBoxClient
 import com.flametv.data.network.TmdbSeason
 import com.flametv.ui.DiscoverRow
 import com.flametv.ui.LibraryViewModel
@@ -101,6 +102,7 @@ fun DiscoverScreen(
     val requestStates by viewModel.requestStates.collectAsState()
     val message by viewModel.requestMessage.collectAsState()
     val library by viewModel.allItems.collectAsState()
+    val torboxItems by viewModel.torboxItems.collectAsState()
     val moreAvailable by viewModel.discoverMoreAvailable.collectAsState()
     val stream by viewModel.streamStatus.collectAsState()
     val streamMessage by viewModel.streamMessage.collectAsState()
