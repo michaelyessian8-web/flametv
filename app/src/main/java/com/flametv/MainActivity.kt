@@ -252,6 +252,13 @@ private fun FlameTvApp() {
         navController.navigate("details/${item.id}") { launchSingleTop = true }
     }
     fun play(item: MediaItemEntity, startFromBeginning: Boolean = false) {
+        // Queued/downloading placeholders have a synthetic download:// URL
+        // that no player can open. Stream them from the host instead.
+        if (item.incomplete || item.url.startsWith("download://")) {
+            viewModel.streamLibraryTitle(item)
+            navController.navigate("stream") { launchSingleTop = true }
+            return
+        }
         navController.navigate("player/${item.id}?restart=$startFromBeginning") {
             launchSingleTop = true
         }

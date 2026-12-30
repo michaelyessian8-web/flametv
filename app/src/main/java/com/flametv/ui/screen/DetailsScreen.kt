@@ -78,10 +78,10 @@ fun DetailsScreen(
         return
     }
 
-    // Incomplete (still downloading) titles stream in place from the host
-    // download instead of opening the regular player route.
+    // Incomplete (still downloading) titles are rerouted to the host stream
+    // route by MainActivity's play(); keep one path for every Play button.
     val playHandler: (MediaItemEntity, Boolean) -> Unit = { ep, restart ->
-        if (ep.incomplete) viewModel.streamLibraryTitle(ep) else onPlay(ep, restart)
+        onPlay(ep, restart)
     }
 
     if (!start.isTv) {

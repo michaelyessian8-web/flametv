@@ -1,7 +1,11 @@
 package com.flametv.ui.screen
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import android.view.TextureView
 import android.view.View
@@ -103,8 +107,63 @@ class VlcPlaybackSession(
         "--file-caching=${minOf(prebufferSec.coerceIn(5, 300), 4) * 1000}",
         "--audio-desync=${audioDelayMs.coerceIn(-5000L, 5000L)}",
         "--codec=all",
-        "--avcodec-hw=auto"
+        "--avcodec-hw=auto",
+        // Force Android's AudioTrack output: OpenSL/AAudio can pick a
+        // silent route on some Android TV boxes while video still plays.
+        "--aout=audiotrack"
     )
+
+    private val audioManager by lazy {
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { }
+    private var audioFocusRequest: Any? = null
+    private var hasAudioFocus = false
+
+    /** Ask Android for media audio focus. ExoPlayer does this itself, but
+     *  LibVLC does not; without it some TVs keep the app's output ducked or
+     *  muted after the ExoPlayer -> VLC handoff. */
+    private fun requestAudioFocus() {
+        if (hasAudioFocus) return
+        try {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener(focusListener)
+                    .build()
+                audioFocusRequest = req
+                audioManager.requestAudioFocus(req)
+            } else {
+                audioManager.requestAudioFocus(
+                    focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN
+                )
+            }
+            hasAudioFocus = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not request audio focus", e)
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        if (!hasAudioFocus) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                (audioFocusRequest as? AudioFocusRequest)?.let {
+                    audioManager.abandonAudioFocusRequest(it)
+                }
+            } else {
+                audioManager.abandonAudioFocus(focusListener)
+            }
+        } catch (_: Exception) {
+        }
+        audioFocusRequest = null
+        hasAudioFocus = false
+    }
 
     // ---------- Public API ----------
 
@@ -134,6 +193,7 @@ class VlcPlaybackSession(
             // Explicit volume: LibVLC defaults to 100 (audible) but make sure
             // a fresh session is never left muted/zero, and honour boost.
             mediaPlayer!!.volume = if (volumeBoost) 200 else 100
+            requestAudioFocus()
 
             val media = Media(libVLC!!, Uri.parse(mediaUrl))
             // Apply HTTP headers as LibVLC media options so external
@@ -252,6 +312,9 @@ class VlcPlaybackSession(
 
     /** Start/resume playback. */
     override fun play() {
+        requestAudioFocus()
+        // Apply again once the audio output exists/restarts.
+        mediaPlayer?.volume = if (volumeBoost) 200 else 100
         mediaPlayer?.play()
         Log.d(TAG, "Play")
         onStateChanged?.invoke(mediaPlayer?.isPlaying == true)
@@ -365,6 +428,7 @@ class VlcPlaybackSession(
             textureView.removeOnLayoutChangeListener(layoutListener)
             layoutListenerAttached = false
         }
+        abandonAudioFocus()
         if (mediaPlayer != null) {
             try {
                 mediaPlayer!!.stop()

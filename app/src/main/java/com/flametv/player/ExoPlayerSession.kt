@@ -86,7 +86,7 @@ class ExoPlayerSession(
                     sawAudio = true
                     val mime = group.getTrackFormat(i).sampleMimeType?.lowercase()
                     if (mime in AUDIO_FALLBACK_MIMES) return true
-                    if (!group.isTrackSupported(i)) return true
+                    if (group.isTrackSupported(i)) return false
                 }
             }
             return sawAudio
