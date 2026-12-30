@@ -104,6 +104,7 @@ class ExoPlayerSession(
             "audio/ac4",
             "audio/vnd.dts",
             "audio/vnd.dts.hd",
+            "audio/vnd.dts.hd;profile=lbr",
             "audio/true-hd"
         )
     }
@@ -111,6 +112,7 @@ class ExoPlayerSession(
     private var lastVideoWidth = 0
     private var lastVideoHeight = 0
     private var lastPixelRatio = 1f
+    private var volumeBoost = false
     private var pendingSeekMs: Long? = null
     private var layoutListenerAttached = false
     private val layoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
@@ -235,6 +237,7 @@ class ExoPlayerSession(
                 .setLoadControl(loadControl)
                 .build()
             exoPlayer = player
+            player.volume = if (volumeBoost) 2f else 1f
             player.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -375,6 +378,11 @@ class ExoPlayerSession(
         val player = exoPlayer ?: return false
         player.playbackParameters = PlaybackParameters(speed.coerceIn(0.25f, 4f))
         return true
+    }
+
+    override fun setVolumeBoost(enabled: Boolean) {
+        volumeBoost = enabled
+        exoPlayer?.volume = if (enabled) 2f else 1f
     }
 
     /** Release all ExoPlayer resources. */

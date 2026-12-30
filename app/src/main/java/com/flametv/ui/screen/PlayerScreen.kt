@@ -998,7 +998,9 @@ fun PlayerScreen(
                         }
                     } else if (active.isPlaying() && (pos == 0L || noSupportedAudio)) {
                         if (noSupportedAudio && pos > 0L) lastPositionMs = pos
-                        if (++exoStuckTicks >= 4) {
+                        // Audio that ExoPlayer cannot decode is definitely
+                        // silent, so switch sooner than a stalled playhead.
+                        if (++exoStuckTicks >= if (noSupportedAudio) 2 else 4) {
                             val carryAudio = active.getCurrentAudioTrackIndex()
                             val carrySubtitle = active.getCurrentSubtitleTrackIndex()
                             exoSession?.let { ActivePlayerRegistry.release(it, instanceToken); it.release() }
@@ -1101,10 +1103,11 @@ fun PlayerScreen(
         }
     }
 
-    // Apply persisted playback speed and aspect ratio to either backend.
-    LaunchedEffect(exoSession, vlcSession, playerSettings.playbackSpeed, playerSettings.aspectRatio) {
+    // Apply persisted playback speed, aspect ratio and volume boost to either backend.
+    LaunchedEffect(exoSession, vlcSession, playerSettings.playbackSpeed, playerSettings.aspectRatio, playerSettings.volumeBoost) {
         val controller: PlayerController? = exoSession ?: vlcSession
         controller?.setPlaybackSpeed(playerSettings.playbackSpeed)
+        controller?.setVolumeBoost(playerSettings.volumeBoost)
         exoSession?.aspectMode = playerSettings.aspectRatio
         vlcSession?.aspectMode = playerSettings.aspectRatio
     }

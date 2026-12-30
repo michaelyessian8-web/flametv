@@ -74,6 +74,7 @@ class VlcPlaybackSession(
     private var vout: IVLCVout? = null
     private var isPrepared = false
     private var playbackStarted = false
+    private var volumeBoost = false
 
     /** Called when position changes (currentMs, durationMs). */
     var onPositionChanged: ((currentMs: Long, durationMs: Long) -> Unit)? = null
@@ -130,6 +131,9 @@ class VlcPlaybackSession(
             val opts = vlcOptions(prebufferSec, audioDelayMs)
             libVLC = LibVLC(context, ArrayList(opts))
             mediaPlayer = MediaPlayer(libVLC!!)
+            // Explicit volume: LibVLC defaults to 100 (audible) but make sure
+            // a fresh session is never left muted/zero, and honour boost.
+            mediaPlayer!!.volume = if (volumeBoost) 200 else 100
 
             val media = Media(libVLC!!, Uri.parse(mediaUrl))
             // Apply HTTP headers as LibVLC media options so external
@@ -348,6 +352,11 @@ class VlcPlaybackSession(
     override fun setPlaybackSpeed(speed: Float): Boolean {
         mediaPlayer?.rate = speed.coerceIn(0.25f, 4f)
         return mediaPlayer != null
+    }
+
+    override fun setVolumeBoost(enabled: Boolean) {
+        volumeBoost = enabled
+        mediaPlayer?.volume = if (enabled) 200 else 100
     }
 
     /** Release all LibVLC resources. */

@@ -16,6 +16,8 @@ interface PlayerController {
     fun getCurrentSubtitleTrackIndex(): Int
     fun setSubtitleTrack(index: Int)
     fun setPlaybackSpeed(speed: Float): Boolean
+    /** Amplify quiet audio up to 200% when enabled. */
+    fun setVolumeBoost(enabled: Boolean) {}
     fun release()
 
     val backendName: String
