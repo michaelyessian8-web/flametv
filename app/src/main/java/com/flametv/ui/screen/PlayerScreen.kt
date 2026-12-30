@@ -983,14 +983,21 @@ fun PlayerScreen(
             when (active) {
                 is ExoPlayerSession -> {
                     val pos = active.getCurrentPosition()
-                    if (active.isPlaying() && pos > 0L) {
+                    // A cloud/remote file with AC3/EAC3/DTS audio on a TV
+                    // without those hardware decoders makes ExoPlayer skip
+                    // the audio track and play silently (no error). Hand the
+                    // same source to LibVLC, which decodes those codecs in
+                    // software, so the TV actually gets sound.
+                    val noSupportedAudio = active.hasUnsupportedAudio
+                    if (active.isPlaying() && pos > 0L && !noSupportedAudio) {
                         lastPositionMs = pos
                         exoStuckTicks = 0
                         if (++healthyTicks >= 4) {
                             healthyTicks = 0
                             autoRetryCount = 0
                         }
-                    } else if (active.isPlaying() && pos == 0L) {
+                    } else if (active.isPlaying() && (pos == 0L || noSupportedAudio)) {
+                        if (noSupportedAudio && pos > 0L) lastPositionMs = pos
                         if (++exoStuckTicks >= 4) {
                             val carryAudio = active.getCurrentAudioTrackIndex()
                             val carrySubtitle = active.getCurrentSubtitleTrackIndex()

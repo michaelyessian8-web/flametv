@@ -69,6 +69,25 @@ class ExoPlayerSession(
     /** Called with audio and subtitle track names. */
     var onTracksChanged: ((audioNames: List<String>, subtitleNames: List<String>) -> Unit)? = null
 
+    /** True when the media has an audio track but ExoPlayer's renderers
+     *  cannot decode any of them (e.g. AC3/EAC3/DTS on a TV without a
+     *  hardware decoder). ExoPlayer then plays video silently without
+     *  raising an error, so the caller can fall back to LibVLC, whose
+     *  bundled software decoders handle those codecs. */
+    val hasUnsupportedAudio: Boolean
+        get() {
+            var sawAudio = false
+            val groups = exoPlayer?.currentTracks?.groups ?: return false
+            for (group in groups) {
+                if (group.type != C.TRACK_TYPE_AUDIO) continue
+                for (i in 0 until group.length) {
+                    sawAudio = true
+                    if (group.isTrackSupported(i)) return false
+                }
+            }
+            return sawAudio
+        }
+
     private val TAG = "ExoPlayerSession"
 
     private var lastVideoWidth = 0
