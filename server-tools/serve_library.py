@@ -415,13 +415,32 @@ def _apk_version_fields(path):
     return version_name, version_code
 
 
+def _mirrored_apk_path(directory):
+    """Newest FlameTV.apk across one directory or a list of directories."""
+    if isinstance(directory, (list, tuple)):
+        paths = [os.path.join(d or ".", "FlameTV.apk") for d in directory]
+    else:
+        paths = [os.path.join(directory or ".", "FlameTV.apk")]
+    existing = []
+    for path in paths:
+        try:
+            existing.append((os.stat(path).st_mtime, path))
+        except OSError:
+            pass
+    if not existing:
+        return None
+    return max(existing, key=lambda item: item[0])[1]
+
+
 def _mirrored_apk_info(directory):
     """Version/size/SHA-256 of the FlameTV.apk mirrored in [directory].
 
     Cached by (mtime, size) so repeat checks cost one stat. Returns None
     when no readable APK is mirrored.
     """
-    path = os.path.join(directory or ".", "FlameTV.apk")
+    path = _mirrored_apk_path(directory)
+    if path is None:
+        return None
     try:
         st = os.stat(path)
     except OSError:
@@ -496,6 +515,51 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
 
     # Set from env/file in main(); (user, password) or None = open server.
     credentials = None
+
+    def __init__(self, *args, directories=None, **kwargs):
+        if directories:
+            self.directories = list(directories)
+        super().__init__(*args, **kwargs)
+
+    def _root_dirs(self):
+        dirs = getattr(self, "directories", None)
+        if dirs:
+            return dirs
+        return [getattr(self, "directory", None) or "."]
+
+    def _relative_under_root(self, path):
+        real = os.path.realpath(path)
+        for root in self._root_dirs():
+            base = os.path.realpath(root)
+            if real == base:
+                return ""
+            if real.startswith(base + os.sep):
+                return os.path.relpath(real, base)
+        return ""
+
+    def translate_path(self, path):
+        # Resolve against every configured library folder (first match wins)
+        # without allowing traversal outside any root.
+        raw = path.split("?", 1)[0].split("#", 1)[0]
+        rel = unquote(raw, errors="surrogatepass")
+        parts = []
+        for seg in rel.split("/"):
+            if not seg or seg in (".", ".."):
+                continue
+            parts.append(seg)
+        fallback = None
+        for root in self._root_dirs():
+            base = os.path.realpath(root)
+            cand = os.path.realpath(os.path.join(base, *parts)) if parts else base
+            if cand != base and not cand.startswith(base + os.sep):
+                continue
+            if fallback is None:
+                fallback = cand
+            if os.path.exists(cand):
+                return cand
+        if fallback is not None:
+            return fallback
+        return os.path.join(self._root_dirs()[0], *parts)
 
     # -- auth -------------------------------------------------------------
     def _is_local_client(self):
@@ -706,7 +770,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         # auto-discovery over this same link).
         info = None
         try:
-            info = _mirrored_apk_info(getattr(self, "directory", None))
+            info = _mirrored_apk_info(self._root_dirs())
         except Exception:
             info = None
         ver = ""
@@ -759,8 +823,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         # APK directly (auth-exempt), and sideload it. No pre-existing
         # app, no typed server URL - just join DIRECT-FlameTV (or the
         # same LAN) and tap Install.
-        directory = getattr(self, "directory", None)
-        apk_path = os.path.join(directory or ".", "FlameTV.apk") if directory else None
+        apk_path = _mirrored_apk_path(self._root_dirs())
         if not apk_path or not os.path.isfile(apk_path):
             self.send_response(404)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -1128,7 +1191,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
 
     # -- "Play now" torrent streaming --------------------------------------
     def _apk_version(self):
-        info = _mirrored_apk_info(self.directory)
+        info = _mirrored_apk_info(self._root_dirs())
         if info is None:
             self._send_json({"ok": False, "detail": "no mirrored APK"}, 404)
             return
@@ -1639,25 +1702,27 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 pass
 
     def _library_version(self):
-        """Cheap fingerprint of the library folder so clients can detect changes."""
+        """Cheap fingerprint of all library folders so clients detect changes."""
         import os as _os
-        root = os.environ.get("FLAMETV_MEDIA_DIR", "/media/filth/MOVIES2")
-        # Resolve the actual served directory from argv instead of hardcoding.
-        root = _os.environ.get("SERVE_DIR", root)
+        roots = [p for p in _os.environ.get("SERVE_DIRS", "").split("\n") if p]
+        if not roots:
+            root = os.environ.get("FLAMETV_MEDIA_DIR", "/media/filth/MOVIES2")
+            roots = [_os.environ.get("SERVE_DIR", root)]
         count = 0
         newest = 0.0
-        try:
-            for dirpath, _, files in _os.walk(root):
-                for fn in files:
-                    try:
-                        st = _os.stat(_os.path.join(dirpath, fn))
-                        count += 1
-                        if st.st_mtime > newest:
-                            newest = st.st_mtime
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+        for root in roots:
+            try:
+                for dirpath, _, files in _os.walk(root):
+                    for fn in files:
+                        try:
+                            st = _os.stat(_os.path.join(dirpath, fn))
+                            count += 1
+                            if st.st_mtime > newest:
+                                newest = st.st_mtime
+                        except Exception:
+                            pass
+            except Exception:
+                pass
         return f"{count}:{int(newest)}"
 
     def _do_get_body(self):
@@ -2370,15 +2435,29 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
     def list_directory(self, path):
         # Same relative-href listing as stdlib, but dot entries (the private
         # .requests queue) are never shown. Files are still denied by
-        # _is_hidden_path even if a client guesses the name.
-        try:
-            names = sorted(
-                (n for n in os.listdir(path) if not n.startswith(".")),
-                key=str.lower,
-            )
-        except OSError:
+        # _is_hidden_path even if a client guesses the name. When several
+        # library roots are configured, their entries are merged here.
+        roots = self._root_dirs()
+        rel = self._relative_under_root(path)
+        entries = {}
+        dir_flags = {}
+        for root in roots:
+            directory = os.path.join(root, rel) if rel else root
+            try:
+                root_names = os.listdir(directory)
+            except OSError:
+                continue
+            for name in root_names:
+                if name.startswith("."):
+                    continue
+                full = os.path.join(directory, name)
+                entries.setdefault(name, full)
+                if os.path.isdir(full):
+                    dir_flags[name] = True
+        if not entries and not any(os.path.isdir(os.path.join(r, rel) if rel else r) for r in roots):
             self.send_error(404, "No permission to list directory")
             return None
+        names = sorted(entries, key=str.lower)
         display = html.escape(unquote(self.path.split("?", 1)[0]))
         rows = [
             "<!DOCTYPE html><html><head><meta charset=\"utf-8\">",
@@ -2396,7 +2475,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 '<li><a href="/download"><b>New device? Install '
                 "FlameTV.apk here</b></a></li>")
         for name in names:
-            is_dir = os.path.isdir(os.path.join(path, name))
+            is_dir = dir_flags.get(name, False)
             href = urllib.parse.quote(name) + ("/" if is_dir else "")
             label = html.escape(name) + ("/" if is_dir else "")
             rows.append(f'<li><a href="{href}">{label}</a></li>')
@@ -2497,19 +2576,36 @@ def main():
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--bind", default="0.0.0.0",
                     help="interface to bind (default 0.0.0.0 = all interfaces, accepts LAN + remote/VPN)")
-    ap.add_argument("--directory", default=".")
+    ap.add_argument(
+        "--directory", action="append", default=None,
+        help="folder to serve (repeat or comma-separate for multiple folders)")
     ap.add_argument("--user", default=os.environ.get("FLAMETV_USER", "flametv"))
     ap.add_argument("--password", default=None)
     ap.add_argument("--password-file", default=None)
     args = ap.parse_args()
 
+    directories = []
+    for item in (args.directory or ["."]):
+        for part in str(item).split(","):
+            part = part.strip()
+            if not part:
+                continue
+            resolved = os.path.abspath(os.path.expanduser(part))
+            if resolved not in directories:
+                directories.append(resolved)
+    if not directories:
+        directories = [os.path.abspath(".")]
+
     password = load_password(args)
     if password:
         RangeRequestHandler.credentials = (args.user, password)
 
-    handler = partial(RangeRequestHandler, directory=args.directory)
+    handler = partial(
+        RangeRequestHandler, directory=directories[0],
+        directories=directories)
     try:
-        os.environ["SERVE_DIR"] = args.directory
+        os.environ["SERVE_DIR"] = directories[0]
+        os.environ["SERVE_DIRS"] = "\n".join(directories)
         httpd = FastThreadingHTTPServer((args.bind, args.port), handler)
     except OSError as e:
         # Usually an orphaned previous instance (Termux kill) still holds
@@ -2521,7 +2617,7 @@ def main():
     httpd.daemon_threads = True
     auth = "Basic auth ON" if password else "NO AUTH (trusted-LAN only!)"
     print(f"FlameTV library server on http://{args.bind}:{args.port} "
-          f"serving {os.path.abspath(args.directory)} - {auth}", flush=True)
+          f"serving {', '.join(directories)} - {auth}", flush=True)
     start_health_watchdog(args.bind, args.port)
     start_stream_gc()
     start_transcode_reaper()
