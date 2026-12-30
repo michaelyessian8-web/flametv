@@ -32,8 +32,8 @@ data class PlayerSettings(
     val controlsLocked: Boolean = false,
     val volumeBoost: Boolean = false,
     val wifiOnly: Boolean = false,
-    /** Seconds of video buffered before playback starts (120s by default). */
-    val prebufferSec: Int = 120,
+    /** Seconds of video buffered before playback starts (60s by default). */
+    val prebufferSec: Int = 60,
     val downloadSpeedCapKbps: Int = 0,
     val lastWorkingSource: String = ""
 )
@@ -61,7 +61,7 @@ class PlayerSettingsRepository(context: Context) {
             controlsLocked = p[CONTROLS_LOCKED] ?: false,
             volumeBoost = p[VOLUME_BOOST] ?: false,
             wifiOnly = p[WIFI_ONLY] ?: false,
-            prebufferSec = p[PREBUFFER_SEC] ?: 120,
+            prebufferSec = p[PREBUFFER_SEC] ?: 60,
             downloadSpeedCapKbps = p[SPEED_CAP_KBPS] ?: 0,
             lastWorkingSource = p[LAST_WORKING_SOURCE] ?: ""
         )
@@ -88,7 +88,7 @@ class PlayerSettingsRepository(context: Context) {
                     controlsLocked = p[CONTROLS_LOCKED] ?: false,
                     volumeBoost = p[VOLUME_BOOST] ?: false,
                     wifiOnly = p[WIFI_ONLY] ?: false,
-                    prebufferSec = p[PREBUFFER_SEC] ?: 120,
+                    prebufferSec = p[PREBUFFER_SEC] ?: 60,
                     downloadSpeedCapKbps = p[SPEED_CAP_KBPS] ?: 0,
                     lastWorkingSource = p[LAST_WORKING_SOURCE] ?: ""
                 )

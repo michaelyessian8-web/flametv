@@ -94,7 +94,7 @@ class VlcPlaybackSession(
     /** LibVLC options for standard (8-bit) and 10-bit/HDR10 playback.
      *  Only documented, valid LibVLC 3.x options - unknown options crash
      *  LibVLC init and take the whole app down with it. Network/file caching
-     *  follows the player's pre-buffer setting (120s by default) so VLC
+     *  follows the player's pre-buffer setting (60s by default) so VLC
      *  fallback also waits for a full buffer before starting playback. */
     private fun vlcOptions(prebufferSec: Int, audioDelayMs: Long) = listOf(
         "--network-caching=${(prebufferSec.coerceIn(5, 300) * 1000)}",
@@ -119,7 +119,7 @@ class VlcPlaybackSession(
         tenBit: Boolean = false,
         headers: Map<String, String>? = null,
         subtitles: List<Map<String, String>>? = null,
-        prebufferSec: Int = 120,
+        prebufferSec: Int = 60,
         audioDelayMs: Long = 0L
     ) {
         release()

@@ -100,7 +100,7 @@ private const val CREDITS_WINDOW_MS = 120_000L
 
 /** Stall timeout before auto-fallback to the next source candidate. */
 private const val STALL_TIMEOUT_MS = 25_000L
-/** Longer timeout while the initial 120s pre-buffer is still filling. */
+/** Longer timeout while the initial 60s pre-buffer is still filling. */
 private const val PREBUFFER_STALL_TIMEOUT_MS = 180_000L
 
 /** YouTube red accent for the player controls. */
@@ -940,7 +940,7 @@ fun PlayerScreen(
     }
     val avSyncStatus by viewModel.avSyncStatus.collectAsState()
 
-    // Track buffered-ahead seconds for the 120s pre-buffer / pause-load status.
+    // Track buffered-ahead seconds for the 60s pre-buffer / pause-load status.
     LaunchedEffect(exoSession, vlcSession) {
         while (true) {
             kotlinx.coroutines.delay(500)
@@ -957,7 +957,7 @@ fun PlayerScreen(
             val active = activeSession
             // Source stalled at zero progress (dead torrent / unresponsive
             // URL): advance to the next untried candidate after the timeout.
-            // While the initial 120s pre-buffer is filling, use the longer
+            // While the initial 60s pre-buffer is filling, use the longer
             // timeout so a slow-but-progressing cloud stream is not dropped.
             val prebufferTargetMs = playerSettings.prebufferSec * 1000L
             val waitingForPrebuffer = active != null &&
@@ -1590,7 +1590,7 @@ fun PlayerScreen(
                     modifier = Modifier.padding(top = 10.dp))
             }
         }
-        // Pre-buffer / paused-loading status so a 120s wait never looks frozen.
+        // Pre-buffer / paused-loading status so a 60s wait never looks frozen.
         if (playbackError.isBlank() && !isPlaying() &&
             (isBuffering || bufferedAheadMs > 0L)
         ) {

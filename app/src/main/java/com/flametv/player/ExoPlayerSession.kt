@@ -152,7 +152,7 @@ class ExoPlayerSession(
         headers: Map<String, String>? = null,
         subtitles: List<Map<String, String>>? = null,
         mimeType: String? = null,
-        prebufferSec: Int = 120
+        prebufferSec: Int = 60
     ) {
         release()
         attachLayoutListener()
@@ -172,7 +172,7 @@ class ExoPlayerSession(
             // Configure Media3 media source factory with the data source factory,
             // so that .m3u8 adaptive streams (HLS) select the correct demuxer.
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-            // Pre-buffer [prebufferSec] (120s by default) before the first
+            // Pre-buffer [prebufferSec] (60s by default) before the first
             // frame, and keep loading while paused all the way to end-of-stream.
             // No video bytes are written to disk on the TV: the ~600MB target
             // buffer caps RAM so a long/high-bitrate file cannot OOM the box.
@@ -181,7 +181,7 @@ class ExoPlayerSession(
                 .setBufferDurationsMs(
                     prebufferMs,    // minBufferMs
                     Int.MAX_VALUE,  // maxBufferMs: keep loading while paused until EOF
-                    prebufferMs,    // bufferForPlaybackMs (wait for 120s before play)
+                    prebufferMs,    // bufferForPlaybackMs (wait for 60s before play)
                     prebufferMs     // bufferForPlaybackAfterRebufferMs
                 )
                 .setTargetBufferBytes(600 * 1024 * 1024)
