@@ -264,7 +264,7 @@ fun PlayerOptionsSheet(
                             "Play saved phone files before online sources",
                             settings.preferLocalLibrary
                         ) { onUpdate(settings.copy(preferLocalLibrary = it)) }
-                        ChoiceRow("Pre-buffer target", "Buffer before playback starts") {
+                        ChoiceRow("Buffer ahead", "Read-ahead cushion; playback starts as soon as data arrives") {
                             listOf(15, 30, 60, 120).forEach { s ->
                                 OptionChip(
                                     label = "${s}s",

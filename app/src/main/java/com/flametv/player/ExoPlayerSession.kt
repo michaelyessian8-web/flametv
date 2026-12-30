@@ -172,17 +172,22 @@ class ExoPlayerSession(
             // Configure Media3 media source factory with the data source factory,
             // so that .m3u8 adaptive streams (HLS) select the correct demuxer.
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-            // Pre-buffer [prebufferSec] (60s by default) before the first
-            // frame, and keep loading while paused all the way to end-of-stream.
+            // Keep [prebufferSec] (60s by default) buffered ahead, and keep
+            // loading while paused all the way to end-of-stream. Start fast
+            // (and recover from a network hiccup fast) instead of waiting for
+            // the entire read-ahead target: cached cloud/TorBox streams should
+            // play through immediately while still filling the 60s cushion.
             // No video bytes are written to disk on the TV: the ~600MB target
             // buffer caps RAM so a long/high-bitrate file cannot OOM the box.
             val prebufferMs = (prebufferSec.coerceIn(5, 300) * 1000)
+            val fastStartMs = minOf(prebufferMs, 2_000)
+            val fastResumeMs = minOf(prebufferMs, 4_000)
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    prebufferMs,    // minBufferMs
+                    prebufferMs,    // minBufferMs: keep a 60s read-ahead cushion
                     Int.MAX_VALUE,  // maxBufferMs: keep loading while paused until EOF
-                    prebufferMs,    // bufferForPlaybackMs (wait for 60s before play)
-                    prebufferMs     // bufferForPlaybackAfterRebufferMs
+                    fastStartMs,    // bufferForPlaybackMs: start quickly
+                    fastResumeMs    // bufferForPlaybackAfterRebufferMs: resume quickly
                 )
                 .setTargetBufferBytes(600 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)

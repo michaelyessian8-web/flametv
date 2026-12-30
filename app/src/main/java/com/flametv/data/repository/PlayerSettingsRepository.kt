@@ -32,7 +32,7 @@ data class PlayerSettings(
     val controlsLocked: Boolean = false,
     val volumeBoost: Boolean = false,
     val wifiOnly: Boolean = false,
-    /** Seconds of video buffered before playback starts (60s by default). */
+    /** Seconds of video kept buffered ahead while playing (60s by default). */
     val prebufferSec: Int = 60,
     val downloadSpeedCapKbps: Int = 0,
     val lastWorkingSource: String = ""
