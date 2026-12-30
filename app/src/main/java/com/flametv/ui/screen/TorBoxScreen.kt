@@ -109,9 +109,11 @@ fun TorBoxScreen(
                                     Text(
                                         text = when {
                                             item.downloadState == "cached" -> "Cached · Ready to stream"
-                                            item.downloadState == "completed" -> "Completed · Ready to stream"
+                                            item.isReady -> "Downloaded · Ready to stream"
                                             item.downloadState == "uploading" -> "Uploading"
                                             item.downloadState == "paused" -> "Paused"
+                                            item.downloadState == "downloading" -> "Downloading"
+                                            item.downloadState == "queued" -> "Queued"
                                             item.downloadState.isNotEmpty() -> item.downloadState.capitalize()
                                             else -> "Unknown status"
                                         },
@@ -122,7 +124,7 @@ fun TorBoxScreen(
                             Spacer(Modifier.height(8.dp))
 
                             // Action buttons
-                            if (item.downloadState == "cached" || item.downloadState == "completed") {
+                            if (item.isReady) {
                                 if (item.files.isNotEmpty()) {
                                     item.files.forEach { f ->
                                         Button(

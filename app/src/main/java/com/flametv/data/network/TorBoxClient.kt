@@ -39,6 +39,7 @@ object TorBoxClient {
         val downloadState: String,
         val downloadPresent: Boolean,
         val files: List<TorBoxFile>,
+        val downloadFinished: Boolean = false,
         val posterPath: String? = null,
         /** AI/TMDB-cleaned display title (falls back to [name] when blank). */
         val displayTitle: String = "",
@@ -46,7 +47,12 @@ object TorBoxClient {
         val showTitle: String = "",
         /** Unique positive id for library cards (episodes share [id] = torrent id). */
         val cardId: Int = 0
-    )
+    ) {
+        /** Ready to stream: cached cloud hit or a completed download. */
+        val isReady: Boolean
+            get() = downloadPresent || downloadFinished ||
+                downloadState in setOf("cached", "completed", "downloaded")
+    }
 
     private val VIDEO_EXTS = setOf("mp4", "mkv", "avi", "mov", "webm", "m4v", "ts")
 
@@ -79,6 +85,7 @@ object TorBoxClient {
                     // download finishes, but cached items should have files.
                     val downloadState = o.optString("download_state", "").lowercase()
                     val downloadPresent = o.optBoolean("download_present", false)
+                    val downloadFinished = o.optBoolean("download_finished", false)
                     // Show ALL items including queued/downloading/cached
                     val filesArr = o.optJSONArray("files")
                     val files = mutableListOf<TorBoxFile>()
@@ -99,7 +106,7 @@ object TorBoxClient {
                     }
                     // Show every item - cached ones stream directly, queued ones
                     // can be downloaded via TorBox.
-                    out.add(TorBoxItem(id, name, hash, downloadState, downloadPresent, files))
+                    out.add(TorBoxItem(id, name, hash, downloadState, downloadPresent, files, downloadFinished))
                 }
                 out
         } catch (e: Exception) {
