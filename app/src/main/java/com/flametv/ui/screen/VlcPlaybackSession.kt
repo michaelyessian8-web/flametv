@@ -93,12 +93,13 @@ class VlcPlaybackSession(
 
     /** LibVLC options for standard (8-bit) and 10-bit/HDR10 playback.
      *  Only documented, valid LibVLC 3.x options - unknown options crash
-     *  LibVLC init and take the whole app down with it. Network/file caching
-     *  follows the player's pre-buffer setting (60s by default) so VLC
-     *  fallback also waits for a full buffer before starting playback. */
+     *  LibVLC init and take the whole app down with it. VLC treats its cache
+     *  setting as the startup buffer, so cap it at the fast-start window
+     *  (<=4s) instead of waiting for the full 60s read-ahead target; ExoPlayer
+     *  remains the primary backend and keeps the 60s cushion. */
     private fun vlcOptions(prebufferSec: Int, audioDelayMs: Long) = listOf(
-        "--network-caching=${(prebufferSec.coerceIn(5, 300) * 1000)}",
-        "--file-caching=${(prebufferSec.coerceIn(5, 300) * 1000)}",
+        "--network-caching=${minOf(prebufferSec.coerceIn(5, 300), 4) * 1000}",
+        "--file-caching=${minOf(prebufferSec.coerceIn(5, 300), 4) * 1000}",
         "--audio-desync=${audioDelayMs.coerceIn(-5000L, 5000L)}",
         "--codec=all",
         "--avcodec-hw=auto"

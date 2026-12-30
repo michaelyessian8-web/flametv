@@ -61,11 +61,23 @@ class PlayerSettingsRepository(context: Context) {
             controlsLocked = p[CONTROLS_LOCKED] ?: false,
             volumeBoost = p[VOLUME_BOOST] ?: false,
             wifiOnly = p[WIFI_ONLY] ?: false,
-            prebufferSec = p[PREBUFFER_SEC] ?: 60,
+            prebufferSec = migratedPrebufferSec(p),
             downloadSpeedCapKbps = p[SPEED_CAP_KBPS] ?: 0,
             lastWorkingSource = p[LAST_WORKING_SOURCE] ?: ""
         )
     }
+
+    /**
+     * Read-ahead target. The old default (120s) was persisted on every device
+     * that played a stream or changed a player option because [update] writes
+     * all keys. Treat that legacy stored value as the old default and move it
+     * to the new 60s target once; later explicit choices (including 120s) are
+     * stored under [PREBUFFER_SEC] and honored.
+     */
+    private fun migratedPrebufferSec(p: androidx.datastore.preferences.core.Preferences): Int =
+        p[PREBUFFER_SEC]
+            ?: p[LEGACY_PREBUFFER_SEC]?.let { if (it == 120) 60 else it }
+            ?: 60
 
     suspend fun update(transform: (PlayerSettings) -> PlayerSettings) {
         store.edit { p ->
@@ -88,7 +100,7 @@ class PlayerSettingsRepository(context: Context) {
                     controlsLocked = p[CONTROLS_LOCKED] ?: false,
                     volumeBoost = p[VOLUME_BOOST] ?: false,
                     wifiOnly = p[WIFI_ONLY] ?: false,
-                    prebufferSec = p[PREBUFFER_SEC] ?: 60,
+                    prebufferSec = migratedPrebufferSec(p),
                     downloadSpeedCapKbps = p[SPEED_CAP_KBPS] ?: 0,
                     lastWorkingSource = p[LAST_WORKING_SOURCE] ?: ""
                 )
@@ -134,7 +146,10 @@ class PlayerSettingsRepository(context: Context) {
         val CONTROLS_LOCKED = booleanPreferencesKey("player_controls_locked")
         val VOLUME_BOOST = booleanPreferencesKey("player_volume_boost")
         val WIFI_ONLY = booleanPreferencesKey("player_wifi_only")
-        val PREBUFFER_SEC = intPreferencesKey("player_prebuffer_sec")
+        // Bumped key so the legacy auto-persisted 120s default cannot pin old
+        // installs (including TVs) to the old buffer rules.
+        val PREBUFFER_SEC = intPreferencesKey("player_prebuffer_sec_v2")
+        val LEGACY_PREBUFFER_SEC = intPreferencesKey("player_prebuffer_sec")
         val SPEED_CAP_KBPS = intPreferencesKey("player_download_speed_cap_kbps")
     val LAST_WORKING_SOURCE = stringPreferencesKey("player_last_working_source")
     }
