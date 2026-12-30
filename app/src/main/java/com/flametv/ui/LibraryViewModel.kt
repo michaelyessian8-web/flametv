@@ -1339,6 +1339,58 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val app = getApplication<Application>()
         _requestedKeys.value = DownloadRequests.pendingKeys(app)
         _requestStates.value = DownloadRequests.statuses(app)
+        // Surface queued / in-progress host downloads in the library with
+        // TMDB details so they can be tapped and played as soon as the file
+        // lands (phone-only: downloads never run on TV).
+        if (DeviceRole.canManageDownloads(app)) {
+            refreshDownloads()
+        }
+    }
+
+    /** Reads the host's download queue + status file and upserts each
+     *  in-progress/queued title into Room as an incomplete library row, so
+     *  it shows in Movies / TV Shows with its TMDB poster + art once
+     *  [enrichMissingPosters] fills it in. Uses a synthetic download:// URL
+     *  so multiple queued titles don't collide on the unique url index. */
+    private suspend fun refreshDownloads() {
+        val app = getApplication<Application>()
+        val requests = DownloadRequests.requests(app)
+        val states = DownloadRequests.statuses(app)
+        if (requests.isEmpty()) return
+        for (req in requests) {
+            try {
+                val state = states[req.key] ?: "queued"
+                val done = state == "downloaded"
+                val url = "download://${req.key}"
+                val existing = database.mediaItemDao().getByUrl(url)
+                val item = MediaItemEntity(
+                    id = existing?.id ?: 0,
+                    url = url,
+                    fileName = req.title,
+                    title = req.title,
+                    year = req.year,
+                    season = req.season,
+                    episode = req.episode,
+                    isTv = req.mediaType == "tv",
+                    tmdbId = if (req.tmdbId > 0) req.tmdbId else null,
+                    overview = "",
+                    posterUrl = "",
+                    backdropUrl = "",
+                    rating = 0f,
+                    addedAt = req.createdAt,
+                    incomplete = !done,
+                    streamHash = "",
+                    downloadPercent = if (done) 1.0f else 0f
+                )
+                if (existing != null) {
+                    database.mediaItemDao().update(item)
+                } else {
+                    database.mediaItemDao().insertAll(listOf(item))
+                }
+            } catch (_: Exception) {
+                // Skip rows that fail to write
+            }
+        }
     }
 
     /**
