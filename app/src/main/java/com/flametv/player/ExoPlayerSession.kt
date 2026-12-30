@@ -16,6 +16,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -200,7 +201,11 @@ class ExoPlayerSession(
             if (headers != null && headers.isNotEmpty()) {
                 httpFactory.setDefaultRequestProperties(headers)
             }
-            val dataSourceFactory: DataSource.Factory = httpFactory
+            // DefaultDataSource picks the right transport per URI scheme, so
+            // local file:// playback works instead of forcing every source
+            // through DefaultHttpDataSource (which threw ClassCastException).
+            val dataSourceFactory: DataSource.Factory =
+                DefaultDataSource.Factory(context, httpFactory)
             // Configure Media3 media source factory with the data source factory,
             // so that .m3u8 adaptive streams (HLS) select the correct demuxer.
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)

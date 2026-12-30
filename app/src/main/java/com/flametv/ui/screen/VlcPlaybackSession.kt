@@ -103,8 +103,8 @@ class VlcPlaybackSession(
      *  (<=4s) instead of waiting for the full 60s read-ahead target; ExoPlayer
      *  remains the primary backend and keeps the 60s cushion. */
     private fun vlcOptions(prebufferSec: Int, audioDelayMs: Long) = listOf(
-        "--network-caching=${minOf(prebufferSec.coerceIn(5, 300), 4) * 1000}",
-        "--file-caching=${minOf(prebufferSec.coerceIn(5, 300), 4) * 1000}",
+        "--network-caching=${minOf(prebufferSec.coerceIn(5, 300), 12) * 1000}",
+        "--file-caching=${minOf(prebufferSec.coerceIn(5, 300), 12) * 1000}",
         "--audio-desync=${audioDelayMs.coerceIn(-5000L, 5000L)}",
         "--codec=all",
         "--avcodec-hw=auto",

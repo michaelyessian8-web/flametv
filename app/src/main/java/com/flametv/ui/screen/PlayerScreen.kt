@@ -948,6 +948,32 @@ fun PlayerScreen(
         }
     }
 
+    // If a source keeps buffering after playback has started, move to the
+    // next untried candidate instead of waiting forever on a slow link.
+    // Initial buffering is allowed to fill the configured read-ahead target.
+    var rebufferSince by remember { mutableStateOf(0L) }
+    LaunchedEffect(isBuffering, exoSession, vlcSession, streamUrl) {
+        rebufferSince = 0L
+        while (true) {
+            kotlinx.coroutines.delay(1_000)
+            val active = activeSession
+            if (active != null && isBuffering) {
+                if (rebufferSince == 0L) rebufferSince = System.currentTimeMillis()
+                val initial = currentPosition() <= 0L ||
+                    bufferedAheadMs < (playerSettings.prebufferSec * 1000L)
+                val limitMs = if (initial) 30_000L else 8_000L
+                if (System.currentTimeMillis() - rebufferSince > limitMs &&
+                    viewModel.hasRemainingStreamFallbacks()
+                ) {
+                    rebufferSince = 0L
+                    tryFallback("Buffering too long — trying next source")
+                }
+            } else {
+                rebufferSince = 0L
+            }
+        }
+    }
+
     // Watchdog: sample the playhead every 1s; ~4s of healthy playback resets
     // the auto-retry budget. If ExoPlayer is "playing" but making no progress
     // for ~4s (silent decode failure), release it and fall back to VLC.
