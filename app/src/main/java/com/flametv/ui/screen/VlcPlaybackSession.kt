@@ -287,25 +287,39 @@ class VlcPlaybackSession(
 
     /** Get current audio track index, or -1 if none/mono. */
     override fun getCurrentAudioTrackIndex(): Int {
-        return mediaPlayer?.audioTrack ?: -1
+        val id = mediaPlayer?.audioTrack ?: return -1
+        val tracks = mediaPlayer?.audioTracks ?: return -1
+        return tracks.indexOfFirst { it.id == id }
     }
 
     /** Select audio track by [index]. */
     override fun setAudioTrack(index: Int) {
-        val ok = mediaPlayer?.setAudioTrack(index)
-        Log.d(TAG, "Set audio track to $index result=$ok")
+        val tracks = mediaPlayer?.audioTracks ?: return
+        val track = tracks.getOrNull(index) ?: return
+        // LibVLC expects the real TrackDescription id, not the list index.
+        val ok = mediaPlayer?.setAudioTrack(track.id)
+        Log.d(TAG, "Set audio track index=$index id=${track.id} result=$ok")
         enumerateTracks()
     }
 
     /** Get current subtitle track index, or -1 if none. */
     override fun getCurrentSubtitleTrackIndex(): Int {
-        return mediaPlayer?.spuTrack ?: -1
+        val id = mediaPlayer?.spuTrack ?: return -1
+        val tracks = mediaPlayer?.spuTracks ?: return -1
+        return tracks.indexOfFirst { it.id == id }
     }
 
-    /** Select subtitle track by [index]. */
+    /** Select subtitle track by [index], or disable subtitles with -1. */
     override fun setSubtitleTrack(index: Int) {
-        val ok = mediaPlayer?.setSpuTrack(index)
-        Log.d(TAG, "Set subtitle track to $index result=$ok")
+        if (index < 0) {
+            mediaPlayer?.setSpuTrack(-1)
+            enumerateTracks()
+            return
+        }
+        val tracks = mediaPlayer?.spuTracks ?: return
+        val track = tracks.getOrNull(index) ?: return
+        val ok = mediaPlayer?.setSpuTrack(track.id)
+        Log.d(TAG, "Set subtitle track index=$index id=${track.id} result=$ok")
         enumerateTracks()
     }
 
@@ -313,23 +327,14 @@ class VlcPlaybackSession(
     private fun enumerateTracks() {
         try {
             val audioTracks = mediaPlayer?.audioTracks ?: emptyArray<MediaPlayer.TrackDescription>()
-            val audioNames = mutableListOf<String>()
-            for (i in audioTracks.indices) {
-                val fmt = audioTracks[i]
-                // TrackDescription only has id and name; use name directly
-                val name = if (fmt.name.isNotBlank()) {
-                    fmt.name
-                } else {
-                    "Audio track ${i + 1}"
-                }
-                audioNames.add(name)
+            val audioNames = audioTracks.mapIndexed { i, fmt ->
+                fmt.name.takeIf { it.isNotBlank() } ?: "Audio track ${i + 1}"
             }
 
             val subTracks = mediaPlayer?.spuTracks ?: emptyArray<MediaPlayer.TrackDescription>()
-            val subtitleNames = mutableListOf<String>()
-            for (i in subTracks.indices) {
-                val name = if (i == 0) "External/Embedded" else "Subtitle track ${i + 1}"
-                subtitleNames.add(name)
+            val subtitleNames = subTracks.mapIndexed { i, fmt ->
+                fmt.name.takeIf { it.isNotBlank() }
+                    ?: if (i == 0) "Off / External" else "Subtitle track ${i + 1}"
             }
 
             onTracksChanged?.invoke(audioNames, subtitleNames)

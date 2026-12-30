@@ -29,8 +29,12 @@ interface PlayerController {
  *  Used to force English-only playback on multi-language videos. */
 fun isEnglishTrack(name: String): Boolean {
     val n = name.lowercase()
-    return listOf("english", "eng", "(en)", "[en]", "en-", "en_", "en,", "en)", "en ")
-        .any { n.contains(it) } || n.trim() == "en"
+    // Whole-word / ISO-code matches: en, eng, english, en-US, en_GB, etc.
+    // Avoid substring hits like "Bengali" matching "eng".
+    val tokens = Regex("[a-z]+").findAll(n).map { it.value }.toList()
+    if (tokens.any { it == "english" || it == "eng" || it == "en" }) return true
+    val raw = Regex("(?:^|[^a-z])(en|eng)[-_][a-z]{2}(?:[^a-z]|$)")
+    return raw.containsMatchIn(n)
 }
 
 /** Centered video transform shared by both backends for aspect modes. */

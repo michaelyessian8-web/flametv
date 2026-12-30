@@ -414,6 +414,8 @@ fun PlayerScreen(
     var streamStalledSince by remember(item.id) { mutableLongStateOf(0L) }
     var audioOptions by remember(item.id) { mutableStateOf<List<String>>(emptyList()) }
     var subtitleOptions by remember(item.id) { mutableStateOf<List<String>>(emptyList()) }
+    var selectedAudioIndex by remember(item.id) { mutableIntStateOf(-1) }
+    var selectedSubtitleIndex by remember(item.id) { mutableIntStateOf(-1) }
     var pendingAudioTrackIndex by remember(item.id) { mutableIntStateOf(-1) }
     var pendingSubtitleTrackIndex by remember(item.id) { mutableIntStateOf(-1) }
     val streamSourceOptions by viewModel.streamSourceOptions.collectAsState()
@@ -509,12 +511,17 @@ fun PlayerScreen(
                 val session = exoSession ?: vlcSession
                 val names = audioOptions
                 val current = session?.getCurrentAudioTrackIndex() ?: -1
-                // Force English audio first if available, then cycle through tracks.
-                // Works even when audioOptions hasn't been populated yet (mid-buffer).
-                val engIdx = if (names.isNotEmpty()) forcedEnglishTrackIndex(names) else -1
+                // Force English audio first if available, then cycle only
+                // through English tracks (or all tracks when there is no
+                // English track). Works even while tracks are still loading.
+                val englishIdx = names.indices.filter { isEnglishTrack(names[it]) }
+                val choices = englishIdx.ifEmpty { names.indices.toList() }
+                val engIdx = englishIdx.firstOrNull() ?: -1
                 val next = when {
                     engIdx >= 0 && current != engIdx -> engIdx
-                    names.isNotEmpty() && current >= 0 && current < names.size -> (current + 1) % names.size
+                    choices.isNotEmpty() && current in choices ->
+                        choices[(choices.indexOf(current) + 1) % choices.size]
+                    choices.isNotEmpty() -> choices.first()
                     else -> 0
                 }
                 session?.setAudioTrack(next)
@@ -674,29 +681,37 @@ fun PlayerScreen(
                         }
                     }
                 }
-                var vlcAudioRestored = carryAudio < 0
-                var vlcSubtitleRestored = carrySubtitle < 0
+                var vlcAudioRestored = false
+                var vlcSubtitleRestored = false
                 s.onTracksChanged = { audioNames, subtitleNames ->
                     audioOptions = audioNames
                     subtitleOptions = subtitleNames
+                    selectedAudioIndex = s.getCurrentAudioTrackIndex()
+                    selectedSubtitleIndex = s.getCurrentSubtitleTrackIndex()
                     if (!vlcAudioRestored && audioNames.isNotEmpty()) {
-                        vlcAudioRestored = true
                         if (carryAudio in audioNames.indices) {
+                            vlcAudioRestored = true
                             s.setAudioTrack(carryAudio)
                         } else {
                             val prefIdx = forcedEnglishTrackIndex(
                                 audioNames                            )
-                            if (prefIdx >= 0) s.setAudioTrack(prefIdx)
+                            if (prefIdx >= 0) {
+                                vlcAudioRestored = true
+                                s.setAudioTrack(prefIdx)
+                            }
                         }
                     }
                     if (!vlcSubtitleRestored && subtitleNames.isNotEmpty()) {
-                        vlcSubtitleRestored = true
                         if (carrySubtitle in subtitleNames.indices) {
+                            vlcSubtitleRestored = true
                             s.setSubtitleTrack(carrySubtitle)
                         } else {
                             val prefSubIdx = forcedEnglishTrackIndex(
                                 subtitleNames                            )
-                            if (prefSubIdx >= 0) s.setSubtitleTrack(prefSubIdx)
+                            if (prefSubIdx >= 0) {
+                                vlcSubtitleRestored = true
+                                s.setSubtitleTrack(prefSubIdx)
+                            }
                         }
                     }
                 }
@@ -756,31 +771,39 @@ fun PlayerScreen(
                     }
                 }
             }
-            var exoAudioRestored = carryAudio < 0
-            var exoSubtitleRestored = carrySubtitle < 0
+            var exoAudioRestored = false
+            var exoSubtitleRestored = false
             s.onTracksChanged = { audioNames, subtitleNames ->
                 audioOptions = audioNames
                 subtitleOptions = subtitleNames
+                selectedAudioIndex = s.getCurrentAudioTrackIndex()
+                selectedSubtitleIndex = s.getCurrentSubtitleTrackIndex()
                 if (!exoAudioRestored && audioNames.isNotEmpty()) {
-                    exoAudioRestored = true
                     if (carryAudio in audioNames.indices) {
+                        exoAudioRestored = true
                         s.setAudioTrack(carryAudio)
                     } else {
                         // Auto-select English audio if available
                         val prefIdx = forcedEnglishTrackIndex(
                             audioNames                        )
-                        if (prefIdx >= 0) s.setAudioTrack(prefIdx)
+                        if (prefIdx >= 0) {
+                            exoAudioRestored = true
+                            s.setAudioTrack(prefIdx)
+                        }
                     }
                 }
                 if (!exoSubtitleRestored && subtitleNames.isNotEmpty()) {
-                    exoSubtitleRestored = true
                     if (carrySubtitle in subtitleNames.indices) {
+                        exoSubtitleRestored = true
                         s.setSubtitleTrack(carrySubtitle)
                     } else {
                         // Auto-select English subtitle if available
                         val prefSubIdx = forcedEnglishTrackIndex(
                             subtitleNames                        )
-                        if (prefSubIdx >= 0) s.setSubtitleTrack(prefSubIdx)
+                        if (prefSubIdx >= 0) {
+                            exoSubtitleRestored = true
+                            s.setSubtitleTrack(prefSubIdx)
+                        }
                     }
                 }
             }
@@ -817,29 +840,37 @@ fun PlayerScreen(
                         }
                     }
                 }
-                var vlcAudioRestored = carryAudio < 0
-                var vlcSubtitleRestored = carrySubtitle < 0
+                var vlcAudioRestored = false
+                var vlcSubtitleRestored = false
                 s.onTracksChanged = { audioNames, subtitleNames ->
                     audioOptions = audioNames
                     subtitleOptions = subtitleNames
+                    selectedAudioIndex = s.getCurrentAudioTrackIndex()
+                    selectedSubtitleIndex = s.getCurrentSubtitleTrackIndex()
                     if (!vlcAudioRestored && audioNames.isNotEmpty()) {
-                        vlcAudioRestored = true
                         if (carryAudio in audioNames.indices) {
+                            vlcAudioRestored = true
                             s.setAudioTrack(carryAudio)
                         } else {
                             val prefIdx = forcedEnglishTrackIndex(
                                 audioNames                            )
-                            if (prefIdx >= 0) s.setAudioTrack(prefIdx)
+                            if (prefIdx >= 0) {
+                                vlcAudioRestored = true
+                                s.setAudioTrack(prefIdx)
+                            }
                         }
                     }
                     if (!vlcSubtitleRestored && subtitleNames.isNotEmpty()) {
-                        vlcSubtitleRestored = true
                         if (carrySubtitle in subtitleNames.indices) {
+                            vlcSubtitleRestored = true
                             s.setSubtitleTrack(carrySubtitle)
                         } else {
                             val prefSubIdx = forcedEnglishTrackIndex(
                                 subtitleNames                            )
-                            if (prefSubIdx >= 0) s.setSubtitleTrack(prefSubIdx)
+                            if (prefSubIdx >= 0) {
+                                vlcSubtitleRestored = true
+                                s.setSubtitleTrack(prefSubIdx)
+                            }
                         }
                     }
                 }
@@ -981,29 +1012,37 @@ fun PlayerScreen(
                         }
                                     }
                                 }
-                                var vlcAudioRestored = carryAudio < 0
-                                var vlcSubtitleRestored = carrySubtitle < 0
+                                var vlcAudioRestored = false
+                                var vlcSubtitleRestored = false
                                 s.onTracksChanged = { audioNames, subtitleNames ->
                                     audioOptions = audioNames
                                     subtitleOptions = subtitleNames
+                                    selectedAudioIndex = s.getCurrentAudioTrackIndex()
+                                    selectedSubtitleIndex = s.getCurrentSubtitleTrackIndex()
                                     if (!vlcAudioRestored && audioNames.isNotEmpty()) {
-                                        vlcAudioRestored = true
                                         if (carryAudio in audioNames.indices) {
+                                            vlcAudioRestored = true
                                             s.setAudioTrack(carryAudio)
                                         } else {
                                             val prefIdx = forcedEnglishTrackIndex(
                                                 audioNames                                            )
-                                            if (prefIdx >= 0) s.setAudioTrack(prefIdx)
+                                            if (prefIdx >= 0) {
+                                                vlcAudioRestored = true
+                                                s.setAudioTrack(prefIdx)
+                                            }
                                         }
                                     }
                                     if (!vlcSubtitleRestored && subtitleNames.isNotEmpty()) {
-                                        vlcSubtitleRestored = true
                                         if (carrySubtitle in subtitleNames.indices) {
+                                            vlcSubtitleRestored = true
                                             s.setSubtitleTrack(carrySubtitle)
                                         } else {
                                             val prefSubIdx = forcedEnglishTrackIndex(
                                                 subtitleNames                                            )
-                                            if (prefSubIdx >= 0) s.setSubtitleTrack(prefSubIdx)
+                                            if (prefSubIdx >= 0) {
+                                                vlcSubtitleRestored = true
+                                                s.setSubtitleTrack(prefSubIdx)
+                                            }
                                         }
                                     }
                                 }
@@ -1202,8 +1241,12 @@ fun PlayerScreen(
 
         // Audio track selector (top right) when multiple audio tracks exist.
         if (audioOptions.size > 1) {
-            val currentAudioIdx = exoSession?.getCurrentAudioTrackIndex()
-                ?: vlcSession?.getCurrentAudioTrackIndex() ?: -1
+            val currentAudioIdx = selectedAudioIndex
+            val englishAudio = audioOptions.mapIndexed { idx, name -> idx to name }
+                .filter { isEnglishTrack(it.second) }
+            val audioChoices = englishAudio.ifEmpty {
+                audioOptions.mapIndexed { idx, name -> idx to name }
+            }
             Box(Modifier.align(Alignment.TopEnd).padding(16.dp)) {
                 Button(
                     onClick = { showAudio = true },
@@ -1219,16 +1262,17 @@ fun PlayerScreen(
                 TvDropdownMenu(
                     expanded = showAudio,
                     onDismissRequest = { showAudio = false },
-                    items = audioOptions.mapIndexed { idx, name ->
+                    items = audioChoices.map { (idx, name) ->
                         TvDropdownItem(
                             label = if (idx == currentAudioIdx) "● $name" else name,
                             onClick = {
                                 showAudio = false
                                 (exoSession ?: vlcSession)?.setAudioTrack(idx)
+                                selectedAudioIndex = idx
                             }
                         )
                     },
-                    selectedIndex = currentAudioIdx,
+                    selectedIndex = audioChoices.indexOfFirst { it.first == currentAudioIdx },
                     modifier = Modifier.align(Alignment.TopEnd)
                         .padding(top = 44.dp, end = 16.dp)
                         .widthIn(max = 260.dp)
@@ -1607,11 +1651,9 @@ fun PlayerScreen(
                 backendLabel = backendLabel,
                 currentSpeed = playerSettings.playbackSpeed,
                 audioNames = audioOptions,
-                currentAudioIndex = exoSession?.getCurrentAudioTrackIndex()
-                    ?: vlcSession?.getCurrentAudioTrackIndex() ?: -1,
+                currentAudioIndex = selectedAudioIndex,
                 subtitleNames = subtitleOptions,
-                currentSubtitleIndex = exoSession?.getCurrentSubtitleTrackIndex()
-                    ?: vlcSession?.getCurrentSubtitleTrackIndex() ?: -1,
+                currentSubtitleIndex = selectedSubtitleIndex,
                 onUpdate = { updated ->
                     viewModel.viewModelScope.launch { playerPrefs.update { updated } }
                 },
@@ -1621,9 +1663,11 @@ fun PlayerScreen(
                 },
                 onAudioTrack = { idx ->
                     (exoSession ?: vlcSession)?.setAudioTrack(idx)
+                    selectedAudioIndex = idx
                 },
                 onSubtitleTrack = { idx ->
                     (exoSession ?: vlcSession)?.setSubtitleTrack(idx)
+                    selectedSubtitleIndex = idx
                 },
                 onAspectRatio = { mode ->
                     exoSession?.aspectMode = mode
