@@ -69,11 +69,13 @@ class ExoPlayerSession(
     /** Called with audio and subtitle track names. */
     var onTracksChanged: ((audioNames: List<String>, subtitleNames: List<String>) -> Unit)? = null
 
-    /** True when the media has an audio track but ExoPlayer's renderers
-     *  cannot decode any of them (e.g. AC3/EAC3/DTS on a TV without a
-     *  hardware decoder). ExoPlayer then plays video silently without
-     *  raising an error, so the caller can fall back to LibVLC, whose
-     *  bundled software decoders handle those codecs. */
+    /** True when the media has an audio track that ExoPlayer cannot reliably
+     *  output: either no renderer supports it, or it is a surround bitstream
+     *  codec (AC3/EAC3/DTS/TrueHD/AC4) that Android TVs often claim to
+     *  support via HDMI passthrough while playing nothing at all. ExoPlayer
+     *  then shows video silently without raising an error, so the caller can
+     *  hand the same source to LibVLC, whose bundled software decoders decode
+     *  those codecs and downmix them to stereo for the TV. */
     val hasUnsupportedAudio: Boolean
         get() {
             var sawAudio = false
@@ -82,13 +84,29 @@ class ExoPlayerSession(
                 if (group.type != C.TRACK_TYPE_AUDIO) continue
                 for (i in 0 until group.length) {
                     sawAudio = true
-                    if (group.isTrackSupported(i)) return false
+                    val mime = group.getTrackFormat(i).sampleMimeType?.lowercase()
+                    if (mime in AUDIO_FALLBACK_MIMES) return true
+                    if (!group.isTrackSupported(i)) return true
                 }
             }
             return sawAudio
         }
 
     private val TAG = "ExoPlayerSession"
+
+    private companion object {
+        /** Audio codecs LibVLC's software decoders handle more reliably than
+         *  an Android TV's MediaCodec/passthrough path. */
+        val AUDIO_FALLBACK_MIMES = setOf(
+            "audio/ac3",
+            "audio/eac3",
+            "audio/eac3-joc",
+            "audio/ac4",
+            "audio/vnd.dts",
+            "audio/vnd.dts.hd",
+            "audio/true-hd"
+        )
+    }
 
     private var lastVideoWidth = 0
     private var lastVideoHeight = 0
