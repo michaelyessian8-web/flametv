@@ -185,6 +185,9 @@ sh ~/server-tools/start_download_requests.sh
 
 ## Security model
 
+To report a vulnerability privately, follow [SECURITY.md](SECURITY.md) —
+please do not open a public issue for security problems.
+
 FlameTV's servers are for your **home LAN only** — they are never bound
 to `0.0.0.0` and must never be port-forwarded to the internet:
 
