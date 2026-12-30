@@ -88,9 +88,34 @@ object StreamCandidateRanker {
         else -> "label:${c.label.lowercase(Locale.ROOT)}"
     }
 
+    private val MP4_HINT = Regex("(?:^|[^a-z0-9])(?:mp4)(?:[^a-z0-9]|$)")
+    private val AAC_HINT = Regex("(?:^|[^a-z0-9])(?:aac\\d*(?:[._]\\d+)?|m4a)(?:[^a-z0-9]|$)")
+
+    /** Tiny tie-breaker: when two sources score equally, prefer the easier
+     *  direct-play container/audio (MP4 / AAC) over surround-only releases.
+     *  Surround files stay fully ranked and playable via the FFmpeg decoder. */
+    private fun playbackCompatibilityTieBreak(c: StreamCandidate): Int {
+        val hint = buildString {
+            append(c.label)
+            append(' ')
+            append(c.url.orEmpty())
+            append(' ')
+            append(c.magnet.orEmpty())
+            append(' ')
+            append(c.mime.orEmpty())
+        }.lowercase(Locale.ROOT)
+        var bonus = 0
+        if (MP4_HINT.containsMatchIn(hint)) bonus += 2
+        if (AAC_HINT.containsMatchIn(hint)) bonus += 1
+        return bonus
+    }
+
     /** Stable descending sort by score (local library stays ahead when configured). */
     fun rank(candidates: List<StreamCandidate>, context: RankContext = RankContext()): List<StreamCandidate> =
-        deduplicate(candidates).sortedByDescending { score(it, context) }
+        deduplicate(candidates).sortedWith(
+            compareByDescending<StreamCandidate> { score(it, context) }
+                .thenByDescending { playbackCompatibilityTieBreak(it) }
+        )
 
     fun score(c: StreamCandidate, context: RankContext = RankContext()): Int {
         var points = when (c.kind) {

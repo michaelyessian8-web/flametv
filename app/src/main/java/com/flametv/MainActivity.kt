@@ -265,8 +265,9 @@ private fun FlameTvApp() {
     }
     fun playCloud(tb: TorBoxClient.TorBoxItem) {
         val key = viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
-        val url = if (tb.files.isNotEmpty()) {
-            TorBoxClient.playbackUrl(key, tb.id, tb.files.first().id)
+        val file = TorBoxClient.bestPlaybackFile(tb.files)
+        val url = if (file != null) {
+            TorBoxClient.playbackUrl(key, tb.id, file.id)
         } else {
             TorBoxClient.playbackUrlZip(key, tb.id)
         }
@@ -274,7 +275,7 @@ private fun FlameTvApp() {
         val cloudTitle = tb.displayTitle.ifBlank { tb.name }
         viewModel.setTorboxPlayback(MediaItemEntity(
             url = url,
-            fileName = tb.name,
+            fileName = file?.name ?: tb.name,
             title = if (epTag != null) "$cloudTitle · $epTag" else cloudTitle
         ))
         navController.navigate("player/0") { launchSingleTop = true }

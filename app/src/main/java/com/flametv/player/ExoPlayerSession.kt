@@ -8,6 +8,7 @@ import android.view.View
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.TrackSelectionOverride
@@ -17,8 +18,10 @@ import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import java.util.Locale
 
 /**
  * ExoPlayer (Media3) wrapper for primary playback.
@@ -69,13 +72,10 @@ class ExoPlayerSession(
     /** Called with audio and subtitle track names. */
     var onTracksChanged: ((audioNames: List<String>, subtitleNames: List<String>) -> Unit)? = null
 
-    /** True when the media has an audio track that ExoPlayer cannot reliably
-     *  output: either no renderer supports it, or it is a surround bitstream
-     *  codec (AC3/EAC3/DTS/TrueHD/AC4) that Android TVs often claim to
-     *  support via HDMI passthrough while playing nothing at all. ExoPlayer
-     *  then shows video silently without raising an error, so the caller can
-     *  hand the same source to LibVLC, whose bundled software decoders decode
-     *  those codecs and downmix them to stereo for the TV. */
+    /** True when the media has audio but no audio track is renderable on
+     *  this device. Surround codecs (AC-3/E-AC-3/DTS/TrueHD) are decoded by
+     *  the bundled Jellyfin FFmpeg extension in software, so they no longer
+     *  count as unsupported and are not forced onto the LibVLC fallback. */
     val hasUnsupportedAudio: Boolean
         get() {
             var sawAudio = false
@@ -84,8 +84,6 @@ class ExoPlayerSession(
                 if (group.type != C.TRACK_TYPE_AUDIO) continue
                 for (i in 0 until group.length) {
                     sawAudio = true
-                    val mime = group.getTrackFormat(i).sampleMimeType?.lowercase()
-                    if (mime in AUDIO_FALLBACK_MIMES) return true
                     if (group.isTrackSupported(i)) return false
                 }
             }
@@ -94,20 +92,14 @@ class ExoPlayerSession(
 
     private val TAG = "ExoPlayerSession"
 
-    private companion object {
-        /** Audio codecs LibVLC's software decoders handle more reliably than
-         *  an Android TV's MediaCodec/passthrough path. */
-        val AUDIO_FALLBACK_MIMES = setOf(
-            "audio/ac3",
-            "audio/eac3",
-            "audio/eac3-joc",
-            "audio/ac4",
-            "audio/vnd.dts",
-            "audio/vnd.dts.hd",
-            "audio/vnd.dts.hd;profile=lbr",
-            "audio/true-hd"
-        )
-    }
+    private data class AudioTrackCandidate(
+        val group: Tracks.Group,
+        val trackIndex: Int,
+        val score: Int
+    )
+
+    private var audioSelectionInProgress = false
+    private var userSelectedAudio = false
 
     private var lastVideoWidth = 0
     private var lastVideoHeight = 0
@@ -159,6 +151,7 @@ class ExoPlayerSession(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            if (!audioSelectionInProgress) selectPlayableAudioTrack(tracks)
             enumerateTracks()
         }
 
@@ -232,7 +225,15 @@ class ExoPlayerSession(
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .setBackBuffer(10_000, true)
                 .build()
-            val player = ExoPlayer.Builder(context)
+            // Prefer extension renderers so the Jellyfin FFmpeg audio renderer
+            // decodes AC-3/E-AC-3/DTS/TrueHD/etc. to PCM in software instead
+            // of MediaCodec claiming a passthrough route that outputs silence.
+            val renderersFactory = DefaultRenderersFactory(context)
+                .setExtensionRendererMode(
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                )
+                .setEnableDecoderFallback(true)
+            val player = ExoPlayer.Builder(context, renderersFactory)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(loadControl)
                 .build()
@@ -319,11 +320,64 @@ class ExoPlayerSession(
     override fun setAudioTrack(index: Int) {
         val player = exoPlayer ?: return
         val (group, trackIndex) = audioTrackEntries().getOrNull(index) ?: return
+        userSelectedAudio = true
         player.trackSelectionParameters = player.trackSelectionParameters
             .buildUpon()
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
             .build()
         enumerateTracks()
+    }
+
+    /** Ensure a renderer-supported audio track is selected. Media3 usually
+     *  picks one, but some direct cloud files expose only unsupported tracks
+     *  or start with no audio selection. Prefer AAC / stereo (<= 2 channels)
+     *  when available, then fall back to any supported surround track (which
+     *  the FFmpeg extension can decode). */
+    private fun selectPlayableAudioTrack(tracks: Tracks) {
+        if (userSelectedAudio) return
+        val player = exoPlayer ?: return
+        val supported = mutableListOf<AudioTrackCandidate>()
+        var selectedSupported = false
+        var selectedScore = -1
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSupported(i)) continue
+                val format = group.getTrackFormat(i)
+                val mime = format.sampleMimeType?.lowercase(Locale.ROOT)
+                val isAac = mime == MimeTypes.AUDIO_AAC.lowercase(Locale.ROOT)
+                val isStereo = format.channelCount in 1..2
+                var score = 0
+                if (isAac) score += 2
+                if (isStereo) score += 1
+                supported += AudioTrackCandidate(group, i, score)
+                if (group.isTrackSelected(i)) {
+                    selectedSupported = true
+                    selectedScore = score
+                }
+            }
+        }
+        if (supported.isEmpty()) return
+        val preferred = supported.maxByOrNull { it.score } ?: return
+        if (preferred.group.isTrackSelected(preferred.trackIndex)) return
+        if (selectedSupported && selectedScore >= preferred.score) return
+        audioSelectionInProgress = true
+        try {
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setOverrideForType(
+                    TrackSelectionOverride(
+                        preferred.group.mediaTrackGroup,
+                        preferred.trackIndex
+                    )
+                )
+                .build()
+            Log.d(TAG, "Auto-selected supported audio track ${preferred.trackIndex} (score=${preferred.score})")
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not auto-select audio track", e)
+        } finally {
+            audioSelectionInProgress = false
+        }
     }
 
     /** Get current subtitle track index, or -1 if none. */
@@ -398,6 +452,8 @@ class ExoPlayerSession(
         }
         exoPlayer = null
         pendingSeekMs = null
+        audioSelectionInProgress = false
+        userSelectedAudio = false
         detachLayoutListener()
         Log.d(TAG, "Released")
     }

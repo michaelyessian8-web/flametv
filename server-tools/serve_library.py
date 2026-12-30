@@ -251,6 +251,22 @@ _HW_DECODERS = {
 }
 
 
+def _stream_compat_bonus(candidate):
+    """MP4/AAC tie-break for TorBox/direct candidate sorting (lowest risk)."""
+    if _streams is None:
+        return 0
+    try:
+        return _streams.playback_compat_bonus(
+            candidate.get("url", ""),
+            candidate.get("provider", ""),
+            candidate.get("quality", ""),
+            candidate.get("title", ""),
+            candidate.get("name", ""),
+        )
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def _find_binary(name):
     found = shutil.which(name)
     if found:
@@ -2060,7 +2076,11 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                     except Exception:  # noqa: BLE001
                         pass
                 # Sort: TorBox-cached direct sources first, then magnets, then others
-                _arch_candidates.sort(key=lambda c: (0 if c.get("torbox") else 1, 0 if not str(c.get("url","")).startswith("magnet:") else 1))
+                _arch_candidates.sort(key=lambda c: (
+                    0 if c.get("torbox") else 1,
+                    0 if not str(c.get("url", "")).startswith("magnet:") else 1,
+                    -_stream_compat_bonus(c),
+                ))
 
                 # AI re-ranking: ask Kilo Gateway to order candidates by likely
                 # playback quality. Falls back to heuristic ranking if AI is
@@ -2120,7 +2140,11 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                             except Exception:  # noqa: BLE001
                                 pass
                         # Sort cached/direct first
-                        _addon_streams.sort(key=lambda c: (0 if c.get("torbox") else 1, 0 if not str(c.get("url","")).startswith("magnet:") else 1))
+                        _addon_streams.sort(key=lambda c: (
+                            0 if c.get("torbox") else 1,
+                            0 if not str(c.get("url", "")).startswith("magnet:") else 1,
+                            -_stream_compat_bonus(c),
+                        ))
                         if not _addon_streams:
                             # Fallback: try YTS (Yify) movie torrents by title
                             # when no Stremio addon returned results.

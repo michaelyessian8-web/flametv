@@ -13,8 +13,8 @@ android {
         applicationId = "com.flametv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 247
-        versionName = "1.7.79"
+        versionCode = 248
+        versionName = "1.7.80"
         multiDexEnabled = true
         // TMDB key baked in from the TMDB_API_KEY repo secret (CI) so fresh
         // installs never need it typed in. A key pasted in Server Setup
@@ -114,13 +114,19 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
 
     // Media3 / ExoPlayer (HTTP Range streaming, .mkv/.mp4/.avi, HEVC, AC3/EAC3)
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
-    implementation("androidx.media3:media3-ui:1.4.1")
-    implementation("androidx.media3:media3-datasource-okhttp:1.4.1")
+    // Keep every Media3 module on the same version as the Jellyfin FFmpeg
+    // decoder below (1.6.1+2 is built against Media3 1.7.1).
+    implementation("androidx.media3:media3-exoplayer:1.7.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.7.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.7.1")
+    implementation("androidx.media3:media3-ui:1.7.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.7.1")
     // Media3 session (PiP support, media controls)
-    implementation("androidx.media3:media3-session:1.4.1")
+    implementation("androidx.media3:media3-session:1.7.1")
+
+    // Jellyfin's Media3 FFmpeg extension: software-decodes AC-3/E-AC-3/DTS/
+    // TrueHD/FLAC/etc. to PCM on phones and TVs without passthrough hardware.
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.6.1+2")
 
     // Room (metadata + URLs + progress only - never video bytes)
     implementation("androidx.room:room-runtime:2.8.5")

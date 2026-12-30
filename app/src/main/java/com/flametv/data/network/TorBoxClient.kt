@@ -61,6 +61,33 @@ object TorBoxClient {
         return ext in VIDEO_EXTS
     }
 
+    /** Pick the easiest-to-play file from a multi-file TorBox torrent.
+     *  MP4/AAC releases win ties; surround MKV files remain playable via the
+     *  bundled Media3 FFmpeg audio decoder. */
+    fun bestPlaybackFile(files: List<TorBoxFile>): TorBoxFile? {
+        if (files.isEmpty()) return null
+        var best = files.first()
+        var bestScore = filePlaybackScore(best.name)
+        for (file in files.drop(1)) {
+            val score = filePlaybackScore(file.name)
+            if (score > bestScore) {
+                best = file
+                bestScore = score
+            }
+        }
+        return best
+    }
+
+    private fun filePlaybackScore(name: String): Int {
+        val lower = name.lowercase()
+        val tokens = lower.split(Regex("[^a-z0-9]+"))
+        var score = 0
+        if ("sample" in tokens) score -= 10
+        if (lower.endsWith(".mp4")) score += 2
+        if (tokens.any { it == "aac" || it.startsWith("aac") || it == "m4a" }) score += 1
+        return score
+    }
+
     /** Parse a TorBox /mylist JSON response into cloud items. */
     private fun parseLibrary(body: String): List<TorBoxItem> {
         if (body.isBlank()) return emptyList()

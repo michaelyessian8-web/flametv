@@ -42,6 +42,7 @@ ports itself. It is imported by ``serve_library.py`` (no extra daemon).
 """
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -384,6 +385,21 @@ def _release_meta(title):
     return resolution, codec, release, language, audio
 
 
+def playback_compat_bonus(*values):
+    """Small tie-break bonus for MP4/AAC-named releases.
+
+    Used only after the primary score/health ordering so surround releases
+    remain fully ranked and playable via Media3's FFmpeg audio decoder.
+    """
+    hay = " ".join(str(v or "") for v in values).lower()
+    bonus = 0
+    if ".mp4" in hay or re.search(r"(?:^|[^a-z0-9])mp4(?:[^a-z0-9]|$)", hay):
+        bonus += 2
+    if re.search(r"(?:^|[^a-z0-9])(?:aac\d*(?:[._]\d+)?|m4a)(?:[^a-z0-9]|$)", hay):
+        bonus += 1
+    return bonus
+
+
 def _candidate(entry_title, link, source, score, size, cap):
     resolution, codec, release, language, audio = _release_meta(entry_title)
     is_magnet = bool(link and link.lower().startswith("magnet:"))
@@ -495,7 +511,13 @@ def search_candidates(request):
                 c["fileIdx"] = _s["fileIdx"]
                 c["httpUrl"] = _s["httpUrl"]
                 converted.append(c)
-            base["candidates"] = converted
+            base["candidates"] = sorted(
+                converted,
+                key=lambda c: -playback_compat_bonus(
+                    c.get("title", ""), c.get("link", ""),
+                    c.get("magnet", ""), c.get("httpUrl", "")
+                ),
+            )
             if base["candidates"]:
                 return base
         # Even without imdbId, try addons by title-only search.
@@ -516,7 +538,13 @@ def search_candidates(request):
                 c["fileIdx"] = _s["fileIdx"]
                 c["httpUrl"] = _s["httpUrl"]
                 converted.append(c)
-            base["candidates"] = converted
+            base["candidates"] = sorted(
+                converted,
+                key=lambda c: -playback_compat_bonus(
+                    c.get("title", ""), c.get("link", ""),
+                    c.get("magnet", ""), c.get("httpUrl", "")
+                ),
+            )
             if base["candidates"]:
                 return base
         if budget <= 0:
@@ -622,7 +650,13 @@ def search_candidates(request):
                         s for s in show_like
                         if season_of(s[3].get("title", "")) == latest
                     ]
-        scored.sort(key=lambda s: (s[0], s[1]), reverse=True)
+        scored.sort(
+            key=lambda s: (
+                s[0], s[1],
+                playback_compat_bonus(s[3].get("title", ""), s[4])
+            ),
+            reverse=True,
+        )
         seen = set()
         candidates = []
         for value, _is_magnet, label, entry, link in scored:
