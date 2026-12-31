@@ -168,9 +168,10 @@ fun AISettingsScreen(
             )
 
             // Details list
+            val context = LocalContext.current
             val appVersion = runCatching {
-                val pm = LocalContext.current.packageManager
-                val info = pm.getPackageInfo(LocalContext.current.packageName, 0)
+                val pm = context.packageManager
+                val info = pm.getPackageInfo(context.packageName, 0)
                 val vc = if (Build.VERSION.SDK_INT >= 28)
                     info.longVersionCode.toString() else info.versionCode.toString()
                 "${info.versionName} (build $vc)"
