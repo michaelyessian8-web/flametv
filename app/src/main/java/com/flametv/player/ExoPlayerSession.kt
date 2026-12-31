@@ -354,7 +354,7 @@ class ExoPlayerSession(
             }
 
             val now = System.currentTimeMillis()
-            if (now - lastGrowthMs > 20_000L) {
+            if (now - lastGrowthMs > 10_000L) {
                 prebufferError = "Connection dropped before buffering could finish"
                 _prebufferPhase = PrebufferPhase.FAILED
                 return false

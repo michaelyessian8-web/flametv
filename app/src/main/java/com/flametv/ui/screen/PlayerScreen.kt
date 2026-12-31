@@ -1747,7 +1747,7 @@ fun PlayerScreen(
         if (playbackError.isBlank() && !isPlaying() &&
             (isBuffering || bufferedAheadMs > 0L)
         ) {
-            val targetSec = StreamLoadControl.MAX_BUFFER_MS / 1_000L
+            val targetSec = StreamLoadControl.BUFFER_FOR_PLAYBACK_MS / 1_000L
             val loadedSec = bufferedAheadMs / 1_000L
             val rate = if (networkBps > 0) {
                 val mbps = networkBps / 1_000_000.0
