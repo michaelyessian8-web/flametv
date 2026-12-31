@@ -505,7 +505,7 @@ def _main() -> None:
     print(f"Cached: {cached}")
     if cached:
         link = get_download_link(magnet)
-        print(f"Download link: {link}")
+        print(f"Download link: <masked, {len(link or '')} chars>")
 
 
 if __name__ == "__main__":
