@@ -32,5 +32,6 @@ object StreamLoadControl {
         .setTargetBufferBytes(TARGET_BUFFER_BYTES)
         .setPrioritizeTimeOverSizeThresholds(false)
         .setBackBuffer(10_000, true)
+        .setContinueLoadingOnPause(true)
         .build()
 }
