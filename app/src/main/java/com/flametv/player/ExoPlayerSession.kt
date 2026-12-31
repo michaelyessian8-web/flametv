@@ -504,6 +504,7 @@ class ExoPlayerSession(
             "wmv", "asf" -> "video/x-ms-wmv"
             "flv", "f4v" -> "video/x-flv"
             "ogv", "ogg" -> "video/ogg"
+            "nzb" -> "application/x-nzb"
             "vob" -> "video/mp2t"
             else -> null
         }

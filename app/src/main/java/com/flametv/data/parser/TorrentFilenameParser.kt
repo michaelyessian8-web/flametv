@@ -26,7 +26,7 @@ object TorrentFilenameParser {
     val VIDEO_EXTENSIONS: Set<String> = setOf(
         ".mkv", ".mp4", ".m4v", ".mov", ".webm", ".avi", ".divx",
         ".ts", ".mts", ".m2ts", ".mpg", ".mpeg", ".m2v", ".vob",
-        ".wmv", ".asf", ".flv", ".f4v", ".3gp", ".3g2", ".ogv", ".rmvb"
+        ".wmv", ".asf", ".flv", ".f4v", ".3gp", ".3g2", ".ogv", ".rmvb", ".nzb"
     )
 
     private val videoMimeTypes = mapOf(
@@ -51,7 +51,8 @@ object TorrentFilenameParser {
         ".3gp" to "video/3gpp",
         ".3g2" to "video/3gpp2",
         ".ogv" to "video/ogg",
-        ".rmvb" to "application/vnd.rn-realmedia-vbr"
+        ".rmvb" to "application/vnd.rn-realmedia-vbr",
+        ".nzb" to "application/x-nzb"
     )
 
     fun isVideoFile(name: String): Boolean {
