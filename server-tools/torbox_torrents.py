@@ -167,16 +167,129 @@ def get_cached_torrent_id(magnet_or_hash: str) -> Optional[int]:
     return None
 
 
-def get_download_link(magnet_or_hash: str) -> Optional[str]:
-    """Get a direct download link for a cached torrent on TorBox.
+VIDEO_EXTENSIONS = (
+    ".mkv", ".mp4", ".m4v", ".mov", ".webm", ".avi", ".ts", ".mts", ".m2ts",
+    ".mpg", ".mpeg", ".wmv", ".flv", ".f4v", ".3gp", ".ogv", ".vob", ".rmvb",
+)
 
-    Returns the download URL if cached, None otherwise.
 
-    Uses the TorBox requestdl endpoint which requires `torrent_id` (integer),
-    not the infoHash. Falls back to hash if the API accepts it.
+def _is_video_name(name: str) -> bool:
+    low = (name or "").lower()
+    return any(low.endswith(ext) for ext in VIDEO_EXTENSIONS)
+
+
+def _api_request_status(method: str, path: str, data: Optional[dict] = None):
+    """Like _api_request but returns (http_status, body).
+
+    http_status is None on transport error; body is the parsed JSON or None.
+    This lets callers distinguish 404 DOWNLOAD_NOT_CACHED / 429 bandwidth /
+    503 link_offline from generic failures instead of collapsing to None.
     """
     if not TORBOX_API_KEY:
+        return None, None
+    url = TORBOX_API + path
+    try:
+        if method == "GET":
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "Authorization": f"Bearer {TORBOX_API_KEY}",
+                    "User-Agent": "FlameTV/1.6 (TorBox client)",
+                },
+            )
+        else:
+            body = json.dumps(data).encode("utf-8") if data else b""
+            req = urllib.request.Request(
+                url,
+                data=body,
+                headers={
+                    "Authorization": f"Bearer {TORBOX_API_KEY}",
+                    "Content-Type": "application/json",
+                    "User-Agent": "FlameTV/1.6 (TorBox client)",
+                },
+                method=method,
+            )
+        with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            try:
+                return resp.status, json.loads(raw)
+            except Exception:  # noqa: BLE001
+                return resp.status, None
+    except urllib.error.HTTPError as exc:
+        # Capture the error body so callers can see error.type / message.
+        try:
+            raw = exc.read().decode("utf-8", errors="replace")
+            body = json.loads(raw)
+        except Exception:  # noqa: BLE001
+            body = None
+        return exc.code, body
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
+def _torrent_files(torrent_id: int) -> list:
+    """Best-effort fetch of a torrent's file list.
+
+    TorBox torrent detail can expose files under different keys depending on
+    API version. Returns a list of dicts with at least id/name/size, or [].
+    """
+    for path in (
+        f"/v1/api/torrents/{torrent_id}",
+        f"/v1/api/torrents/{torrent_id}/files",
+    ):
+        status, body = _api_request_status("GET", path)
+        if not body:
+            continue
+        data = body.get("data") if isinstance(body.get("data"), dict) else body
+        files = None
+        if isinstance(data, dict):
+            files = data.get("files") or data.get("file_list") or data.get("fileList")
+        if files is None and isinstance(body, dict):
+            files = body.get("files")
+        if isinstance(files, list) and files:
+            out = []
+            for f in files:
+                if not isinstance(f, dict):
+                    continue
+                fid = f.get("id") or f.get("file_id") or f.get("fileId")
+                if fid is None:
+                    continue
+                out.append({
+                    "id": int(fid),
+                    "name": str(f.get("name") or f.get("path") or ""),
+                    "size": int(f.get("size") or f.get("bytes") or 0),
+                })
+            if out:
+                return out
+    return []
+
+
+def _best_video_file_id(files: list) -> Optional[int]:
+    """Pick the largest file with a video extension (falls back to largest)."""
+    if not files:
         return None
+    videos = [f for f in files if _is_video_name(f.get("name", ""))]
+    pool = videos or files
+    # Largest wins; tie-break by id.
+    return max(pool, key=lambda f: (f.get("size", 0), f.get("id", 0))).get("id")
+
+
+def get_download_link_ex(magnet_or_hash: str, user_ip: Optional[str] = None) -> dict:
+    """Resolve a fresh TorBox direct stream URL for a cached torrent.
+
+    Returns a dict:
+      {"ok": bool, "url": str|None, "status": str, "detail": str, "file_id": int|None}
+    status is one of:
+      ok | not_cached (404 DOWNLOAD_NOT_CACHED) |
+      bandwidth_limit (429 DAILY/MONTHLY) | link_offline (503 LINK_OFFLINE) | error
+
+    Selects the largest video file's id (multi-file items otherwise return a
+    zip ExoPlayer cannot range-stream) and passes user_ip so TorBox picks the
+    CDN region nearest the viewer instead of this host.
+    """
+    if not TORBOX_API_KEY:
+        return {"ok": False, "url": None, "status": "error",
+                "detail": "no torbox api key", "file_id": None}
 
     info_hash = magnet_or_hash
     if magnet_or_hash.startswith("magnet:"):
@@ -186,23 +299,68 @@ def get_download_link(magnet_or_hash: str) -> Optional[str]:
             info_hash = m.group(1).lower()
 
     if not is_cached(info_hash):
-        return None
+        return {"ok": False, "url": None, "status": "not_cached",
+                "detail": "not cached", "file_id": None}
 
-    # Get the torrent_id (required by requestdl endpoint per TorBox API docs)
     torrent_id = get_cached_torrent_id(magnet_or_hash)
     if torrent_id is None:
-        return None
+        return {"ok": False, "url": None, "status": "not_cached",
+                "detail": "no torrent_id", "file_id": None}
 
-    # Get download link using torrent_id
-    result = _api_request(
-        "GET",
-        f"/v1/api/torrents/requestdl?token={TORBOX_API_KEY}&torrent_id={torrent_id}",
+    # Pick the video file id so multi-item releases stream the video, not a zip.
+    file_id = _best_video_file_id(_torrent_files(torrent_id))
+
+    params = {
+        "token": TORBOX_API_KEY,
+        "torrent_id": torrent_id,
+    }
+    if file_id is not None:
+        params["file_id"] = file_id
+    if user_ip:
+        # TorBox requestdl accepts user_ip to pin the CDN to the viewer's region.
+        params["user_ip"] = user_ip
+
+    query = urllib.parse.urlencode(params)
+    status, body = _api_request_status(
+        "GET", f"/v1/api/torrents/requestdl?{query}"
     )
-    if result and result.get("success"):
-        data = result.get("data") or {}
-        return data.get("download_link") or data.get("url")
 
-    return None
+    if status == 404:
+        # DOWNLOAD_NOT_CACHED: expired/cleaned up since last sync.
+        return {"ok": False, "url": None, "status": "not_cached",
+                "detail": "DOWNLOAD_NOT_CACHED", "file_id": file_id}
+    if status == 429:
+        return {"ok": False, "url": None, "status": "bandwidth_limit",
+                "detail": "DAILY/MONTHLY bandwidth limit", "file_id": file_id}
+    if status == 503:
+        return {"ok": False, "url": None, "status": "link_offline",
+                "detail": "LINK_OFFLINE", "file_id": file_id}
+    if status is None:
+        return {"ok": False, "url": None, "status": "error",
+                "detail": "transport error", "file_id": file_id}
+
+    if body and body.get("success"):
+        data = body.get("data") or {}
+        url = data.get("download_link") or data.get("url")
+        if url:
+            return {"ok": True, "url": url, "status": "ok",
+                    "detail": "", "file_id": file_id}
+        return {"ok": False, "url": None, "status": "error",
+                "detail": "no download_link in response", "file_id": file_id}
+
+    err_type = ""
+    if isinstance(body, dict):
+        err = body.get("error") or {}
+        if isinstance(err, dict):
+            err_type = str(err.get("type") or err.get("code") or "")
+    return {"ok": False, "url": None, "status": "error",
+            "detail": f"HTTP {status} {err_type}".strip(), "file_id": file_id}
+
+
+def get_download_link(magnet_or_hash: str, user_ip: Optional[str] = None) -> Optional[str]:
+    """Backwards-compatible wrapper: returns the URL or None."""
+    res = get_download_link_ex(magnet_or_hash, user_ip=user_ip)
+    return res.get("url") if res.get("ok") else None
 
 
 def clear_cache() -> None:

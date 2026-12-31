@@ -111,6 +111,44 @@ except Exception as _tb_error:  # noqa: BLE001
         "[serve_library] TorBox debrid disabled: %s\n" % _tb_error
     )
 
+def _torbox_upgrade_candidates(candidates, client_ip):
+    """Replace cached TorBox magnets with a fresh direct link (play-time).
+
+    Returns the same list (mutated). Handles TorBox requestdl outcomes per the
+    debrid docs:
+      - ok                 -> use the fresh download_link (with file_id + user_ip)
+      - not_cached (404)   -> leave the magnet, do NOT mark torbox (blacklist)
+      - link_offline (503) -> retry once after a short pause, else keep magnet
+      - bandwidth_limit(429)-> leave magnet (fresh link won't help; avoid burn)
+    """
+    if _torbox_torrents is None or not _torbox_torrents.TORBOX_API_KEY:
+        return candidates
+    for _c in candidates:
+        _url = _c.get("url", "")
+        if not _url.startswith("magnet:"):
+            continue
+        _res = _torbox_torrents.get_download_link_ex(_url, user_ip=client_ip)
+        if _res.get("ok"):
+            _c["url"] = _res["url"]
+            _c["torbox"] = True
+            _c["provider"] = _c.get("provider", "") + " (TorBox)"
+            continue
+        _status = _res.get("status")
+        if _status == "link_offline":
+            # Retry once shortly (CDN transient).
+            import time as _t
+            _t.sleep(2)
+            _res = _torbox_torrents.get_download_link_ex(_url, user_ip=client_ip)
+        if _res.get("ok"):
+            _c["url"] = _res["url"]
+            _c["torbox"] = True
+            _c["provider"] = _c.get("provider", "") + " (TorBox)"
+        else:
+            # not_cached / bandwidth_limit / error -> keep magnet, drop torbox
+            _c.pop("torbox", None)
+    return candidates
+
+
 # AI optimization layer via Kilo Gateway (lazy-tolerant import).
 try:
     import ai_assistant as _ai
@@ -1935,6 +1973,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             return
         if self.path.split("?", 1)[0].rstrip("/") == "/api/resolve":
             if self._require_auth():
+                _client_ip = self.client_address[0]
                 qp = self._query_params()
                 media_type = (qp.get("mediaType") or ["movie"])[0].lower()
                 imdb_id = (qp.get("imdbId") or [""])[0].strip()
@@ -2061,20 +2100,12 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                         _tpb_candidates = []
                 _arch_candidates = _arch_candidates + _tpb_candidates
 
-                # TorBox: upgrade magnet links to direct download links if cached.
-                # This makes ExoPlayer work better (direct HTTP vs torrent stream).
-                if _torbox_torrents is not None and _torbox_torrents.TORBOX_API_KEY:
-                    try:
-                        for _c in _arch_candidates:
-                            _url = _c.get("url", "")
-                            if _url.startswith("magnet:"):
-                                _dl = _torbox_torrents.get_download_link(_url)
-                                if _dl:
-                                    _c["url"] = _dl
-                                    _c["torbox"] = True
-                                    _c["provider"] = _c.get("provider", "") + " (TorBox)"
-                    except Exception:  # noqa: BLE001
-                        pass
+                # TorBox: upgrade magnet links to fresh direct download links
+                # (file_id-selected, user_ip-pinned CDN) at play time.
+                try:
+                    _torbox_upgrade_candidates(_arch_candidates, _client_ip)
+                except Exception:  # noqa: BLE001
+                    pass
                 # Sort: TorBox-cached direct sources first, then magnets, then others
                 _arch_candidates.sort(key=lambda c: (
                     0 if c.get("torbox") else 1,
@@ -2126,19 +2157,11 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                             "episode": episode,
                         }
                         _addon_streams = _stremio_addons.fetch_streams_cached(req)
-                        # TorBox: upgrade magnet links to direct download links if cached.
-                        if _torbox_torrents is not None and _torbox_torrents.TORBOX_API_KEY:
-                            try:
-                                for _s in _addon_streams:
-                                    _url = _s.get("url", "")
-                                    if _url.startswith("magnet:"):
-                                        _dl = _torbox_torrents.get_download_link(_url)
-                                        if _dl:
-                                            _s["url"] = _dl
-                                            _s["torbox"] = True
-                                            _s["provider"] = _s.get("provider", "") + " (TorBox)"
-                            except Exception:  # noqa: BLE001
-                                pass
+                        # TorBox: upgrade magnet links to fresh direct links.
+                        try:
+                            _torbox_upgrade_candidates(_addon_streams, _client_ip)
+                        except Exception:  # noqa: BLE001
+                            pass
                         # Sort cached/direct first
                         _addon_streams.sort(key=lambda c: (
                             0 if c.get("torbox") else 1,
@@ -2169,18 +2192,11 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                         })
                                 except Exception:  # noqa: BLE001
                                     _yts_fallback = []
-                            # TorBox: upgrade YTS magnets to direct links if cached.
-                            if _torbox_torrents is not None and _torbox_torrents.TORBOX_API_KEY:
-                                try:
-                                    for _y in _yts_fallback:
-                                        _yl = _y.get("url", "")
-                                        if _yl.startswith("magnet:"):
-                                            _ydl = _torbox_torrents.get_download_link(_yl)
-                                            if _ydl:
-                                                _y["url"] = _ydl
-                                                _y["torbox"] = True
-                                except Exception:  # noqa: BLE001
-                                    pass
+                            # TorBox: upgrade YTS magnets to fresh direct links.
+                            try:
+                                _torbox_upgrade_candidates(_yts_fallback, _client_ip)
+                            except Exception:  # noqa: BLE001
+                                pass
                             # The Pirate Bay (search.php?q=<title>&cat=0) is
                             # always included alongside any YTS fallback.
                             if _title and _tpb_torrents is not None:
