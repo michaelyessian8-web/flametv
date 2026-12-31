@@ -1644,6 +1644,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun refreshAIStatus() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                preferences.migratePlaybackPrefs()
                 val settings = preferences.settings.first()
                 val json = StreamClient.aiStatus(settings)
                 _aiStatus.value = fromJson(json)

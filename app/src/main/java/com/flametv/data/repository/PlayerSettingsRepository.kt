@@ -33,7 +33,7 @@ data class PlayerSettings(
     val volumeBoost: Boolean = false,
     val wifiOnly: Boolean = false,
     /** Seconds of video kept buffered ahead while playing (60s by default). */
-    val prebufferSec: Int = 60,
+    val prebufferSec: Int = 120,
     val downloadSpeedCapKbps: Int = 0,
     val lastWorkingSource: String = ""
 )
@@ -44,7 +44,7 @@ class PlayerSettingsRepository(context: Context) {
 
     val settings: Flow<PlayerSettings> = store.data.map { p ->
         PlayerSettings(
-            preferredQuality = p[PREFERRED_QUALITY] ?: "Auto",
+            preferredQuality = p[PREFERRED_QUALITY] ?: "P1080",
             defaultBackend = p[DEFAULT_BACKEND] ?: "Auto",
             preferLocalLibrary = p[PREFER_LOCAL] ?: true,
             seekSeconds = p[SEEK_SECONDS] ?: 30,
@@ -77,13 +77,13 @@ class PlayerSettingsRepository(context: Context) {
     private fun migratedPrebufferSec(p: androidx.datastore.preferences.core.Preferences): Int =
         p[PREBUFFER_SEC]
             ?: p[LEGACY_PREBUFFER_SEC]?.let { if (it == 120) 60 else it }
-            ?: 60
+            ?: 120
 
     suspend fun update(transform: (PlayerSettings) -> PlayerSettings) {
         store.edit { p ->
             val s = transform(
                 PlayerSettings(
-                    preferredQuality = p[PREFERRED_QUALITY] ?: "Auto",
+                    preferredQuality = p[PREFERRED_QUALITY] ?: "P1080",
                     defaultBackend = p[DEFAULT_BACKEND] ?: "Auto",
                     preferLocalLibrary = p[PREFER_LOCAL] ?: true,
                     seekSeconds = p[SEEK_SECONDS] ?: 30,
@@ -151,6 +151,19 @@ class PlayerSettingsRepository(context: Context) {
         val PREBUFFER_SEC = intPreferencesKey("player_prebuffer_sec_v2")
         val LEGACY_PREBUFFER_SEC = intPreferencesKey("player_prebuffer_sec")
         val SPEED_CAP_KBPS = intPreferencesKey("player_download_speed_cap_kbps")
+        val V3_MIGRATED = booleanPreferencesKey("player_v3_prefs_migrated")
     val LAST_WORKING_SOURCE = stringPreferencesKey("player_last_working_source")
     }
+    /** One-time upgrade: default to good quality (1080p preference) and a
+     *  generous read-ahead so playback starts after buffering and rarely
+     *  rebuffers. Applied once per install. */
+    suspend fun migratePlaybackPrefs() {
+        store.edit { p ->
+            if (p[V3_MIGRATED] == true) return@edit
+            p[PREBUFFER_SEC] = 120
+            p[PREFERRED_QUALITY] = "P1080"
+            p[V3_MIGRATED] = true
+        }
+    }
+
 }

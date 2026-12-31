@@ -538,17 +538,32 @@ object StreamClient {
             }
     }
 
-    /** GET /api/ai/status - returns AI provider health (never the API key). */
+    /** GET /api/ai/status - returns AI provider health (never the API key).
+     *  Tries the configured host then the known LAN host so a stale
+     *  serverUrl doesn't mask an AI-enabled host. 20s timeout. */
     fun aiStatus(settings: ServerSettings): JSONObject {
-        val url = base(settings).newBuilder()
-            .addPathSegment("api").addPathSegment("ai").addPathSegment("status").build()
-        val raw = client.newBuilder().readTimeout(10, TimeUnit.SECONDS).build()
-            .newCall(request(settings, url).build()).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw IllegalStateException("Server ${response.code}: " + body.take(180))
-                }
-                return JSONObject(body)
+        val bases = buildList {
+            add(settings.serverUrl)
+            add("http://192.168.50.1:8000")
+        }.filter { it.isNotBlank() }.distinct()
+        var lastError: Exception? = null
+        for (b in bases) {
+            val s = settings.copy(serverUrl = b)
+            val url = base(s).newBuilder()
+                .addPathSegment("api").addPathSegment("ai").addPathSegment("status").build()
+            try {
+                val raw = client.newBuilder().readTimeout(20, TimeUnit.SECONDS).build()
+                    .newCall(request(s, url).build()).execute().use { response ->
+                        val body = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            throw IllegalStateException("Server ${response.code}: " + body.take(180))
+                        }
+                        return JSONObject(body)
+                    }
+            } catch (e: Exception) {
+                lastError = e
             }
+        }
+        throw lastError ?: IllegalStateException("AI status unavailable")
     }
 }
