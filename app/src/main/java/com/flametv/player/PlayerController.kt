@@ -1,5 +1,8 @@
 package com.flametv.player
 
+/** Phase of the one-time initial pre-buffer (ExoPlayer only; VLC returns IDLE). */
+enum class PrebufferPhase { IDLE, WAITING, PLAYING, FAILED }
+
 import android.graphics.Matrix
 import android.view.TextureView
 
@@ -23,6 +26,8 @@ interface PlayerController {
     val backendName: String
     /** Milliseconds buffered ahead of the playhead (for pre-buffer status). */
     val bufferedAheadMs: Long get() = 0L
+    /** Initial pre-buffer phase (ExoPlayer only; VLC returns IDLE). */
+    val prebufferPhase: PrebufferPhase get() = PrebufferPhase.IDLE
     /** Measured network throughput in bits/sec (0 = unknown/not measured). */
     val networkBps: Long get() = 0L
     val supportsSpeedControl: Boolean get() = true

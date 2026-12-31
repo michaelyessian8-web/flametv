@@ -24,6 +24,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 /**
  * ExoPlayer (Media3) wrapper for primary playback.
@@ -67,6 +68,18 @@ class ExoPlayerSession(
 
     override val bufferedAheadMs: Long
         get() = exoPlayer?.let { (it.bufferedPosition - it.currentPosition).coerceAtLeast(0L) } ?: 0L
+
+    override val prebufferPhase: PrebufferPhase
+        get() = _prebufferPhase
+
+    @Volatile
+    private var _prebufferPhase: PrebufferPhase = PrebufferPhase.IDLE
+
+    @Volatile
+    private var prebufferError: String? = null
+
+    @Volatile
+    private var currentMediaUrl: String = ""
 
     override val networkBps: Long
         get() = measuredNetworkBps
@@ -212,6 +225,9 @@ class ExoPlayerSession(
         mimeType: String? = null,
         prebufferSec: Int = 60
     ) {
+        currentMediaUrl = mediaUrl
+        _prebufferPhase = PrebufferPhase.IDLE
+        prebufferError = null
         release()
         attachLayoutListener()
         try {
@@ -303,6 +319,116 @@ class ExoPlayerSession(
     override fun play() {
         exoPlayer?.play()
         onStateChanged?.invoke(exoPlayer?.isPlaying == true)
+    }
+
+    /** Pop the last prebuffer failure message (if any). */
+    fun consumePrebufferError(): String? = prebufferError?.also { prebufferError = null }
+
+    /** One-time initial pre-buffer gate.
+     *
+     *  Prepares media (already done via [prepare]) and waits until at least
+     *  [thresholdMs] of data is buffered ahead (or the whole file for small
+     *  files) before allowing playback to start. Returns true on success.
+     *  On a dead/dropped connection the gate fails within ~20s (no progress)
+     *  and returns false with a message in [consumePrebufferError].
+     */
+    suspend fun prebufferThenPlay(
+        thresholdMs: Long,
+        timeoutMs: Long = 180_000L
+    ): Boolean {
+        val player = exoPlayer ?: return false
+        if (currentMediaUrl.startsWith("file:")) {
+            _prebufferPhase = PrebufferPhase.PLAYING
+            player.playWhenReady = true
+            player.play()
+            onStateChanged?.invoke(player.isPlaying)
+            return true
+        }
+        prebufferError = null
+        _prebufferPhase = PrebufferPhase.WAITING
+
+        val effectiveThreshold = thresholdMs.coerceAtLeast(1_000L)
+        adaptiveLoadControl?.setInitialPlaybackThresholdMs(effectiveThreshold)
+        player.playWhenReady = true
+        player.play()
+
+        val hardDeadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(60_000L)
+        var lastBuffered = -1L
+        var lastGrowthMs = System.currentTimeMillis()
+        var durationKnown = false
+        var toggled = false
+
+        while (true) {
+            val duration = player.duration
+            val bufferedAhead = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
+
+            if (duration > 0 && duration != C.TIME_UNSET && duration != C.TIME_END_OF_STREAM) {
+                if (!durationKnown) {
+                    durationKnown = true
+                    adaptiveLoadControl?.setDurationMs(duration)
+                    adaptiveLoadControl?.update(measuredVideoBitrate, measuredNetworkBps)
+                    val capped = effectiveThreshold.coerceAtMost(duration)
+                    adaptiveLoadControl?.setInitialPlaybackThresholdMs(capped)
+                    // Force re-evaluation against the (possibly lower) threshold.
+                    player.playWhenReady = false
+                    player.playWhenReady = true
+                }
+            }
+
+            if (player.playerError != null) {
+                prebufferError = player.playerError?.message ?: "Could not play video"
+                _prebufferPhase = PrebufferPhase.FAILED
+                return false
+            }
+
+            if (player.playWhenReady) {
+                if (bufferedAhead != lastBuffered) {
+                    lastBuffered = bufferedAhead
+                    lastGrowthMs = System.currentTimeMillis()
+                }
+                val done = player.playbackState == Player.STATE_READY &&
+                    (bufferedAhead >= effectiveThreshold ||
+                        (durationKnown && bufferedAhead >= duration))
+                if (done) {
+                    if (!toggled) {
+                        toggled = true
+                        player.playWhenReady = false
+                        player.playWhenReady = true
+                    }
+                    if (player.isPlaying) {
+                        _prebufferPhase = PrebufferPhase.PLAYING
+                        onStateChanged?.invoke(true)
+                        return true
+                    }
+                    // Give the player a short moment to transition to PLAYING.
+                    if (System.currentTimeMillis() - lastGrowthMs > 3_000L) {
+                        _prebufferPhase = PrebufferPhase.PLAYING
+                        onStateChanged?.invoke(player.isPlaying)
+                        return true
+                    }
+                }
+            }
+
+            if (player.playbackState == Player.STATE_ENDED) {
+                prebufferError = "Playback ended before the initial buffer was reached"
+                _prebufferPhase = PrebufferPhase.FAILED
+                return false
+            }
+
+            val now = System.currentTimeMillis()
+            if (now - lastGrowthMs > 20_000L) {
+                prebufferError = "Connection dropped before buffering could finish"
+                _prebufferPhase = PrebufferPhase.FAILED
+                return false
+            }
+            if (now > hardDeadline) {
+                prebufferError = "Could not buffer ${effectiveThreshold / 1000}s of data in time"
+                _prebufferPhase = PrebufferPhase.FAILED
+                return false
+            }
+
+            delay(250L)
+        }
     }
 
     /** Pause playback. */
@@ -487,6 +613,8 @@ class ExoPlayerSession(
         pendingSeekMs = null
          measuredVideoBitrate = 0L
          measuredNetworkBps = 0L
+        _prebufferPhase = PrebufferPhase.IDLE
+        prebufferError = null
         audioSelectionInProgress = false
         userSelectedAudio = false
         detachLayoutListener()

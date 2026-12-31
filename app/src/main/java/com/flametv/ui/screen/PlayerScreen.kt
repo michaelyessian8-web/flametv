@@ -85,6 +85,7 @@ import com.flametv.ui.component.TvDropdownMenu
 import java.io.File
 import kotlin.math.roundToInt
 import com.flametv.player.ExoPlayerSession
+import com.flametv.player.PrebufferPhase
 import com.flametv.player.isEnglishTrack
 import com.flametv.ui.screen.VlcPlaybackSession
 
@@ -816,8 +817,16 @@ fun PlayerScreen(
                 prebufferSec = playerSettings.prebufferSec
             )
             if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
-            s.play()
-            exoAttempt = s
+            val prebuffered = s.prebufferThenPlay(
+                thresholdMs = playerSettings.prebufferSec * 1000L,
+                timeoutMs = 180_000L
+            )
+            if (prebuffered) {
+                exoAttempt = s
+            } else {
+                lastError = s.consumePrebufferError() ?: "Could not buffer initial video"
+                s.release()
+            }
         } catch (e: Exception) {
             android.util.Log.e("PlayerScreen", "ExoPlayer cannot play this video", e)
             lastError = e.message
@@ -1639,7 +1648,11 @@ fun PlayerScreen(
                 String.format(java.util.Locale.US, "%.1f Mbps", mbps)
             } else ""
             val rateTxt = if (rate.isNotEmpty()) " · $rate" else ""
-            val status = if (isBuffering) {
+            val prebuffering = (exoSession?.prebufferPhase == PrebufferPhase.WAITING) ||
+                (activeSession?.prebufferPhase == PrebufferPhase.WAITING)
+            val status = if (prebuffering) {
+                "Pre-buffering… (${minOf(loadedSec, targetSec.toLong())}/${targetSec}s cached$rateTxt)"
+            } else if (isBuffering) {
                 "Buffering ahead… (${minOf(loadedSec, targetSec.toLong())}/${targetSec}s cached$rateTxt)"
             } else {
                 "Paused · loading full video… (${loadedSec}s buffered$rateTxt)"
