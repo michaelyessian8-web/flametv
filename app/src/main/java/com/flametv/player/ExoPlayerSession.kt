@@ -19,6 +19,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import com.flametv.player.AdaptiveLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -58,6 +59,11 @@ class ExoPlayerSession(
 
 
     private var exoPlayer: ExoPlayer? = null
+    private var adaptiveLoadControl: AdaptiveLoadControl? = null
+    @Volatile
+    private var measuredNetworkBps: Long = 0L
+    @Volatile
+    private var measuredVideoBitrate: Long = 0L
 
     override val bufferedAheadMs: Long
         get() = exoPlayer?.let { (it.bufferedPosition - it.currentPosition).coerceAtLeast(0L) } ?: 0L
@@ -154,6 +160,22 @@ class ExoPlayerSession(
         override fun onTracksChanged(tracks: Tracks) {
             if (!audioSelectionInProgress) selectPlayableAudioTrack(tracks)
             enumerateTracks()
+            // Adaptive buffer: extract video bitrate from the selected track
+            // and update the load control targets.
+            var videoBitrate = 0L
+            for (group in tracks.groups) {
+                if (group.type != C.TRACK_TYPE_VIDEO) continue
+                for (i in 0 until group.length) {
+                    if (group.isTrackSelected(i)) {
+                        val fmt = group.getTrackFormat(i)
+                        if (fmt.bitrate > 0) videoBitrate = fmt.bitrate.toLong()
+                    }
+                }
+            }
+            if (videoBitrate > 0) {
+                measuredVideoBitrate = videoBitrate
+                adaptiveLoadControl?.update(measuredVideoBitrate, measuredNetworkBps)
+            }
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -217,20 +239,8 @@ class ExoPlayerSession(
             // No video bytes are written to disk on the TV: cap the target
             // buffer bytes to 150MB (fits within ~384MB heap growth limit)
             // and cap max buffered duration to 120s to prevent OOM.
-            val prebufferMs = (prebufferSec.coerceIn(5, 300) * 1000)
-            val fastStartMs = minOf(prebufferMs, 2_000)
-            val fastResumeMs = minOf(prebufferMs, 4_000)
-            val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    prebufferMs,    // minBufferMs: keep a 60s read-ahead cushion (time target)
-                    120_000,        // maxBufferMs: cap buffered duration at 2 min
-                    fastStartMs,    // bufferForPlaybackMs: start quickly (~2s)
-                    fastResumeMs    // bufferForPlaybackAfterRebufferMs: resume quickly (~4s)
-                )
-                .setTargetBufferBytes(150 * 1024 * 1024)
-                .setPrioritizeTimeOverSizeThresholds(false)
-                .setBackBuffer(10_000, true)
-                .build()
+            val loadControl = AdaptiveLoadControl()
+             adaptiveLoadControl = loadControl
             // Prefer extension renderers so the Jellyfin FFmpeg audio renderer
             // decodes AC-3/E-AC-3/DTS/TrueHD/etc. to PCM in software instead
             // of MediaCodec claiming a passthrough route that outputs silence.
@@ -254,6 +264,20 @@ class ExoPlayerSession(
             )
             player.setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
             player.addListener(playerListener)
+            player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                override fun onBandwidthEstimate(
+                    eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                    totalLoadTimeMs: Int,
+                    totalBytesLoaded: Long,
+                    bandwidthEstimate: Long
+                ) {
+                    if (bandwidthEstimate > 0) {
+                        measuredNetworkBps = bandwidthEstimate
+                        // Re-evaluate buffer with new bandwidth estimate
+                        adaptiveLoadControl?.update(measuredVideoBitrate, measuredNetworkBps)
+                    }
+                }
+            })
             player.setVideoTextureView(textureView)
 
             val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(mediaUrl))
@@ -458,6 +482,8 @@ class ExoPlayerSession(
         }
         exoPlayer = null
         pendingSeekMs = null
+         measuredVideoBitrate = 0L
+         measuredNetworkBps = 0L
         audioSelectionInProgress = false
         userSelectedAudio = false
         detachLayoutListener()
