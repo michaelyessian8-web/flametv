@@ -19,6 +19,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +31,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import com.flametv.data.repository.PlayerSettings
 import com.flametv.player.isEnglishTrack
 import com.flametv.ui.tvActivate
@@ -61,6 +65,12 @@ fun PlayerOptionsSheet(
     val tabs = listOf("Playback", "Video", "Audio", "Subtitles", "Sources", "Interface")
     var tab by remember { mutableStateOf("Playback") }
 
+    // When the sheet opens, park D-pad focus on the first tab so the remote
+    // can immediately navigate the options on TV (otherwise the sheet is
+    // unreachable until some other view steals/returns focus).
+    val firstTabFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { firstTabFocus.requestFocus() } }
+
     Box(
         Modifier.fillMaxSize()
             .background(Color(0x99000000))
@@ -85,11 +95,12 @@ fun PlayerOptionsSheet(
                 Modifier.fillMaxWidth().padding(top = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                tabs.forEach { name ->
+                tabs.forEachIndexed { index, name ->
                     OptionChip(
                         label = name,
                         selected = tab == name,
-                        onClick = { tab = name }
+                        onClick = { tab = name },
+                        modifier = if (index == 0) Modifier.focusRequester(firstTabFocus) else Modifier
                     )
                 }
             }
@@ -377,7 +388,8 @@ private fun StepperRow(
 private fun OptionChip(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Button(
         onClick = onClick,
@@ -385,6 +397,6 @@ private fun OptionChip(
             containerColor = if (selected) ChipSelected else ChipBg,
             contentColor = Color.White
         ),
-        modifier = Modifier.tvFocusBorder(width = 3.dp, shape = RoundedCornerShape(20.dp)).tvActivate(onClick)
+        modifier = modifier.tvFocusBorder(width = 3.dp, shape = RoundedCornerShape(20.dp)).tvActivate(onClick)
     ) { Text(label, fontSize = 13.sp, maxLines = 1) }
 }
