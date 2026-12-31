@@ -3,7 +3,8 @@ package com.flametv.player
 import androidx.media3.common.C
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
-import androidx.media3.exoplayer.source.MediaPeriodId
+import androidx.media3.common.MediaPeriodId
+import androidx.media3.common.TrackGroupArray
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 import java.util.concurrent.atomic.AtomicReference
@@ -113,9 +114,9 @@ class AdaptiveLoadControl(
     override fun getAllocator() = delegate.getAllocator()
 
     override fun getBackBufferDurationUs(
-        rebuffering: Boolean,
-        playbackSpeed: Float
-    ) = delegate.getBackBufferDurationUs(rebuffering, playbackSpeed)
+        playbackSpeed: Float,
+        rebuffering: Boolean
+    ) = delegate.getBackBufferDurationUs(playbackSpeed, rebuffering)
 
     override fun shouldContinueLoading(
         playbackPositionUs: Long,
