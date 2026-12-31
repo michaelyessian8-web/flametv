@@ -214,19 +214,20 @@ class ExoPlayerSession(
             // (and recover from a network hiccup fast) instead of waiting for
             // the entire read-ahead target: cached cloud/TorBox streams should
             // play through immediately while still filling the 60s cushion.
-            // No video bytes are written to disk on the TV: the ~600MB target
-            // buffer caps RAM so a long/high-bitrate file cannot OOM the box.
+            // No video bytes are written to disk on the TV: cap the target
+            // buffer bytes to 150MB (fits within ~384MB heap growth limit)
+            // and cap max buffered duration to 120s to prevent OOM.
             val prebufferMs = (prebufferSec.coerceIn(5, 300) * 1000)
             val fastStartMs = minOf(prebufferMs, 2_000)
             val fastResumeMs = minOf(prebufferMs, 4_000)
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    prebufferMs,    // minBufferMs: keep a 60s read-ahead cushion
-                    Int.MAX_VALUE,  // maxBufferMs: keep loading while paused until EOF
-                    fastStartMs,    // bufferForPlaybackMs: start quickly
-                    fastResumeMs    // bufferForPlaybackAfterRebufferMs: resume quickly
+                    prebufferMs,    // minBufferMs: keep a 60s read-ahead cushion (time target)
+                    120_000,        // maxBufferMs: cap buffered duration at 2 min
+                    fastStartMs,    // bufferForPlaybackMs: start quickly (~2s)
+                    fastResumeMs    // bufferForPlaybackAfterRebufferMs: resume quickly (~4s)
                 )
-                .setTargetBufferBytes(600 * 1024 * 1024)
+                .setTargetBufferBytes(150 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .setBackBuffer(10_000, true)
                 .build()
