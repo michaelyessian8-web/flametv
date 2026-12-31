@@ -243,9 +243,23 @@ class ExoPlayerSession(
             // hiccups fall back to direct network streaming without a stall.
             val dataSourceFactory = StreamTransport.dataSourceFactory(context, headers)
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-            // Single immutable LoadControl: 4 s initial pre-buffer, 25–60 s
-            // sustained cushion, 48 MB byte cap to protect the 2 GB TV heap.
-            val loadControl = StreamLoadControl.create()
+            // Bandwidth meter first so the load control can be sized from a
+            // live throughput estimate (adaptive prediction, built once).
+            val meter = DefaultBandwidthMeter.Builder(context.applicationContext).build()
+            bandwidthMeter = meter
+            val estBps = meter.bitrateEstimate.takeIf { it > 0L } ?: 25_000_000L
+            // Predicted steady-playback buffer padding: more when the link is
+            // marginal, less when there is ample headroom. Built once (immutable)
+            // so Media3 never hits the runtime-swap NPE.
+            val videoBitrateBps = 15_000_000L
+            val ratio = estBps.toDouble() / videoBitrateBps.toDouble()
+            val preBufferMs = when {
+                ratio < 1.5 -> 45_000
+                ratio < 3.0 -> 30_000
+                else -> 20_000
+            }.coerceIn(15_000, 50_000)
+            val rebufferMs = (preBufferMs / 2).coerceAtLeast(15_000)
+            val loadControl = StreamLoadControl.create(preBufferMs, rebufferMs)
             // Extension renderers ON as fallback for DTS/TrueHD/AC-3/E-AC-3
             // when MediaCodec cannot handle the format natively.
             val renderersFactory = DefaultRenderersFactory(context)
@@ -253,8 +267,6 @@ class ExoPlayerSession(
                     DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 )
                 .setEnableDecoderFallback(true)
-            val meter = DefaultBandwidthMeter.Builder(context.applicationContext).build()
-            bandwidthMeter = meter
             val player = ExoPlayer.Builder(context, renderersFactory)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(loadControl)

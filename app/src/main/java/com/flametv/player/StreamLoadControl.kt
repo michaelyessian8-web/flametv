@@ -19,16 +19,19 @@ object StreamLoadControl {
     const val MIN_BUFFER_MS = 25_000
     const val MAX_BUFFER_MS = 60_000
     const val BUFFER_FOR_PLAYBACK_MS = 30_000
-    const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 8_000
+    const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 30_000
     const val TARGET_BUFFER_BYTES = 48 * 1024 * 1024
 
-    fun create(): androidx.media3.exoplayer.LoadControl {
+    fun create(
+        preBufferMs: Int = BUFFER_FOR_PLAYBACK_MS,
+        rebufferMs: Int = BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+    ): androidx.media3.exoplayer.LoadControl {
         val base = DefaultLoadControl.Builder()
         .setBufferDurationsMs(
             MIN_BUFFER_MS,
             MAX_BUFFER_MS,
-            BUFFER_FOR_PLAYBACK_MS,
-            BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+            preBufferMs,
+            rebufferMs
         )
         .setTargetBufferBytes(TARGET_BUFFER_BYTES)
         .setPrioritizeTimeOverSizeThresholds(false)
