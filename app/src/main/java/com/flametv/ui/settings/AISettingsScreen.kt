@@ -3,6 +3,7 @@ package com.flametv.ui.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import android.os.Build
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -166,12 +167,20 @@ fun AISettingsScreen(
             )
 
             // Details list
+            val appVersion = runCatching {
+                val pm = LocalContext.current.packageManager
+                val info = pm.getPackageInfo(LocalContext.current.packageName, 0)
+                val vc = if (Build.VERSION.SDK_INT >= 28)
+                    info.longVersionCode.toString() else info.versionCode.toString()
+                "${info.versionName} (build $vc)"
+            }.getOrElse { "" }
+
             LazyColumn(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 4.dp)
             ) {
                 items(
-                    items = detailRows(aiStatus),
+                    items = detailRows(aiStatus, appVersion),
                     key = { it.first }
                 ) { (label, value, ok) ->
                     DetailRow(
@@ -199,7 +208,8 @@ fun AISettingsScreen(
     }
 }
 
-private fun detailRows(ai: AIStatus): List<Triple<String, String, Boolean>> = listOf(
+private fun detailRows(ai: AIStatus, appVersion: String): List<Triple<String, String, Boolean>> = listOf(
+    Triple("Release", appVersion.ifBlank { "unknown" }, true),
     Triple("Provider", ai.provider, true),
     Triple("Model", ai.model, true),
     Triple("API URL", ai.apiUrl.take(60), true),
