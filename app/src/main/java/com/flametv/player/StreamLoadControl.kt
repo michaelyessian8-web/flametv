@@ -22,7 +22,8 @@ object StreamLoadControl {
     const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 8_000
     const val TARGET_BUFFER_BYTES = 48 * 1024 * 1024
 
-    fun create(): DefaultLoadControl = DefaultLoadControl.Builder()
+    fun create(): androidx.media3.exoplayer.LoadControl {
+        val base = DefaultLoadControl.Builder()
         .setBufferDurationsMs(
             MIN_BUFFER_MS,
             MAX_BUFFER_MS,
@@ -32,6 +33,18 @@ object StreamLoadControl {
         .setTargetBufferBytes(TARGET_BUFFER_BYTES)
         .setPrioritizeTimeOverSizeThresholds(false)
         .setBackBuffer(10_000, true)
-        .setContinueLoadingOnPause(true)
         .build()
+        return BufferingLoadControl(base)
+    }
+}
+
+/** Wraps [DefaultLoadControl] so buffering continues on pause until the
+ *  max buffer is reached (stale chunks evicted by the LRU cache evictor). */
+class BufferingLoadControl(private val delegate: DefaultLoadControl) : androidx.media3.exoplayer.LoadControl by delegate {
+    override fun shouldContinueLoading(parameters: androidx.media3.exoplayer.LoadControlParameters): Boolean {
+        if (delegate.shouldContinueLoading(parameters)) return true
+        // Keep pulling data while paused so the full cushion fills; LRU evicts
+        // stale chunks once the 350 MB cache cap is reached.
+        return parameters.bufferedDurationMs < StreamLoadControl.MAX_BUFFER_MS
+    }
 }
