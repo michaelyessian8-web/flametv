@@ -539,21 +539,30 @@ object StreamClient {
     }
 
     /** GET /api/ai/status - returns AI provider health (never the API key).
-     *  Tries the configured host then the known LAN host so a stale
-     *  serverUrl doesn't mask an AI-enabled host. 20s timeout. */
+     *  Bypasses the 30s base cache so a stale serverUrl can't cause a 404.
+     *  Tries the known-good LAN host first, then the configured/remote hosts.
+     */
     fun aiStatus(settings: ServerSettings): JSONObject {
-        val bases = buildList {
-            add("http://192.168.50.1:8000")  // known-good LAN host first
-            add(settings.serverUrl)
-        }.filter { it.isNotBlank() }.distinct()
+        val hosts = buildList {
+            add("192.168.50.1:8000")
+            add(settings.serverUrl.trim().ifBlank { "" })
+            add(settings.remoteServerUrl.trim().ifBlank { "" })
+        }.map { it.trimEnd('/') }
+            .filter { it.isNotBlank() }
+            .distinct()
         var lastError: Exception? = null
-        for (b in bases) {
-            val s = settings.copy(serverUrl = b)
-            val url = base(s).newBuilder()
-                .addPathSegment("api").addPathSegment("ai").addPathSegment("status").build()
+        for (h in hosts) {
+            val candidate = if (h.startsWith("http://") || h.startsWith("https://")) h else "http://$h"
+            val url = candidate.toHttpUrlOrNull()
+                ?.newBuilder()
+                ?.addPathSegment("api")
+                ?.addPathSegment("ai")
+                ?.addPathSegment("status")
+                ?.build()
+                ?: continue
             try {
                 val raw = client.newBuilder().readTimeout(20, TimeUnit.SECONDS).build()
-                    .newCall(request(s, url).build()).execute().use { response ->
+                    .newCall(request(settings, url).build()).execute().use { response ->
                         val body = response.body?.string().orEmpty()
                         if (!response.isSuccessful) {
                             throw IllegalStateException("Server ${response.code}: " + body.take(180))
