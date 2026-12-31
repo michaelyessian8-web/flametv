@@ -94,8 +94,13 @@ class AdaptiveLoadControl(
     }
 
     // --- LoadControl delegation ---
+    // Note: DefaultLoadControl only overrides the PlayerId-taking overloads.
+    // The no-arg overloads are interface defaults that throw if not provided,
+    // so the no-arg versions here forward to the PlayerId overload with UNSET.
 
-    override fun onPrepared() = delegate.onPrepared()
+    private val unsetPlayerId = androidx.media3.exoplayer.analytics.PlayerId.UNSET
+
+    override fun onPrepared() = delegate.onPrepared(unsetPlayerId)
 
     override fun onTracksSelected(
         parameters: LoadControl.Parameters,
@@ -103,19 +108,19 @@ class AdaptiveLoadControl(
         trackSelections: Array<ExoTrackSelection>
     ) = delegate.onTracksSelected(parameters, trackGroups, trackSelections)
 
-    override fun onStopped() = delegate.onStopped()
+    override fun onStopped() = delegate.onStopped(unsetPlayerId)
 
-    override fun onReleased() = delegate.onReleased()
+    override fun onReleased() = delegate.onReleased(unsetPlayerId)
 
     override fun getAllocator(): Allocator = delegate.getAllocator()
 
     override fun getBackBufferDurationUs(playerId: androidx.media3.exoplayer.analytics.PlayerId): Long = delegate.getBackBufferDurationUs(playerId)
 
-    override fun getBackBufferDurationUs(): Long = delegate.getBackBufferDurationUs()
+    override fun getBackBufferDurationUs(): Long = delegate.getBackBufferDurationUs(unsetPlayerId)
 
     override fun retainBackBufferFromKeyframe(playerId: androidx.media3.exoplayer.analytics.PlayerId): Boolean = delegate.retainBackBufferFromKeyframe(playerId)
 
-    override fun retainBackBufferFromKeyframe(): Boolean = delegate.retainBackBufferFromKeyframe()
+    override fun retainBackBufferFromKeyframe(): Boolean = delegate.retainBackBufferFromKeyframe(unsetPlayerId)
 
     override fun shouldContinueLoading(
         parameters: LoadControl.Parameters
