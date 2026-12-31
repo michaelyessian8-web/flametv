@@ -2103,6 +2103,12 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 # TorBox: upgrade magnet links to fresh direct download links
                 # (file_id-selected, user_ip-pinned CDN) at play time.
                 try:
+                    if _streams is not None:
+                        _arch_candidates[:] = [
+                            _c for _c in _arch_candidates
+                            if _streams._is_compatible_source(
+                                _c.get("title", ""), _c.get("url", ""))
+                        ]
                     _torbox_upgrade_candidates(_arch_candidates, _client_ip)
                 except Exception:  # noqa: BLE001
                     pass
@@ -2159,6 +2165,12 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                         _addon_streams = _stremio_addons.fetch_streams_cached(req)
                         # TorBox: upgrade magnet links to fresh direct links.
                         try:
+                            if _streams is not None:
+                                _addon_streams[:] = [
+                                    _c for _c in _addon_streams
+                                    if _streams._is_compatible_source(
+                                        _c.get("title", ""), _c.get("url", ""))
+                                ]
                             _torbox_upgrade_candidates(_addon_streams, _client_ip)
                         except Exception:  # noqa: BLE001
                             pass
@@ -2194,6 +2206,12 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                     _yts_fallback = []
                             # TorBox: upgrade YTS magnets to fresh direct links.
                             try:
+                                if _streams is not None:
+                                    _yts_fallback[:] = [
+                                        _c for _c in _yts_fallback
+                                        if _streams._is_compatible_source(
+                                            _c.get("title", ""), _c.get("url", ""))
+                                    ]
                                 _torbox_upgrade_candidates(_yts_fallback, _client_ip)
                             except Exception:  # noqa: BLE001
                                 pass

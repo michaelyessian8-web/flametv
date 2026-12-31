@@ -385,6 +385,34 @@ def _release_meta(title):
     return resolution, codec, release, language, audio
 
 
+
+_NON_PLAYABLE_EXTS = (".zip", ".rar", ".7z", ".iso", ".exe", ".txt", ".nfo",
+                      ".srt", ".sub", ".ass", ".vob", ".ifo")
+_CAM_TOKENS = {"cam", "camrip", "hdcam", "tsrip", "hdts"}
+
+
+def _is_compatible_source(title, link):
+    """Strict source filter: keep only directly-playable video sources.
+
+    Drops CAM rips, non-video containers (archives/subtitles) and obvious
+    non-media links so the client never has to switch/search for a compatible
+    copy at playback time.
+    """
+    hay = (str(title or "") + " " + str(link or "")).lower()
+    if any(ext in hay for ext in _NON_PLAYABLE_EXTS):
+        return False
+    try:
+        toks = set(dr.normalize(str(title or "")).split())
+    except Exception:  # noqa: BLE001
+        toks = set(hay.split())
+    if toks & _CAM_TOKENS:
+        return False
+    # A bare trailing "CAM" slips through normalize in some feeds.
+    if "cam" in toks:
+        return False
+    return True
+
+
 def playback_compat_bonus(*values):
     """Small tie-break bonus for MP4/AAC-named releases.
 
@@ -502,6 +530,8 @@ def search_candidates(request):
                 link = _s.get("magnet") or _s.get("httpUrl")
                 if not link:
                     continue
+                if not _is_compatible_source(_s.get("title", ""), link):
+                    continue
                 c = _candidate(
                     _s["title"], link, _s.get("addon", "addon"),
                     _s.get("score", 90),
@@ -528,6 +558,8 @@ def search_candidates(request):
             for _s in _raw:
                 link = _s.get("magnet") or _s.get("httpUrl")
                 if not link:
+                    continue
+                if not _is_compatible_source(_s.get("title", ""), link):
                     continue
                 c = _candidate(
                     _s["title"], link, _s.get("addon", "addon"),
@@ -563,6 +595,8 @@ def search_candidates(request):
         except Exception:  # noqa: BLE001
             _arch = []
         for _c in _arch:
+            if not _is_compatible_source(_c.get("title") or title, _c.get("torrent_url") or ""):
+                continue
             base["candidates"].append(_candidate(
                 _c.get("title") or title,
                 _c.get("torrent_url") or "",
@@ -583,6 +617,8 @@ def search_candidates(request):
             for _c in _yts:
                 link = _c.get("magnet") or ""
                 if not link:
+                    continue
+                if not _is_compatible_source(_c.get("title") or title, link):
                     continue
                 base["candidates"].append(_candidate(
                     _c.get("title") or title,
@@ -605,6 +641,8 @@ def search_candidates(request):
                 link = _c.get("magnet") or ""
                 if not link:
                     continue
+                if not _is_compatible_source(_c.get("title") or title, link):
+                    continue
                 base["candidates"].append(_candidate(
                     _c.get("title") or title,
                     link,
@@ -624,10 +662,10 @@ def search_candidates(request):
                 continue
             if getattr(dr, "_is_multi_season_pack", lambda t: False)(entry.get("title", "")):
                 continue
-            # score_entry rejects camrip/hdcam-style tokens but a bare
-            # trailing "CAM" slips through; never offer CAM sources.
             rel_tokens = set(dr.normalize(entry.get("title", "")).split()) - set(wanted_norm.split())
             if "cam" in rel_tokens:
+                continue
+            if not _is_compatible_source(entry.get("title", ""), link):
                 continue
             scored.append((value, 1 if entry.get("magnets") else 0, label, entry, link))
         # Whole-title TV requests: only the latest season of this show.

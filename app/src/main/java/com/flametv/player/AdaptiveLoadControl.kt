@@ -35,9 +35,9 @@ class AdaptiveLoadControl(
     @Volatile
     private var maxBufferMs: Int = 120_000
     @Volatile
-    private var bufferForPlaybackMs: Int = 2_000
+    private var bufferForPlaybackMs: Int = 60_000
     @Volatile
-    private var bufferForPlaybackAfterRebufferMs: Int = 4_000
+    private var bufferForPlaybackAfterRebufferMs: Int = 60_000
     @Volatile
     private var targetBufferBytes: Int = 150 * 1024 * 1024
 
@@ -87,8 +87,8 @@ class AdaptiveLoadControl(
 
         minBufferMs = newMin
         maxBufferMs = newMax
-        bufferForPlaybackMs = 2_000
-        bufferForPlaybackAfterRebufferMs = 4_000
+        bufferForPlaybackMs = newMin
+        bufferForPlaybackAfterRebufferMs = newMin
         targetBufferBytes = newTargetBytes
         delegate = buildDelegate()
     }
