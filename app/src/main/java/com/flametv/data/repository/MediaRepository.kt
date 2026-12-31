@@ -81,6 +81,24 @@ class MediaRepository(private val dao: MediaItemDao) {
         onProgress("Found ${discovered.size} video file(s). Indexing…")
 
         val now = System.currentTimeMillis()
+        val currentHost = parsedUrl.host
+
+        // Rewrite stale URLs from old server IPs to the current server's host,
+        // preserving progress/TMDB metadata. Matches by fileName so a file that
+        // moved from http://192.168.12.209:8000/file.mkv to
+        // http://192.168.50.1:8000/file.mkv keeps its row instead of orphaning
+        // the old entry and creating a duplicate.
+        val existingByFileName = dao.getAll().associateBy { it.fileName }
+        for (file in discovered) {
+            val existing = existingByFileName[file.fileName]
+            if (existing != null && existing.url != file.url) {
+                val existingHost = runCatching { java.net.URI(existing.url).host }.getOrNull()
+                if (existingHost != null && existingHost != currentHost) {
+                    dao.update(existing.copy(url = file.url))
+                }
+            }
+        }
+
         val completeItems = discovered.map { file ->
             val parsed = TorrentFilenameParser.parse(file.fileName)
             val existing = dao.getByUrl(file.url)

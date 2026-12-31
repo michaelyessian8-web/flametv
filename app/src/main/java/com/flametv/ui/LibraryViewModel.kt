@@ -2060,7 +2060,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     add(lastSuccessfulBase)
                     add(settings.serverUrl)
                     add(FlameServer.DEBIAN_HOTSPOT_BASE)
-                    add(FlameServer.LIBRARY_BASE)
+                    add(FlameServer.libraryBase(appContext))
                 }.filter { it.isNotBlank() }.distinct()
                 var resolvedResult: StreamClient.ResolvedStream? = null
                 var lastError: Exception? = null
@@ -2460,7 +2460,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 val needsDiscovery = saved.serverUrl.isBlank() || saved.username.isBlank()
                 val libraryBases = listOf(
                     FlameServer.DEBIAN_HOTSPOT_BASE,
-                    FlameServer.LIBRARY_BASE,
+                    FlameServer.libraryBase(appContext),
                 )
                 // Point straight at this Debian library machine: a saved URL
                 // on another host (stale IP or the phone's direct/LAN link)
@@ -2536,7 +2536,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 val savedHost = runCatching { java.net.URI(saved.serverUrl).host }.getOrNull()
                 val probes = buildList {
                     add(FlameServer.DEBIAN_HOTSPOT_BASE) // Debian hotspot (ap0)
-                    add(FlameServer.LIBRARY_BASE) // Debian LAN library host (full folder)
+                    add(FlameServer.libraryBase(appContext)) // Debian LAN library host (full folder)
                     add(FlameServer.DIRECT_BASE)
                     add(FlameServer.LAN_BASE)
                     add(FlameServer.LOOPBACK_BASE) // loopback probe: server may only bind 127.0.0.1:8000
@@ -2646,7 +2646,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     if (savedUrl.isNotBlank()) add(savedUrl)
                     // Prewired bases: updates work over LAN or direct link
                     // even with a blank/stale saved URL - no DNS needed.
-                    addAll(FlameServer.PREWIRED_BASES)
+                    addAll(FlameServer.prewiredBases(appContext))
                 }.distinct()
                 var info = UpdateChecker.fetchLanRelease(lanBases)
                 if (info == null || !UpdateChecker.isNewer(info.tagName, current)) {
@@ -2699,7 +2699,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     if (savedUrl.isNotBlank()) add(savedUrl)
                     // Prewired bases: updates work over LAN or direct link
                     // even with a blank/stale saved URL - no DNS needed.
-                    addAll(FlameServer.PREWIRED_BASES)
+                    addAll(FlameServer.prewiredBases(appContext))
                 }.distinct()
                 val apk = UpdateChecker.downloadApk(app, release, lanBases) { p ->
                     _updateProgress.value = p
@@ -2760,7 +2760,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 .getOrDefault("")
             val lanBases = buildList {
                 if (savedUrl.isNotBlank()) add(savedUrl)
-                addAll(FlameServer.PREWIRED_BASES)
+                addAll(FlameServer.prewiredBases(appContext))
             }.distinct()
             val info = UpdateChecker.fetchLanRelease(lanBases) ?: return@launch
             if (!UpdateChecker.isNewer(info.tagName, current)) return@launch
