@@ -3,27 +3,25 @@ package com.flametv.player
 import androidx.media3.common.C
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
-import androidx.media3.common.MediaPeriodId
-import androidx.media3.common.TrackGroupArray
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.TrackGroupArray
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.upstream.DefaultAllocator
-import java.util.concurrent.atomic.AtomicReference
+import androidx.media3.exoplayer.upstream.Allocator
 
 /**
  * A [LoadControl] that adapts its buffer targets at runtime based on the
  * video's measured bitrate and the available network bandwidth.
  *
- * Instead of a single fixed buffer (which either wastes memory on low-bitrate
- * streams or under-buffers high-bitrate ones), this control re-evaluates its
- * min/max buffer durations and target byte size whenever [update] is called.
- * The delegate [DefaultLoadControl] is rebuilt atomically so concurrent
- * [shouldContinueLoading] calls always see a consistent snapshot.
+ * Delegates to a mutable [DefaultLoadControl] that is rebuilt whenever
+ * [update] is called. All [LoadControl] methods are delegated to the current
+ * snapshot so concurrent calls always see a consistent state.
  *
- * Heuristic (no AI round-trip needed — deterministic and instant):
+ * Heuristic (deterministic, no AI round-trip):
  *   targetBufferSec = clamp(videoBitrate / networkBps * 2, 10, 120)
  *   targetBufferBytes = min(150 MB, videoBitrate * targetBufferSec / 8)
  *   minBufferMs = targetBufferSec * 1000
- *   maxBufferMs = min(120_000, targetBufferSec * 1000 * 2)
+ *   maxBufferMs = min(120_000, targetBufferSec * 2000)
  *   bufferForPlaybackMs = 2_000  (fast start)
  *   bufferForPlaybackAfterRebufferMs = 4_000 (fast resume)
  */
@@ -69,15 +67,12 @@ class AdaptiveLoadControl(
         val vb = if (videoBitrateBps > 0) videoBitrateBps else 0L
         val nb = if (networkBps > 0) networkBps else 0L
 
-        // Compute target buffer seconds based on bitrate/bandwidth ratio
         val targetSec = if (vb > 0 && nb > 0) {
             val ratio = (vb.toDouble() / nb.toDouble()).coerceIn(0.1, 10.0)
             (ratio * 30.0).coerceIn(10.0, 120.0).toInt()
         } else if (vb > 0) {
-            // Known bitrate, unknown network: buffer 30s
             30
         } else {
-            // Unknown everything: keep 60s default
             60
         }
 
@@ -102,8 +97,8 @@ class AdaptiveLoadControl(
     override fun onPrepared() = delegate.onPrepared()
 
     override fun onTracksSelected(
-        periodId: MediaPeriodId,
-        trackGroups: androidx.media3.common.TrackGroupArray,
+        periodId: MediaSource.MediaPeriodId,
+        trackGroups: TrackGroupArray,
         trackSelections: Array<ExoTrackSelection>
     ) = delegate.onTracksSelected(periodId, trackGroups, trackSelections)
 
@@ -111,22 +106,19 @@ class AdaptiveLoadControl(
 
     override fun onReleased() = delegate.onReleased()
 
-    override fun getAllocator() = delegate.getAllocator()
+    override fun getAllocator(): Allocator = delegate.getAllocator()
 
-    override fun getBackBufferDurationUs(
-        playbackSpeed: Float,
-        rebuffering: Boolean
-    ) = delegate.getBackBufferDurationUs(playbackSpeed, rebuffering)
+    override fun getBackBufferDurationUs(): Long = delegate.getBackBufferDurationUs()
 
     override fun shouldContinueLoading(
         playbackPositionUs: Long,
         bufferedDurationUs: Long,
         playbackSpeed: Float
-    ) = delegate.shouldContinueLoading(playbackPositionUs, bufferedDurationUs, playbackSpeed)
+    ): Boolean = delegate.shouldContinueLoading(playbackPositionUs, bufferedDurationUs, playbackSpeed)
 
     override fun shouldStartPlayback(
         bufferedDurationUs: Long,
         playbackSpeed: Float,
         rebuffering: Boolean
-    ) = delegate.shouldStartPlayback(bufferedDurationUs, playbackSpeed, rebuffering)
+    ): Boolean = delegate.shouldStartPlayback(bufferedDurationUs, playbackSpeed, rebuffering)
 }
