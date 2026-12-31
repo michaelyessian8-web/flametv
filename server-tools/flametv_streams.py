@@ -812,7 +812,7 @@ def _ts_ensure_cache_settings(cfg):
     seeks), PreloadCache=15 (pre-buffers file headers/moov atom), and
     UseDisk=False by default (RAM-only zero-storage mode; set
     "torrserver_use_disk": true in ~/flametv-automation.json to cache on disk).
-    "torrserver_cache_bytes" overrides the 200 MiB default.
+    "torrserver_cache_bytes" overrides the 512 MiB default.
 
     TorrServer's set action replaces the WHOLE settings object (a partial
     "sets" map resets every omitted key to defaults), so always merge our
@@ -823,9 +823,9 @@ def _ts_ensure_cache_settings(cfg):
     """
     global _ts_cache_settings_applied
     try:
-        cache_bytes = int(cfg.get("torrserver_cache_bytes", 200 * 1024 * 1024))
+        cache_bytes = int(cfg.get("torrserver_cache_bytes", 512 * 1024 * 1024))
     except (TypeError, ValueError):
-        cache_bytes = 200 * 1024 * 1024
+        cache_bytes = 512 * 1024 * 1024
     want = {
         "CacheSize": max(0, cache_bytes),
         "ReaderReadAHead": 80,
