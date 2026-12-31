@@ -22,6 +22,7 @@ timeouts never raise - they return None so callers can fail fast.
 
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -30,7 +31,11 @@ import urllib.request
 from typing import Optional
 
 TORBOX_API = "https://api.torbox.app"
-REQUEST_TIMEOUT = 10  # seconds per request
+REQUEST_TIMEOUT = 10  # seconds
+# TorBox Standard guardrail: never offer files larger than 200 GiB.
+MAX_FILE_SIZE_BYTES = 200 * 1024 * 1024 * 1024
+# Cap requestdl calls per /api/resolve so one title cannot burn API quota.
+MAX_UPGRADES_PER_RESOLVE = 12
 
 # API key from environment (set via repo secret / env var on the host)
 TORBOX_API_KEY = (os.environ.get("TORBOX_API_KEY") or os.environ.get("TOR_BOX_KEY") or "").strip()
@@ -39,6 +44,10 @@ TORBOX_API_KEY = (os.environ.get("TORBOX_API_KEY") or os.environ.get("TOR_BOX_KE
 _cache: dict = {}
 _cache_lock = threading.Lock()
 CACHE_TTL_SECONDS = 300  # 5 minutes
+# Short-lived caches so one /api/resolve does not repeat mylist/files calls.
+_mylist_cache: dict = {"expires": 0.0, "map": {}}
+_files_cache: dict = {}
+_files_cache_lock = threading.Lock()
 
 
 def _api_request(method: str, path: str, data: Optional[dict] = None) -> Optional[dict]:
@@ -75,6 +84,58 @@ def _api_request(method: str, path: str, data: Optional[dict] = None) -> Optiona
         return None
 
 
+def extract_info_hash(magnet_or_hash: str) -> str:
+    """Return the lowercase 40-char info hash from a magnet or bare hash."""
+    text = str(magnet_or_hash or "").strip()
+    if text.lower().startswith("magnet:"):
+        import re
+        m = re.search(r"btih:([a-fA-F0-9]+)", text)
+        if m:
+            return m.group(1).lower()
+    return text.lower()
+
+
+def batch_check_cached(hashes: list) -> dict:
+    """Batch-verify cache status with one POST /torrents/checkcached per chunk.
+
+    Returns {info_hash_lower: {"cached": bool, ...}}. On API failure returns
+    {} so callers can fall back without falsely marking anything cached.
+    """
+    clean = []
+    for h in (hashes or []):
+        h = extract_info_hash(h)
+        if len(h) == 40 and all(c in "0123456789abcdef" for c in h):
+            if h not in clean:
+                clean.append(h)
+    if not TORBOX_API_KEY or not clean:
+        return {}
+    out = {}
+    now = time.time()
+    with _cache_lock:
+        for h in clean:
+            hit = _cache.get(h)
+            if hit and hit[0] > now and hit[1]:
+                out[h] = {"cached": True}
+    remaining = [h for h in clean if h not in out]
+    for i in range(0, len(remaining), 50):
+        chunk = remaining[i:i + 50]
+        result = _api_request("POST", "/v1/api/torrents/checkcached", {
+            "hashes": chunk,
+        })
+        if not result or not result.get("success"):
+            continue
+        data = result.get("data") or {}
+        if not isinstance(data, dict):
+            continue
+        for h in chunk:
+            entry = data.get(h) or data.get(h.upper()) or {}
+            cached = bool(entry.get("cached", False))
+            out[h] = dict(entry) if isinstance(entry, dict) else {"cached": cached}
+            with _cache_lock:
+                _cache[h] = (now + CACHE_TTL_SECONDS, cached, None)
+    return out
+
+
 def is_cached(magnet_or_hash: str) -> bool:
     """Check if a torrent is cached on TorBox.
 
@@ -83,13 +144,7 @@ def is_cached(magnet_or_hash: str) -> bool:
     if not TORBOX_API_KEY:
         return False
 
-    # Extract infoHash from magnet if needed
-    info_hash = magnet_or_hash
-    if magnet_or_hash.startswith("magnet:"):
-        import re
-        m = re.search(r"btih:([a-fA-F0-9]+)", magnet_or_hash)
-        if m:
-            info_hash = m.group(1).lower()
+    info_hash = extract_info_hash(magnet_or_hash)
 
     # Check cache
     now = time.time()
@@ -139,7 +194,11 @@ def get_cached_torrent_id(magnet_or_hash: str) -> Optional[int]:
     if cached and cached[0] > now and cached[2] is not None:
         return cached[2]
 
-    # Fetch torrent list and match by hash
+    now = time.time()
+    if _mylist_cache["expires"] > now:
+        return _mylist_cache["map"].get(info_hash.lower())
+
+    # Fetch torrent list once and match by hash across the batch.
     result = _api_request("GET", "/v1/api/torrents/mylist")
     if not result or not result.get("success"):
         return None
@@ -149,22 +208,25 @@ def get_cached_torrent_id(magnet_or_hash: str) -> Optional[int]:
         # Some responses wrap in a list under a key
         torrents = [torrents]
 
+    by_hash = {}
     for t in torrents:
         if not isinstance(t, dict):
             continue
-        t_hash = str(t.get("hash", "")).lower()
-        t_magnet = str(t.get("magnet", "")).lower()
         t_id = t.get("id")
-        if t_hash == info_hash.lower():
-            if t_id is not None:
-                return int(t_id)
+        if t_id is None:
+            continue
+        t_hash = str(t.get("hash", "")).lower()
+        if len(t_hash) == 40:
+            by_hash[t_hash] = int(t_id)
+        t_magnet = str(t.get("magnet", "")).lower()
         if t_magnet:
             mm = re.search(r"btih:([a-fA-F0-9]+)", t_magnet)
-            if mm and mm.group(1).lower() == info_hash.lower():
-                if t_id is not None:
-                    return int(t_id)
+            if mm:
+                by_hash[mm.group(1).lower()] = int(t_id)
 
-    return None
+    _mylist_cache["expires"] = now + 120
+    _mylist_cache["map"] = by_hash
+    return by_hash.get(info_hash.lower())
 
 
 VIDEO_EXTENSIONS = (
@@ -233,6 +295,11 @@ def _torrent_files(torrent_id: int) -> list:
     TorBox torrent detail can expose files under different keys depending on
     API version. Returns a list of dicts with at least id/name/size, or [].
     """
+    now = time.time()
+    with _files_cache_lock:
+        hit = _files_cache.get(torrent_id)
+    if hit and hit[0] > now:
+        return hit[1]
     for path in (
         f"/v1/api/torrents/{torrent_id}",
         f"/v1/api/torrents/{torrent_id}/files",
@@ -260,18 +327,55 @@ def _torrent_files(torrent_id: int) -> list:
                     "size": int(f.get("size") or f.get("bytes") or 0),
                 })
             if out:
+                with _files_cache_lock:
+                    _files_cache[torrent_id] = (now + 300, out)
                 return out
     return []
 
 
+def _video_file_score(name: str, size: int) -> int:
+    """Prefer hardware-decodable 10-35 Mbps encodes over raw remuxes.
+
+    With no duration metadata, a 10-35 Mbps 2h movie is ~9-31 GiB (an episode
+    ~3-12 GiB), so the size band is a practical proxy. HEVC/H.264/AV1 plus
+    AAC/AC3/EAC3 score highest; 200 GiB+ files are excluded by the caller.
+    """
+    low = str(name or "").lower()
+    gib = (int(size or 0) / float(1024 ** 3))
+    score = 0
+    if 1.5 <= gib <= 40.0:
+        score += 6
+    elif 40.0 < gib <= 80.0:
+        score += 1
+    if any(tok in low for tok in ("hevc", "x265", "h265", "h.265", "x264", "h264", "h.264", "av1")):
+        score += 4
+    if any(tok in low for tok in ("aac", "ac3", "eac3", "ddp", "dd5", "atmos")):
+        score += 2
+    if any(tok in low for tok in ("remux", "bd50", "bd25", "untouched", "dolby vision", "dv.", "truehd", "dts-hd")):
+        score -= 5
+    if gib > 80.0:
+        score -= 4
+    return score
+
+
 def _best_video_file_id(files: list) -> Optional[int]:
-    """Pick the largest file with a video extension (falls back to largest)."""
+    """Pick a playable video file under the 200 GiB Standard cap, preferring
+    hardware-decodable mid-bitrate encodes over raw remuxes."""
     if not files:
         return None
-    videos = [f for f in files if _is_video_name(f.get("name", ""))]
-    pool = videos or files
-    # Largest wins; tie-break by id.
-    return max(pool, key=lambda f: (f.get("size", 0), f.get("id", 0))).get("id")
+    allowed = [f for f in files if int(f.get("size", 0) or 0) <= MAX_FILE_SIZE_BYTES]
+    if not allowed:
+        return None
+    videos = [f for f in allowed if _is_video_name(f.get("name", ""))]
+    pool = videos or allowed
+    return max(
+        pool,
+        key=lambda f: (
+            _video_file_score(f.get("name", ""), int(f.get("size", 0) or 0)),
+            int(f.get("size", 0) or 0),
+            int(f.get("id", 0) or 0),
+        ),
+    ).get("id")
 
 
 def get_download_link_ex(magnet_or_hash: str, user_ip: Optional[str] = None) -> dict:
@@ -308,7 +412,14 @@ def get_download_link_ex(magnet_or_hash: str, user_ip: Optional[str] = None) -> 
                 "detail": "no torrent_id", "file_id": None}
 
     # Pick the video file id so multi-item releases stream the video, not a zip.
-    file_id = _best_video_file_id(_torrent_files(torrent_id))
+    files = _torrent_files(torrent_id)
+    file_id = _best_video_file_id(files)
+    chosen = next((f for f in files if f.get("id") == file_id), {}) if file_id is not None else {}
+    file_size = int(chosen.get("size", 0) or 0)
+    if file_size > MAX_FILE_SIZE_BYTES:
+        return {"ok": False, "url": None, "status": "oversized",
+                "detail": "file exceeds 200 GiB TorBox cap", "file_id": file_id,
+                "file_size": file_size}
 
     params = {
         "token": TORBOX_API_KEY,
@@ -344,7 +455,7 @@ def get_download_link_ex(magnet_or_hash: str, user_ip: Optional[str] = None) -> 
         url = data.get("download_link") or data.get("url")
         if url:
             return {"ok": True, "url": url, "status": "ok",
-                    "detail": "", "file_id": file_id}
+                    "detail": "", "file_id": file_id, "file_size": file_size}
         return {"ok": False, "url": None, "status": "error",
                 "detail": "no download_link in response", "file_id": file_id}
 
@@ -367,6 +478,10 @@ def clear_cache() -> None:
     """Clear the in-memory cache."""
     with _cache_lock:
         _cache.clear()
+    with _files_cache_lock:
+        _files_cache.clear()
+    _mylist_cache["expires"] = 0.0
+    _mylist_cache["map"] = {}
 
 
 # ---------------------------------------------------------------------------

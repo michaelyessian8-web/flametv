@@ -4,14 +4,14 @@ import android.app.Application
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
-import com.flametv.server.AppNet
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
+import com.flametv.player.StreamTransport
 
 /**
  * Strict zero-footprint configuration for the Onn box:
  * Coil memory cache is preferred and the DISK cache is hard-capped at 30 MB,
- * so posters/backdrops can never fill the device. Video is never cached at all.
+ * so posters/backdrops can never fill the device. Playback chunks use one
+ * separately bounded 350 MB SimpleCache in cacheDir (Android may reclaim it
+ * under storage pressure), released on app termination.
  */
 class FlameTVApplication : Application() {
     override fun onCreate() {
@@ -27,13 +27,10 @@ class FlameTVApplication : Application() {
                 }
             }
         }
-        val okHttp = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .proxySelector(AppNet.proxySelector)
-            .build()
+        // One pooled OkHttpClient for both posters and playback streams.
         val imageLoader = ImageLoader.Builder(this)
-            .okHttpClient(okHttp)
+            .okHttpClient(StreamTransport.httpClient)
+
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(0.25) // 25% of available app memory, memory-first
@@ -48,5 +45,11 @@ class FlameTVApplication : Application() {
             .respectCacheHeaders(false)
             .build()
         coil.Coil.setImageLoader(imageLoader)
+        StreamTransport.maybeClearOnLowStorage(this)
+    }
+
+    override fun onTerminate() {
+        super.onTerminate()
+        StreamTransport.releaseCache()
     }
 }

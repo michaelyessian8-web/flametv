@@ -111,41 +111,113 @@ except Exception as _tb_error:  # noqa: BLE001
         "[serve_library] TorBox debrid disabled: %s\n" % _tb_error
     )
 
-def _torbox_upgrade_candidates(candidates, client_ip):
-    """Replace cached TorBox magnets with a fresh direct link (play-time).
+_TORBOX_MAX_FILE_BYTES = 200 * 1024 * 1024 * 1024  # Standard guardrail: 200 GiB
 
-    Returns the same list (mutated). Handles TorBox requestdl outcomes per the
-    debrid docs:
-      - ok                 -> use the fresh download_link (with file_id + user_ip)
-      - not_cached (404)   -> leave the magnet, do NOT mark torbox (blacklist)
-      - link_offline (503) -> retry once after a short pause, else keep magnet
-      - bandwidth_limit(429)-> leave magnet (fresh link won't help; avoid burn)
+
+def _torbox_playback_score(candidate):
+    """Rank hardware-decodable HEVC/H.264/AV1 at 10-35 Mbps over raw remuxes.
+
+    Without duration metadata, a 1.5-40 GiB file is a good size proxy for
+    ~10-35 Mbps encodes (feature films ~9-31 GiB, episodes ~3-12 GiB).
+    """
+    hay = " ".join(str(candidate.get(k) or "") for k in (
+        "title", "quality", "provider", "url", "name"
+    )).lower()
+    size = int(candidate.get("size") or 0)
+    gib = size / float(1024 ** 3)
+    score = _stream_compat_bonus(candidate) * 2
+    if 1.5 <= gib <= 40.0:
+        score += 6
+    elif gib > 80.0:
+        score -= 6
+    if any(tok in hay for tok in ("hevc", "x265", "h265", "x264", "h264", "av1")):
+        score += 4
+    if any(tok in hay for tok in ("aac", "ac3", "eac3", "ddp", "dd5", "atmos")):
+        score += 2
+    if any(tok in hay for tok in ("remux", "bd50", "untouched", "truehd", "dts-hd")):
+        score -= 5
+    if candidate.get("torbox"):
+        score += 3
+    return score
+
+
+def _torbox_upgrade_candidates(candidates, client_ip):
+    """Replace batch-verified cached TorBox magnets with fresh direct links.
+
+    Guardrails for TorBox Standard:
+      - batch-verify hashes in ONE /torrents/checkcached call (no per-magnet spam)
+      - drop any file/entry over 200 GiB
+      - cap requestdl calls per /api/resolve so a resolve cannot stall or burn
+        API quota
+      - rank hardware-decodable mid-bitrate encodes ahead of raw remuxes
     """
     if _torbox_torrents is None or not _torbox_torrents.TORBOX_API_KEY:
         return candidates
-    for _c in candidates:
-        _url = _c.get("url", "")
-        if not _url.startswith("magnet:"):
-            continue
-        _res = _torbox_torrents.get_download_link_ex(_url, user_ip=client_ip)
-        if _res.get("ok"):
-            _c["url"] = _res["url"]
-            _c["torbox"] = True
-            _c["provider"] = _c.get("provider", "") + " (TorBox)"
-            continue
-        _status = _res.get("status")
-        if _status == "link_offline":
-            # Retry once shortly (CDN transient).
-            import time as _t
-            _t.sleep(2)
-            _res = _torbox_torrents.get_download_link_ex(_url, user_ip=client_ip)
-        if _res.get("ok"):
-            _c["url"] = _res["url"]
-            _c["torbox"] = True
-            _c["provider"] = _c.get("provider", "") + " (TorBox)"
-        else:
-            # not_cached / bandwidth_limit / error -> keep magnet, drop torbox
+
+    candidates[:] = [
+        _c for _c in candidates
+        if int(_c.get("size") or 0) <= _TORBOX_MAX_FILE_BYTES
+    ]
+
+    magnets = [
+        _c for _c in candidates
+        if str(_c.get("url", "")).startswith("magnet:")
+    ]
+    hashes = [_torbox_torrents.extract_info_hash(_c["url"]) for _c in magnets]
+    cached_map = _torbox_torrents.batch_check_cached(hashes) if hashes else {}
+    verified = bool(cached_map)
+
+    def _is_cached(_c):
+        return bool(cached_map.get(
+            _torbox_torrents.extract_info_hash(_c["url"]), {}
+        ).get("cached"))
+
+    ordered = sorted(
+        (_c for _c in magnets if _is_cached(_c)),
+        key=lambda _c: -_torbox_playback_score(_c),
+    )
+
+    def _apply_link(_c, _res):
+        if not _res.get("ok"):
             _c.pop("torbox", None)
+            return False
+        file_size = int(_res.get("file_size") or 0)
+        if file_size > _TORBOX_MAX_FILE_BYTES:
+            _c["size"] = file_size
+            _c.pop("torbox", None)
+            return False
+        _c["url"] = _res["url"]
+        _c["torbox"] = True
+        _c["provider"] = (_c.get("provider", "") + " (TorBox)").strip()
+        if file_size:
+            _c["size"] = file_size
+        return True
+
+    upgraded = 0
+    limit = getattr(_torbox_torrents, "MAX_UPGRADES_PER_RESOLVE", 12)
+    for _c in ordered:
+        if upgraded >= limit:
+            break
+        upgraded += 1
+        _res = _torbox_torrents.get_download_link_ex(_c["url"], user_ip=client_ip)
+        if _apply_link(_c, _res):
+            continue
+        if _res.get("status") == "link_offline":
+            time.sleep(2)
+            _apply_link(_c, _torbox_torrents.get_download_link_ex(
+                _c["url"], user_ip=client_ip
+            ))
+
+    # With a successful checkcached batch, keep only direct links and
+    # batch-verified cached magnets: TorBox Standard streams cached items,
+    # never waits on peers for an uncached torrent.
+    if verified:
+        candidates[:] = [
+            _c for _c in candidates
+            if not str(_c.get("url", "")).startswith("magnet:") or _is_cached(_c)
+        ]
+    for _c in candidates:
+        _c["torbox_score"] = _torbox_playback_score(_c)
     return candidates
 
 
@@ -2116,7 +2188,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 _arch_candidates.sort(key=lambda c: (
                     0 if c.get("torbox") else 1,
                     0 if not str(c.get("url", "")).startswith("magnet:") else 1,
-                    -_stream_compat_bonus(c),
+                    -c.get("torbox_score", _stream_compat_bonus(c)),
                 ))
 
                 # AI re-ranking: ask Kilo Gateway to order candidates by likely
@@ -2174,11 +2246,11 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                             _torbox_upgrade_candidates(_addon_streams, _client_ip)
                         except Exception:  # noqa: BLE001
                             pass
-                        # Sort cached/direct first
+                        # Sort cached/direct first, then hardware-decodable quality
                         _addon_streams.sort(key=lambda c: (
                             0 if c.get("torbox") else 1,
                             0 if not str(c.get("url", "")).startswith("magnet:") else 1,
-                            -_stream_compat_bonus(c),
+                            -c.get("torbox_score", _stream_compat_bonus(c)),
                         ))
                         if not _addon_streams:
                             # Fallback: try YTS (Yify) movie torrents by title
@@ -2233,6 +2305,11 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                         })
                                 except Exception:  # noqa: BLE001
                                     pass
+                            _yts_fallback.sort(key=lambda c: (
+                                0 if c.get("torbox") else 1,
+                                0 if not str(c.get("url", "")).startswith("magnet:") else 1,
+                                -c.get("torbox_score", _stream_compat_bonus(c)),
+                            ))
                             if _yts_fallback:
                                 self._send_json({
                                     "streamUrl": _yts_fallback[0]["url"],

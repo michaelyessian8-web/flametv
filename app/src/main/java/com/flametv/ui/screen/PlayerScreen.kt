@@ -86,6 +86,8 @@ import java.io.File
 import kotlin.math.roundToInt
 import com.flametv.player.ExoPlayerSession
 import com.flametv.player.PrebufferPhase
+import com.flametv.player.StreamLoadControl
+import com.flametv.player.StreamTransport
 import com.flametv.player.isEnglishTrack
 import com.flametv.ui.screen.VlcPlaybackSession
 
@@ -101,8 +103,10 @@ private const val CREDITS_WINDOW_MS = 120_000L
 
 /** Stall timeout before auto-fallback to the next source candidate. */
 private const val STALL_TIMEOUT_MS = 25_000L
-/** Longer timeout while the 60s read-ahead buffer is still filling. */
+/** Longer timeout while the initial pre-buffer is still filling. */
 private const val PREBUFFER_STALL_TIMEOUT_MS = 180_000L
+/** Polling interval for the optional playback diagnostics HUD. */
+private const val HUD_POLL_MS = 1_000L
 
 /** YouTube red accent for the player controls. */
 private val YouTubeRed = Color(0xFFFF0000)
@@ -329,8 +333,12 @@ fun PlayerScreen(
     var lastRetryAtMs by remember(item.id) { mutableLongStateOf(0L) }
     var playbackRetryNonce by remember(item.id) { mutableIntStateOf(0) }
     var isBuffering by remember(item.id) { mutableStateOf(true) }
+    var initialBuffering by remember(item.id) { mutableStateOf(true) }
     var bufferedAheadMs by remember(item.id) { mutableLongStateOf(0L) }
     var networkBps by remember(item.id) { mutableLongStateOf(0L) }
+    var showStatsHud by remember(item.id) { mutableStateOf(false) }
+    var statsSnapshot by remember(item.id) { mutableStateOf(PlaybackStatsSnapshot()) }
+    var hudKeyPressedAtMs by remember(item.id) { mutableLongStateOf(0L) }
     // Bottom control bar: hidden by default; shown on any interaction, auto-hides
     // after 3s without interaction.
     var controlsVisible by remember(item.id) { mutableStateOf(false) }
@@ -643,6 +651,11 @@ fun PlayerScreen(
     // Auto-select: try ExoPlayer first, fall back to VLC if Exo cannot prepare.
     LaunchedEffect(streamUrl, startFromBeginning, streamHeaders, streamMime, playbackRetryNonce) {
         playbackError = ""
+        initialBuffering = true
+        // Clear the stream cache if free storage is critically low (< 500 MB).
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            StreamTransport.maybeClearOnLowStorage(context)
+        }
         // Release any previous session first
         releaseSessions()
         val resumeMs = pendingSeekMs
@@ -728,6 +741,7 @@ fun PlayerScreen(
                 )
                 if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
                 s.play()
+                initialBuffering = false
                 vlcSession = s
                 ActivePlayerRegistry.claim(s, instanceToken)
                 return true
@@ -813,15 +827,14 @@ fun PlayerScreen(
                 streamUrl,
                 if (streamHeaders.isNotEmpty()) streamHeaders else null,
                 subtitles = subtitleTracks,
-                mimeType = streamMime,
-                prebufferSec = playerSettings.prebufferSec
+                mimeType = streamMime
             )
             if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
-            val prebuffered = s.prebufferThenPlay(
-                thresholdMs = playerSettings.prebufferSec * 1000L,
-                timeoutMs = 180_000L
-            )
+            // Single immutable 4s pre-buffer in StreamLoadControl; no runtime
+            // threshold overrides or playWhenReady toggles.
+            val prebuffered = s.prebufferThenPlay()
             if (prebuffered) {
+                initialBuffering = false
                 exoAttempt = s
             } else {
                 lastError = s.consumePrebufferError() ?: "Could not buffer initial video"
@@ -893,6 +906,7 @@ fun PlayerScreen(
                 )
                 if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
                 s.play()
+                initialBuffering = false
                 vlcAttempt = s
             } catch (e: Exception) {
                 android.util.Log.e("PlayerScreen", "LibVLC cannot play this video either", e)
@@ -932,8 +946,9 @@ fun PlayerScreen(
         val observer = object : LifecycleEventObserver {
             override fun onStateChanged(source: androidx.lifecycle.LifecycleOwner, event: Lifecycle.Event) {
                 if (event == Lifecycle.Event.ON_STOP) {
-                    exoSession?.pause()
-                    vlcSession?.pause()
+                    // Release decoders, buffers and LAN/CDN sockets immediately
+                    // when leaving the player instead of keeping them alive.
+                    releaseSessions()
                 }
             }
         }
@@ -950,7 +965,7 @@ fun PlayerScreen(
     }
     val avSyncStatus by viewModel.avSyncStatus.collectAsState()
 
-    // Track buffered-ahead seconds for the 60s read-ahead / pause-load status.
+    // Track buffered-ahead seconds for the read-ahead / pause-load status.
     LaunchedEffect(exoSession, vlcSession) {
         while (true) {
             kotlinx.coroutines.delay(500)
@@ -959,21 +974,48 @@ fun PlayerScreen(
         }
     }
 
-    // If a source keeps buffering after playback has started, move to the
-    // next untried candidate instead of waiting forever on a slow link.
-    // Initial buffering is allowed to fill the configured read-ahead target.
+    // Optional diagnostics HUD: polled once a second only while visible.
+    LaunchedEffect(showStatsHud, exoSession, vlcSession) {
+        while (showStatsHud) {
+            val exo = exoSession
+            val active: com.flametv.player.PlayerController? = exo ?: vlcSession
+            val dur = active?.getDuration() ?: 0L
+            val ahead = active?.bufferedAheadMs ?: 0L
+            val fmt = exo?.videoFormat
+            statsSnapshot = PlaybackStatsSnapshot(
+                bufferedAheadMs = ahead,
+                bufferedPercent = if (dur > 0L) {
+                    ((ahead.toFloat() / dur) * 100f).roundToInt().coerceIn(0, 100)
+                } else 0,
+                durationMs = dur,
+                networkBps = active?.networkBps ?: 0L,
+                videoBitrateBps = fmt?.bitrate?.toLong() ?: 0L,
+                resolution = if (fmt != null && fmt.width > 0 && fmt.height > 0) {
+                    "${fmt.width}×${fmt.height}"
+                } else "—",
+                codec = fmt?.codecs?.takeIf { it.isNotBlank() } ?: "—",
+                cacheBytes = StreamTransport.cacheSpaceBytes(),
+                droppedFrames = exo?.droppedVideoFrames ?: 0,
+                cdnHost = exo?.activeCdnHost ?: "—",
+                backend = active?.backendName ?: "—"
+            )
+            kotlinx.coroutines.delay(HUD_POLL_MS)
+        }
+    }
+
+    // If a source keeps re-buffering after playback has started, move to the
+    // next untried candidate instead of waiting forever on a slow link. The
+    // initial pre-buffer is governed solely by prebufferThenPlay's no-growth
+    // watchdog (no aggressive re-pause loops).
     var rebufferSince by remember { mutableStateOf(0L) }
     LaunchedEffect(isBuffering, exoSession, vlcSession, streamUrl) {
         rebufferSince = 0L
         while (true) {
             kotlinx.coroutines.delay(1_000)
             val active = activeSession
-            if (active != null && isBuffering && isPlaying()) {
+            if (active != null && isBuffering && isPlaying() && !initialBuffering) {
                 if (rebufferSince == 0L) rebufferSince = System.currentTimeMillis()
-                val initial = currentPosition() <= 0L ||
-                    bufferedAheadMs < (playerSettings.prebufferSec * 1000L)
-                val limitMs = if (initial) 30_000L else 8_000L
-                if (System.currentTimeMillis() - rebufferSince > limitMs &&
+                if (System.currentTimeMillis() - rebufferSince > 8_000L &&
                     viewModel.hasRemainingStreamFallbacks()
                 ) {
                     rebufferSince = 0L
@@ -994,11 +1036,10 @@ fun PlayerScreen(
             val active = activeSession
             // Source stalled at zero progress (dead torrent / unresponsive
             // URL): advance to the next untried candidate after the timeout.
-            // While the 60s read-ahead buffer is filling, use the longer
-            // timeout so a slow-but-progressing cloud stream is not dropped.
-            val prebufferTargetMs = playerSettings.prebufferSec * 1000L
+            // While the initial pre-buffer is filling, use the longer timeout
+            // so a slow-but-progressing cloud stream is not dropped.
             val waitingForPrebuffer = active != null &&
-                active.bufferedAheadMs < prebufferTargetMs && !isPlaying()
+                (active.prebufferPhase == PrebufferPhase.WAITING || initialBuffering) && !isPlaying()
             val stallLimit = if (waitingForPrebuffer) PREBUFFER_STALL_TIMEOUT_MS else STALL_TIMEOUT_MS
             if (active != null &&
                 viewModel.streamStatus.value == null &&
@@ -1227,6 +1268,21 @@ fun PlayerScreen(
                 )
             }
             .onKeyEvent { event ->
+                // Long-press INFO / MENU toggles the playback stats HUD.
+                if (event.key == Key.Info || event.key == Key.Menu) {
+                    if (event.type == KeyEventType.KeyDown) {
+                        if (hudKeyPressedAtMs == 0L) hudKeyPressedAtMs = System.currentTimeMillis()
+                    } else if (event.type == KeyEventType.KeyUp) {
+                        if (hudKeyPressedAtMs > 0L &&
+                            System.currentTimeMillis() - hudKeyPressedAtMs >= 600L
+                        ) {
+                            showStatsHud = !showStatsHud
+                            pokeControls()
+                        }
+                        hudKeyPressedAtMs = 0L
+                    }
+                    return@onKeyEvent true
+                }
                 val wasVisible = controlsVisible
                 if (event.type == KeyEventType.KeyDown && !wasVisible) pokeControls()
                 if (playbackError.isNotBlank()) {
@@ -1277,8 +1333,8 @@ fun PlayerScreen(
             factory = { ctx -> vlcTextureView }
         )
 
-        // Buffering indicator (small, centre).
-        if (isBuffering && playbackError.isBlank() && !isPlaying()) {
+        // Buffering indicator (small, centre) for subsequent re-buffers.
+        if (isBuffering && !initialBuffering && playbackError.isBlank() && !isPlaying()) {
             CircularProgressIndicator(
                 modifier = Modifier.align(Alignment.Center).size(40.dp),
                 color = playerAccentColor,
@@ -1324,6 +1380,37 @@ fun PlayerScreen(
                         .padding(top = 44.dp, end = 16.dp)
                         .widthIn(max = 260.dp)
                 )
+            }
+        }
+
+        // Clean initial pre-buffer overlay: visible only during the first
+        // STATE_BUFFERING phase, then removed once the 4s pre-buffer completes
+        // so playback runs uninterrupted without further full-screen overlays.
+        if (initialBuffering && isBuffering && playbackError.isBlank() && !isPlaying()) {
+            Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(52.dp),
+                        color = playerAccentColor,
+                        strokeWidth = 4.dp
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        "Preparing playback…",
+                        color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold
+                    )
+                    val loadedSec = bufferedAheadMs / 1_000L
+                    val rateTxt = if (networkBps > 0) {
+                        " · ${String.format(Locale.US, "%.1f Mbps", networkBps / 1_000_000.0)}"
+                    } else ""
+                    Text(
+                        "$loadedSec s buffered$rateTxt",
+                        color = Color(0xFFCCCCCC), fontSize = 13.sp
+                    )
+                }
             }
         }
 
@@ -1469,6 +1556,16 @@ fun PlayerScreen(
                         modifier = Modifier.tvActivate { showOptions = true; pokeControls() }
                             .padding(start = 8.dp)
                     ) { Text("⚙ Options", fontSize = 13.sp) }
+                    Button(
+                        onClick = { showStatsHud = !showStatsHud; pokeControls() },
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF2A2A2A),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.tvActivate { showStatsHud = !showStatsHud; pokeControls() }
+                            .padding(start = 8.dp)
+                    ) { Text(if (showStatsHud) "📊 Stats On" else "📊 Stats", fontSize = 13.sp) }
                 }
             }
         }
@@ -1641,8 +1738,8 @@ fun PlayerScreen(
         if (playbackError.isBlank() && !isPlaying() &&
             (isBuffering || bufferedAheadMs > 0L)
         ) {
-            val targetSec = playerSettings.prebufferSec
-            val loadedSec = bufferedAheadMs / 1000L
+            val targetSec = StreamLoadControl.MAX_BUFFER_MS / 1_000L
+            val loadedSec = bufferedAheadMs / 1_000L
             val rate = if (networkBps > 0) {
                 val mbps = networkBps / 1_000_000.0
                 String.format(java.util.Locale.US, "%.1f Mbps", mbps)
@@ -1651,16 +1748,31 @@ fun PlayerScreen(
             val prebuffering = (exoSession?.prebufferPhase == PrebufferPhase.WAITING) ||
                 (activeSession?.prebufferPhase == PrebufferPhase.WAITING)
             val status = if (prebuffering) {
-                "Pre-buffering… (${minOf(loadedSec, targetSec.toLong())}/${targetSec}s cached$rateTxt)"
+                "Pre-buffering… (${minOf(loadedSec, targetSec)}/${targetSec}s cached$rateTxt)"
             } else if (isBuffering) {
-                "Buffering ahead… (${minOf(loadedSec, targetSec.toLong())}/${targetSec}s cached$rateTxt)"
+                "Buffering ahead… (${minOf(loadedSec, targetSec)}/${targetSec}s cached$rateTxt)"
             } else {
-                "Paused · loading full video… (${loadedSec}s buffered$rateTxt)"
+                "Paused · ${loadedSec}s buffered$rateTxt"
             }
             PlaybackStatusBanner(
                 text = status,
                 modifier = Modifier.align(Alignment.TopCenter)
                     .padding(top = 72.dp).padding(horizontal = 20.dp)
+            )
+        }
+
+        // Focus-neutral diagnostic HUD (only composed while toggled on).
+        if (showStatsHud) {
+            PlaybackStatsHud(
+                snapshot = statsSnapshot,
+                onClearCache = {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        StreamTransport.clearCache(context)
+                    }
+                    statsSnapshot = statsSnapshot.copy(cacheBytes = 0L)
+                    hint = "Stream cache cleared"
+                },
+                modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
             )
         }
 
@@ -1743,5 +1855,74 @@ fun PlayerScreen(
             )
         }
 
+    }
+}
+
+/** One-second sample of playback/transport health for the diagnostics HUD. */
+private data class PlaybackStatsSnapshot(
+    val bufferedAheadMs: Long = 0L,
+    val bufferedPercent: Int = 0,
+    val durationMs: Long = 0L,
+    val networkBps: Long = 0L,
+    val videoBitrateBps: Long = 0L,
+    val resolution: String = "—",
+    val codec: String = "—",
+    val cacheBytes: Long = 0L,
+    val droppedFrames: Int = 0,
+    val cdnHost: String = "—",
+    val backend: String = "—"
+)
+
+private fun formatMbps(bps: Long): String =
+    if (bps > 0L) String.format(Locale.US, "%.1f Mbps", bps / 1_000_000.0) else "—"
+
+/**
+ * Toggleable playback diagnostics overlay for TV debugging. Focus-neutral
+ * (no focusable/composable targets except the optional clear-cache button)
+ * and composed only while visible, so it cannot steal D-pad focus from the
+ * player during normal playback.
+ */
+@Composable
+private fun PlaybackStatsHud(
+    snapshot: PlaybackStatsSnapshot,
+    onClearCache: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cacheMb = snapshot.cacheBytes / (1024L * 1024L)
+    val maxCacheMb = StreamTransport.CACHE_MAX_BYTES / (1024L * 1024L)
+    Column(
+        modifier = modifier
+            .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            "Stats · ${snapshot.backend} · ${snapshot.cdnHost}",
+            color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold
+        )
+        Text(
+            "Buffer: ${snapshot.bufferedAheadMs / 1_000}s ahead (${snapshot.bufferedPercent}% of ${timeText(snapshot.durationMs)})",
+            color = Color(0xFFE0E0E0), fontSize = 12.sp
+        )
+        Text(
+            "Net ${formatMbps(snapshot.networkBps)} · Video ${formatMbps(snapshot.videoBitrateBps)}",
+            color = Color(0xFFE0E0E0), fontSize = 12.sp
+        )
+        Text(
+            "${snapshot.resolution} ${snapshot.codec} · Dropped ${snapshot.droppedFrames}",
+            color = Color(0xFFE0E0E0), fontSize = 12.sp
+        )
+        Text(
+            "Cache: $cacheMb / $maxCacheMb MB",
+            color = Color(0xFFE0E0E0), fontSize = 12.sp
+        )
+        Button(
+            onClick = onClearCache,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFF333333), contentColor = Color.White
+            ),
+            modifier = Modifier.tvActivate { onClearCache() }
+        ) { Text("Clear cache", fontSize = 11.sp) }
     }
 }

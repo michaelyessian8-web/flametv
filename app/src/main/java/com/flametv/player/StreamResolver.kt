@@ -37,18 +37,39 @@ object StreamResolver {
         episode: Int? = null,
         onStatus: (StreamStatus) -> Unit = {}
     ): Resolved = withContext(Dispatchers.IO) {
+        val mediaKey = StreamTransport.SessionUrlCache.mediaKey(
+            title, tmdbId, mediaType, season, episode
+        )
+        // Reuse a fresh TorBox requestdl link for the same torrent/file within
+        // this session (2.5 h TTL) instead of resolving the same CDN link again.
+        fun rememberOrReuse(url: String): String {
+            val fileKey = StreamTransport.SessionUrlCache.fileKey(url) ?: return url
+            StreamTransport.SessionUrlCache.find(mediaKey, fileKey)?.let { return it.url }
+            StreamTransport.SessionUrlCache.put(
+                StreamTransport.SessionUrlCache.Entry(
+                    mediaKey = mediaKey,
+                    fileKey = fileKey,
+                    url = url,
+                    provider = candidate.label,
+                    quality = candidate.quality.orEmpty()
+                )
+            )
+            return url
+        }
+
         when (candidate.kind) {
             StreamCandidate.Kind.LIBRARY,
             StreamCandidate.Kind.HOST_PLAY -> {
                 val url = candidate.url?.takeIf { it.isNotBlank() }
                     ?: throw IllegalStateException("This source has no playable URL")
+                val resolvedUrl = rememberOrReuse(url)
                 Resolved(
                     candidate = candidate,
-                    url = url,
+                    url = resolvedUrl,
                     headers = candidate.headers,
                     mime = candidate.mime,
                     sessionId = "",
-                    fileName = url.substringAfterLast('/').substringBefore('?')
+                    fileName = resolvedUrl.substringAfterLast('/').substringBefore('?')
                 )
             }
             StreamCandidate.Kind.LOCAL_TORRSERVER -> {
@@ -86,7 +107,7 @@ object StreamResolver {
                 }
                 Resolved(
                     candidate = candidate,
-                    url = url,
+                    url = rememberOrReuse(url),
                     headers = candidate.headers,
                     mime = candidate.mime,
                     sessionId = status.id,

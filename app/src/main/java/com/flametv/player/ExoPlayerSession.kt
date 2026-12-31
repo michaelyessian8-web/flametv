@@ -7,6 +7,7 @@ import android.view.TextureView
 import android.view.View
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
@@ -15,14 +16,10 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
-import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
-import com.flametv.player.AdaptiveLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import java.util.Locale
 import kotlinx.coroutines.delay
 
@@ -60,11 +57,28 @@ class ExoPlayerSession(
 
 
     private var exoPlayer: ExoPlayer? = null
-    private var adaptiveLoadControl: AdaptiveLoadControl? = null
+    private var bandwidthMeter: DefaultBandwidthMeter? = null
     @Volatile
-    private var measuredNetworkBps: Long = 0L
-    @Volatile
-    private var measuredVideoBitrate: Long = 0L
+    private var selectedVideoFormat: Format? = null
+
+    /** Measured network throughput in bits/sec (0 = unknown/not measured). */
+    override val networkBps: Long get() = bandwidthMeter?.bitrateEstimate ?: 0L
+
+    /** Active video format for the diagnostic HUD (bitrate/resolution/codec). */
+    val videoFormat: Format? get() = selectedVideoFormat
+
+    /** Dropped video frames from Media3's decoder counters. */
+    val droppedVideoFrames: Int
+        get() = exoPlayer?.videoDecoderCounters?.let { counters ->
+            counters.ensureUpdated()
+            counters.droppedBufferCount
+        } ?: 0
+
+    /** CDN hostname of the active resolved stream (for the diagnostic HUD). */
+    val activeCdnHost: String
+        get() = runCatching {
+            Uri.parse(currentMediaUrl).host?.takeIf { it.isNotBlank() } ?: "—"
+        }.getOrDefault("—")
 
     override val bufferedAheadMs: Long
         get() = exoPlayer?.let { (it.bufferedPosition - it.currentPosition).coerceAtLeast(0L) } ?: 0L
@@ -80,9 +94,6 @@ class ExoPlayerSession(
 
     @Volatile
     private var currentMediaUrl: String = ""
-
-    override val networkBps: Long
-        get() = measuredNetworkBps
 
     /** Called when position changes (currentMs, durationMs). */
     var onPositionChanged: ((currentMs: Long, durationMs: Long) -> Unit)? = null
@@ -176,21 +187,17 @@ class ExoPlayerSession(
         override fun onTracksChanged(tracks: Tracks) {
             if (!audioSelectionInProgress) selectPlayableAudioTrack(tracks)
             enumerateTracks()
-            // Adaptive buffer: extract video bitrate from the selected track
-            // and update the load control targets.
-            var videoBitrate = 0L
+            // Track the selected video format for the diagnostic HUD.
+            selectedVideoFormat = null
             for (group in tracks.groups) {
                 if (group.type != C.TRACK_TYPE_VIDEO) continue
                 for (i in 0 until group.length) {
                     if (group.isTrackSelected(i)) {
-                        val fmt = group.getTrackFormat(i)
-                        if (fmt.bitrate > 0) videoBitrate = fmt.bitrate.toLong()
+                        selectedVideoFormat = group.getTrackFormat(i)
+                        break
                     }
                 }
-            }
-            if (videoBitrate > 0) {
-                measuredVideoBitrate = videoBitrate
-                adaptiveLoadControl?.update(measuredVideoBitrate, measuredNetworkBps)
+                if (selectedVideoFormat != null) break
             }
         }
 
@@ -222,8 +229,7 @@ class ExoPlayerSession(
         mediaUrl: String,
         headers: Map<String, String>? = null,
         subtitles: List<Map<String, String>>? = null,
-        mimeType: String? = null,
-        prebufferSec: Int = 60
+        mimeType: String? = null
     ) {
         currentMediaUrl = mediaUrl
         _prebufferPhase = PrebufferPhase.IDLE
@@ -231,46 +237,28 @@ class ExoPlayerSession(
         release()
         attachLayoutListener()
         try {
-            // HttpDataSource with cross-protocol redirects + browser UA;
-            // custom request headers (Referer/Authorization/Cookie/UA from
-            // /api/resolve) go through setDefaultRequestProperties.
-            val httpFactory = DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15_000)
-                .setReadTimeoutMs(30_000)
-                .setUserAgent("FlameTV/1.6.21 (Android; FlameTV)")
-            if (headers != null && headers.isNotEmpty()) {
-                httpFactory.setDefaultRequestProperties(headers)
-            }
-            // DefaultDataSource picks the right transport per URI scheme, so
-            // local file:// playback works instead of forcing every source
-            // through DefaultHttpDataSource (which threw ClassCastException).
-            val dataSourceFactory: DataSource.Factory =
-                DefaultDataSource.Factory(context, httpFactory)
-            // Configure Media3 media source factory with the data source factory,
-            // so that .m3u8 adaptive streams (HLS) select the correct demuxer.
+            // Pooled OkHttp transport (15 s connect / 30 s read, backoff on
+            // 429/5xx, per-origin Range request cap, private-host routing)
+            // wrapped in a strictly bounded 350 MB SimpleCache. Disk read/write
+            // hiccups fall back to direct network streaming without a stall.
+            val dataSourceFactory = StreamTransport.dataSourceFactory(context, headers)
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-            // Keep [prebufferSec] (60s by default) buffered ahead, and keep
-            // loading while paused all the way to end-of-stream. Start fast
-            // (and recover from a network hiccup fast) instead of waiting for
-            // the entire read-ahead target: cached cloud/TorBox streams should
-            // play through immediately while still filling the 60s cushion.
-            // No video bytes are written to disk on the TV: cap the target
-            // buffer bytes to 150MB (fits within ~384MB heap growth limit)
-            // and cap max buffered duration to 120s to prevent OOM.
-            val loadControl = AdaptiveLoadControl()
-             adaptiveLoadControl = loadControl
-            // Prefer extension renderers so the Jellyfin FFmpeg audio renderer
-            // decodes AC-3/E-AC-3/DTS/TrueHD/etc. to PCM in software instead
-            // of MediaCodec claiming a passthrough route that outputs silence.
+            // Single immutable LoadControl: 4 s initial pre-buffer, 25–60 s
+            // sustained cushion, 48 MB byte cap to protect the 2 GB TV heap.
+            val loadControl = StreamLoadControl.create()
+            // Extension renderers ON as fallback for DTS/TrueHD/AC-3/E-AC-3
+            // when MediaCodec cannot handle the format natively.
             val renderersFactory = DefaultRenderersFactory(context)
                 .setExtensionRendererMode(
-                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 )
                 .setEnableDecoderFallback(true)
+            val meter = DefaultBandwidthMeter.Builder(context.applicationContext).build()
+            bandwidthMeter = meter
             val player = ExoPlayer.Builder(context, renderersFactory)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(loadControl)
+                .setBandwidthMeter(meter)
                 .build()
             exoPlayer = player
             player.volume = if (volumeBoost) 2f else 1f
@@ -283,20 +271,6 @@ class ExoPlayerSession(
             )
             player.setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
             player.addListener(playerListener)
-            player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
-                override fun onBandwidthEstimate(
-                    eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
-                    totalLoadTimeMs: Int,
-                    totalBytesLoaded: Long,
-                    bandwidthEstimate: Long
-                ) {
-                    if (bandwidthEstimate > 0) {
-                        measuredNetworkBps = bandwidthEstimate
-                        // Re-evaluate buffer with new bandwidth estimate
-                        adaptiveLoadControl?.update(measuredVideoBitrate, measuredNetworkBps)
-                    }
-                }
-            })
             player.setVideoTextureView(textureView)
 
             val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(mediaUrl))
@@ -326,93 +300,57 @@ class ExoPlayerSession(
 
     /** One-time initial pre-buffer gate.
      *
-     *  Prepares media (already done via [prepare]) and waits until at least
-     *  [thresholdMs] of data is buffered ahead (or the whole file for small
-     *  files) before allowing playback to start. Returns true on success.
-     *  On a dead/dropped connection the gate fails within ~20s (no progress)
-     *  and returns false with a message in [consumePrebufferError].
+     *  [StreamLoadControl] sets bufferForPlaybackMs = 4 s, so calling play()
+     *  once holds playback during the first STATE_BUFFERING phase until the
+     *  initial buffer is ready and then autoplays. There are no playWhenReady
+     *  toggles or re-pause loops: ongoing buffering is handled by the
+     *  25–60 s / 48 MB load control.
+     *
+     *  On a dead/dropped connection the gate fails within ~20 s of no buffer
+     *  growth (or the hard deadline) and returns false so PlayerScreen can
+     *  fall back to VLC / the next candidate.
      */
     suspend fun prebufferThenPlay(
-        thresholdMs: Long,
+        thresholdMs: Long = StreamLoadControl.BUFFER_FOR_PLAYBACK_MS.toLong(),
         timeoutMs: Long = 180_000L
     ): Boolean {
         val player = exoPlayer ?: return false
+        prebufferError = null
+        _prebufferPhase = PrebufferPhase.WAITING
+        player.playWhenReady = true
+        player.play()
+
         if (currentMediaUrl.startsWith("file:")) {
             _prebufferPhase = PrebufferPhase.PLAYING
-            player.playWhenReady = true
-            player.play()
             onStateChanged?.invoke(player.isPlaying)
             return true
         }
-        prebufferError = null
-        _prebufferPhase = PrebufferPhase.WAITING
-
-        val effectiveThreshold = thresholdMs.coerceAtLeast(1_000L)
-        adaptiveLoadControl?.setInitialPlaybackThresholdMs(effectiveThreshold)
-        player.playWhenReady = true
-        player.play()
 
         val hardDeadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(60_000L)
         var lastBuffered = -1L
         var lastGrowthMs = System.currentTimeMillis()
-        var durationKnown = false
-        var toggled = false
 
         while (true) {
-            val duration = player.duration
-            val bufferedAhead = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
-
-            if (duration > 0 && duration != C.TIME_UNSET) {
-                if (!durationKnown) {
-                    durationKnown = true
-                    adaptiveLoadControl?.setDurationMs(duration)
-                    adaptiveLoadControl?.update(measuredVideoBitrate, measuredNetworkBps)
-                    val capped = effectiveThreshold.coerceAtMost(duration)
-                    adaptiveLoadControl?.setInitialPlaybackThresholdMs(capped)
-                    // Force re-evaluation against the (possibly lower) threshold.
-                    player.playWhenReady = false
-                    player.playWhenReady = true
-                }
-            }
-
             if (player.playerError != null) {
                 prebufferError = player.playerError?.message ?: "Could not play video"
                 _prebufferPhase = PrebufferPhase.FAILED
                 return false
             }
-
-            if (player.playWhenReady) {
-                if (bufferedAhead != lastBuffered) {
-                    lastBuffered = bufferedAhead
-                    lastGrowthMs = System.currentTimeMillis()
-                }
-                val done = player.playbackState == Player.STATE_READY &&
-                    (bufferedAhead >= effectiveThreshold ||
-                        (durationKnown && bufferedAhead >= duration))
-                if (done) {
-                    if (!toggled) {
-                        toggled = true
-                        player.playWhenReady = false
-                        player.playWhenReady = true
-                    }
-                    if (player.isPlaying) {
-                        _prebufferPhase = PrebufferPhase.PLAYING
-                        onStateChanged?.invoke(true)
-                        return true
-                    }
-                    // Give the player a short moment to transition to PLAYING.
-                    if (System.currentTimeMillis() - lastGrowthMs > 3_000L) {
-                        _prebufferPhase = PrebufferPhase.PLAYING
-                        onStateChanged?.invoke(player.isPlaying)
-                        return true
-                    }
-                }
-            }
-
             if (player.playbackState == Player.STATE_ENDED) {
                 prebufferError = "Playback ended before the initial buffer was reached"
                 _prebufferPhase = PrebufferPhase.FAILED
                 return false
+            }
+
+            val bufferedAhead = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
+            if (bufferedAhead > lastBuffered) {
+                lastBuffered = bufferedAhead
+                lastGrowthMs = System.currentTimeMillis()
+            }
+            if (player.playbackState == Player.STATE_READY && player.isPlaying) {
+                _prebufferPhase = PrebufferPhase.PLAYING
+                onStateChanged?.invoke(true)
+                return true
             }
 
             val now = System.currentTimeMillis()
@@ -422,11 +360,10 @@ class ExoPlayerSession(
                 return false
             }
             if (now > hardDeadline) {
-                prebufferError = "Could not buffer ${effectiveThreshold / 1000}s of data in time"
+                prebufferError = "Could not buffer the initial ${StreamLoadControl.BUFFER_FOR_PLAYBACK_MS / 1000}s of data in time"
                 _prebufferPhase = PrebufferPhase.FAILED
                 return false
             }
-
             delay(250L)
         }
     }
@@ -610,9 +547,9 @@ class ExoPlayerSession(
             }
         }
         exoPlayer = null
+        bandwidthMeter = null
+        selectedVideoFormat = null
         pendingSeekMs = null
-         measuredVideoBitrate = 0L
-         measuredNetworkBps = 0L
         _prebufferPhase = PrebufferPhase.IDLE
         prebufferError = null
         audioSelectionInProgress = false
