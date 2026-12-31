@@ -247,19 +247,10 @@ class ExoPlayerSession(
             // live throughput estimate (adaptive prediction, built once).
             val meter = DefaultBandwidthMeter.Builder(context.applicationContext).build()
             bandwidthMeter = meter
-            val estBps = meter.bitrateEstimate.takeIf { it > 0L } ?: 25_000_000L
-            // Predicted steady-playback buffer padding: more when the link is
-            // marginal, less when there is ample headroom. Built once (immutable)
-            // so Media3 never hits the runtime-swap NPE.
-            val videoBitrateBps = 15_000_000L
-            val ratio = estBps.toDouble() / videoBitrateBps.toDouble()
-            val preBufferMs = when {
-                ratio < 1.5 -> 45_000
-                ratio < 3.0 -> 30_000
-                else -> 20_000
-            }.coerceIn(15_000, 50_000)
-            val rebufferMs = (preBufferMs / 2).coerceAtLeast(15_000)
-            val loadControl = StreamLoadControl.create(preBufferMs, rebufferMs)
+            // Start fast (4 s gate) and sustain a 25–60 s / 48 MB cushion that
+            // keeps filling while playing and on pause; LRU evicts stale chunks.
+            // Built once (immutable) so Media3 never hits the runtime-swap NPE.
+            val loadControl = StreamLoadControl.create()
             // Extension renderers ON as fallback for DTS/TrueHD/AC-3/E-AC-3
             // when MediaCodec cannot handle the format natively.
             val renderersFactory = DefaultRenderersFactory(context)
@@ -366,7 +357,7 @@ class ExoPlayerSession(
             }
 
             val now = System.currentTimeMillis()
-            if (now - lastGrowthMs > 30_000L) {
+            if (now - lastGrowthMs > 20_000L) {
                 prebufferError = "Connection dropped before buffering could finish"
                 _prebufferPhase = PrebufferPhase.FAILED
                 return false
