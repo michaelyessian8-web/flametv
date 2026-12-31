@@ -1223,6 +1223,14 @@ fun PlayerScreen(
     val retryFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(300); runCatching { containerFocus.requestFocus() } }
     val nextFocus = remember { FocusRequester() }
+    val controlsFocus = remember { FocusRequester() }
+    // When the control bar appears, move focus into it so D-pad can navigate.
+    LaunchedEffect(controlsVisible) {
+        if (controlsVisible) {
+            kotlinx.coroutines.delay(50)
+            runCatching { controlsFocus.requestFocus() }
+        }
+    }
 
     // Show the Up Next card as the closing credits start (last ~2 min).
     LaunchedEffect(exoSession, vlcSession) {
@@ -1538,7 +1546,8 @@ fun PlayerScreen(
                             containerColor = playerAccentColor,
                             contentColor = Color.White
                         ),
-                        modifier = Modifier.tvActivate { togglePlay(); pokeControls() }
+                        modifier = Modifier.focusRequester(controlsFocus)
+                            .tvActivate { togglePlay(); pokeControls() }
                     ) {
                         val isPlayingNow = isPlaying()
                         Text(
