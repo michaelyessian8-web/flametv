@@ -23,6 +23,8 @@ interface PlayerController {
     val backendName: String
     /** Milliseconds buffered ahead of the playhead (for pre-buffer status). */
     val bufferedAheadMs: Long get() = 0L
+    /** Measured network throughput in bits/sec (0 = unknown/not measured). */
+    val networkBps: Long get() = 0L
     val supportsSpeedControl: Boolean get() = true
     val supportsHardwareDecoderToggle: Boolean get() = false
 }

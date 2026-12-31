@@ -68,6 +68,9 @@ class ExoPlayerSession(
     override val bufferedAheadMs: Long
         get() = exoPlayer?.let { (it.bufferedPosition - it.currentPosition).coerceAtLeast(0L) } ?: 0L
 
+    override val networkBps: Long
+        get() = measuredNetworkBps
+
     /** Called when position changes (currentMs, durationMs). */
     var onPositionChanged: ((currentMs: Long, durationMs: Long) -> Unit)? = null
     /** Called when play/pause state changes. */

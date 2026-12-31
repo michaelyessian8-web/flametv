@@ -329,6 +329,7 @@ fun PlayerScreen(
     var playbackRetryNonce by remember(item.id) { mutableIntStateOf(0) }
     var isBuffering by remember(item.id) { mutableStateOf(true) }
     var bufferedAheadMs by remember(item.id) { mutableLongStateOf(0L) }
+    var networkBps by remember(item.id) { mutableLongStateOf(0L) }
     // Bottom control bar: hidden by default; shown on any interaction, auto-hides
     // after 3s without interaction.
     var controlsVisible by remember(item.id) { mutableStateOf(false) }
@@ -945,6 +946,7 @@ fun PlayerScreen(
         while (true) {
             kotlinx.coroutines.delay(500)
             bufferedAheadMs = activeSession?.bufferedAheadMs ?: 0L
+            networkBps = activeSession?.networkBps ?: 0L
         }
     }
 
@@ -1632,10 +1634,15 @@ fun PlayerScreen(
         ) {
             val targetSec = playerSettings.prebufferSec
             val loadedSec = bufferedAheadMs / 1000L
+            val rate = if (networkBps > 0) {
+                val mbps = networkBps / 1_000_000.0
+                String.format(java.util.Locale.US, "%.1f Mbps", mbps)
+            } else ""
+            val rateTxt = if (rate.isNotEmpty()) " · $rate" else ""
             val status = if (isBuffering) {
-                "Buffering ahead… (${minOf(loadedSec, targetSec.toLong())}/${targetSec}s cached)"
+                "Buffering ahead… (${minOf(loadedSec, targetSec.toLong())}/${targetSec}s cached$rateTxt)"
             } else {
-                "Paused · loading full video… (${loadedSec}s buffered)"
+                "Paused · loading full video… (${loadedSec}s buffered$rateTxt)"
             }
             PlaybackStatusBanner(
                 text = status,
