@@ -1766,11 +1766,13 @@ fun PlayerScreen(
             PlaybackStatsHud(
                 snapshot = statsSnapshot,
                 onClearCache = {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        StreamTransport.clearCache(context)
+                    viewModel.viewModelScope.launch {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            StreamTransport.clearCache(context)
+                        }
+                        statsSnapshot = statsSnapshot.copy(cacheBytes = 0L)
+                        hint = "Stream cache cleared"
                     }
-                    statsSnapshot = statsSnapshot.copy(cacheBytes = 0L)
-                    hint = "Stream cache cleared"
                 },
                 modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
             )
