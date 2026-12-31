@@ -1,10 +1,10 @@
 package com.flametv.player
 
-/** Phase of the one-time initial pre-buffer (ExoPlayer only; VLC returns IDLE). */
-enum class PrebufferPhase { IDLE, WAITING, PLAYING, FAILED }
-
 import android.graphics.Matrix
 import android.view.TextureView
+
+/** Phase of the one-time initial pre-buffer (ExoPlayer only; VLC returns IDLE). */
+enum class PrebufferPhase { IDLE, WAITING, PLAYING, FAILED }
 
 /** Capabilities shared by ExoPlayerSession and VlcPlaybackSession. */
 interface PlayerController {
