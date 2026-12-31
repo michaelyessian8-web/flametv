@@ -959,7 +959,7 @@ fun PlayerScreen(
         while (true) {
             kotlinx.coroutines.delay(1_000)
             val active = activeSession
-            if (active != null && isBuffering) {
+            if (active != null && isBuffering && isPlaying()) {
                 if (rebufferSince == 0L) rebufferSince = System.currentTimeMillis()
                 val initial = currentPosition() <= 0L ||
                     bufferedAheadMs < (playerSettings.prebufferSec * 1000L)
