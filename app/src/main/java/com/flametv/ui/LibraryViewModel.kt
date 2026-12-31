@@ -81,6 +81,11 @@ sealed class TorBoxAuthState {
 }
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
+    /** Known mislabeled TorBox torrents: lowercase filename substring -> corrected title. */
+    private val TORBOX_TITLE_CORRECTIONS = mapOf(
+        "avengers.doomsday" to "Doomsday Avengers (The Asylum)",
+        "avengers doomsday" to "Doomsday Avengers (The Asylum)",
+    )
     private val appContext = application.applicationContext
 
     private val database = FlameDatabase.get(application)
@@ -228,6 +233,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 val enriched = entries.map { tb ->
                     val parsed = TorrentFilenameParser.parse(tb.name)
                     var showTitle = parsed.title.ifBlank { tb.name }
+                     // Known mislabeled TorBox torrents: lowercase filename substring -> corrected title
+                     val correction = TORBOX_TITLE_CORRECTIONS.entries.firstOrNull { (k, _) ->
+                         tb.name.lowercase().contains(k)
+                     }?.value
+                     if (correction != null) showTitle = correction
                     val looksMessy = showTitle.contains('.') || showTitle.contains('_') ||
                         showTitle.contains('[') || showTitle.length > 60
                     if (looksMessy && base.isNotBlank() && aiCalls < 15) {
