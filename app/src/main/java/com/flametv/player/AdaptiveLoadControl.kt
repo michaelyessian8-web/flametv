@@ -70,9 +70,9 @@ class AdaptiveLoadControl(
 
         val targetSec = if (vb > 0 && nb > 0) {
             val ratio = (vb.toDouble() / nb.toDouble()).coerceIn(0.1, 10.0)
-            (ratio * 30.0).coerceIn(10.0, 120.0).toInt()
+            (ratio * 30.0).coerceIn(60.0, 120.0).toInt()
         } else if (vb > 0) {
-            30
+            60
         } else {
             60
         }
