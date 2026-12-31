@@ -2,7 +2,7 @@ package com.flametv.server
 
 import android.content.Context
 import android.net.wifi.WifiManager
-import android.text.Formatter
+import java.net.InetAddress
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
@@ -91,7 +91,10 @@ object FlameServer {
             val wm = context.getSystemService(Context.WIFI_SERVICE) as? WifiManager
             val dhcp = wm?.dhcpInfo
             if (dhcp != null && dhcp.gateway != 0) {
-                Formatter.formatIpAddress(dhcp.gateway)
+                // dhcp.gateway is an int in network byte order; format it as
+                // a dotted-quad IP without depending on android.text.Formatter.
+                val bytes = intToBytes(dhcp.gateway)
+                InetAddress.getByAddress(bytes).hostAddress
             } else null
         } catch (e: Exception) {
             null
@@ -103,6 +106,15 @@ object FlameServer {
 
     @Volatile private var _libraryHost: String? = null
     @Volatile private var _libraryHostResolvedAt = 0L
+
+    /** Converts an int in network byte order to a 4-byte array for InetAddress. */
+    private fun intToBytes(value: Int): ByteArray =
+        byteArrayOf(
+            (value shr 24 and 0xff).toByte(),
+            (value shr 16 and 0xff).toByte(),
+            (value shr 8 and 0xff).toByte(),
+            (value and 0xff).toByte()
+        )
 
     /** http://<gateway>:8000 for the Debian library host on the current link. */
     fun libraryBase(context: Context): String = "http://${libraryHost(context)}:$PORT"
