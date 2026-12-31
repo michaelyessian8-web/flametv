@@ -543,8 +543,8 @@ object StreamClient {
      *  serverUrl doesn't mask an AI-enabled host. 20s timeout. */
     fun aiStatus(settings: ServerSettings): JSONObject {
         val bases = buildList {
+            add("http://192.168.50.1:8000")  // known-good LAN host first
             add(settings.serverUrl)
-            add("http://192.168.50.1:8000")
         }.filter { it.isNotBlank() }.distinct()
         var lastError: Exception? = null
         for (b in bases) {
