@@ -7,6 +7,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.TrackGroupArray
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.upstream.DefaultAllocator
+import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.upstream.Allocator
 
 /**
@@ -97,10 +98,10 @@ class AdaptiveLoadControl(
     override fun onPrepared() = delegate.onPrepared()
 
     override fun onTracksSelected(
-        periodId: MediaSource.MediaPeriodId,
+        parameters: LoadControl.Parameters,
         trackGroups: TrackGroupArray,
         trackSelections: Array<ExoTrackSelection>
-    ) = delegate.onTracksSelected(periodId, trackGroups, trackSelections)
+    ) = delegate.onTracksSelected(parameters, trackGroups, trackSelections)
 
     override fun onStopped() = delegate.onStopped()
 
@@ -108,17 +109,13 @@ class AdaptiveLoadControl(
 
     override fun getAllocator(): Allocator = delegate.getAllocator()
 
-    override fun getBackBufferDurationUs(): Long = delegate.getBackBufferDurationUs()
+    override fun getBackBufferDurationUs(playerId: androidx.media3.exoplayer.analytics.PlayerId): Long = delegate.getBackBufferDurationUs(playerId)
 
     override fun shouldContinueLoading(
-        playbackPositionUs: Long,
-        bufferedDurationUs: Long,
-        playbackSpeed: Float
-    ): Boolean = delegate.shouldContinueLoading(playbackPositionUs, bufferedDurationUs, playbackSpeed)
+        parameters: LoadControl.Parameters
+    ): Boolean = delegate.shouldContinueLoading(parameters)
 
     override fun shouldStartPlayback(
-        bufferedDurationUs: Long,
-        playbackSpeed: Float,
-        rebuffering: Boolean
-    ): Boolean = delegate.shouldStartPlayback(bufferedDurationUs, playbackSpeed, rebuffering)
+        parameters: LoadControl.Parameters
+    ): Boolean = delegate.shouldStartPlayback(parameters)
 }
