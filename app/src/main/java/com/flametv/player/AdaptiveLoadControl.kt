@@ -111,6 +111,8 @@ class AdaptiveLoadControl(
 
     override fun getBackBufferDurationUs(playerId: androidx.media3.exoplayer.analytics.PlayerId): Long = delegate.getBackBufferDurationUs(playerId)
 
+    override fun getBackBufferDurationUs(): Long = delegate.getBackBufferDurationUs()
+
     override fun retainBackBufferFromKeyframe(playerId: androidx.media3.exoplayer.analytics.PlayerId): Boolean = delegate.retainBackBufferFromKeyframe(playerId)
 
     override fun retainBackBufferFromKeyframe(): Boolean = delegate.retainBackBufferFromKeyframe()
