@@ -362,7 +362,7 @@ class ExoPlayerSession(
             val duration = player.duration
             val bufferedAhead = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
 
-            if (duration > 0 && duration != C.TIME_UNSET && duration != C.TIME_END_OF_STREAM) {
+            if (duration > 0 && duration != C.TIME_UNSET) {
                 if (!durationKnown) {
                     durationKnown = true
                     adaptiveLoadControl?.setDurationMs(duration)

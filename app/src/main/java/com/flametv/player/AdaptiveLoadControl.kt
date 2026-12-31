@@ -58,7 +58,7 @@ class AdaptiveLoadControl(
     @Volatile
     private var delegate: DefaultLoadControl = buildDelegate()
 
-    private fun hardCapMs(): Long = if (durationMs > 0 && durationMs != C.TIME_UNSET && durationMs != C.TIME_END_OF_STREAM) durationMs else 120_000L
+    private fun hardCapMs(): Long = if (durationMs > 0 && durationMs != C.TIME_UNSET) durationMs else 120_000L
 
     private fun buildDelegate(): DefaultLoadControl {
         val playbackThreshold = initialPlaybackThresholdMs.coerceAtMost(maxBufferMs).coerceAtLeast(1_000)
@@ -120,7 +120,7 @@ class AdaptiveLoadControl(
     /** Set the file duration so buffer targets are capped to it (small files
      *  fully buffer instead of waiting for a 60s+ target that can never be met). */
     fun setDurationMs(ms: Long) {
-        if (ms > 0 && ms != C.TIME_UNSET && ms != C.TIME_END_OF_STREAM) {
+        if (ms > 0 && ms != C.TIME_UNSET) {
             durationMs = ms
             update(lastVideoBitrateBps, lastNetworkBps)
         }
