@@ -138,7 +138,7 @@ dependencies {
     implementation("com.squareup.retrofit2:converter-gson:3.0.0")
     implementation("com.google.code.gson:gson:2.13.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
+    implementation("com.squareup.okhttp3:logging-interceptor:5.5.1")
     implementation("org.jsoup:jsoup:1.23.2")
 
     // Coil (configured with a strict 30 MB disk cache in FlameTVApplication)
