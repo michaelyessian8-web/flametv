@@ -1,0 +1,29 @@
+version: 2
+updates:
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    groups:
+      gradle-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # libvlc/media3 are version-pinned for codec/format compatibility; let
+      # patch/minor flow through CI but never auto-bump these majors.
+      - dependency-name: "org.videolan.android:libvlc-all"
+      - dependency-name: "org.jetbrains.kotlinx:kotlinx-coroutines-android"
+        update-types:
+          - "version-update:semver-major"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions:
+        patterns:
+          - "*"
