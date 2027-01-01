@@ -98,5 +98,3 @@ object SubtitleFetcher {
         }
     }
 }
-PY
-echo done
