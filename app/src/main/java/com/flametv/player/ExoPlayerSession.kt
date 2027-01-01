@@ -243,8 +243,8 @@ class ExoPlayerSession(
             // hiccups fall back to direct network streaming without a stall.
             val dataSourceFactory = StreamTransport.dataSourceFactory(context, headers)
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-            // Bandwidth meter first so the load control can be sized from a
-            // live throughput estimate (adaptive prediction, built once).
+            // Bandwidth meter for the diagnostics HUD; the load control is built
+            // once below with fixed targets so Media3 never hits the runtime-swap NPE.
             val meter = DefaultBandwidthMeter.Builder(context.applicationContext).build()
             bandwidthMeter = meter
             // Start fast (4 s gate) and sustain a 25–60 s / 48 MB cushion that

@@ -19,7 +19,7 @@ object StreamLoadControl {
     const val MIN_BUFFER_MS = 25_000
     const val MAX_BUFFER_MS = 60_000
     const val BUFFER_FOR_PLAYBACK_MS = 4_000
-    const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 8_000
+    const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 15_000
     const val TARGET_BUFFER_BYTES = 48 * 1024 * 1024
 
     fun create(
