@@ -31,7 +31,9 @@ from dataclasses import asdict
 import html
 import http.client
 import json
+import ipaddress
 import os
+import re
 import socket
 import select
 import shutil
@@ -1579,6 +1581,36 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
     def _is_absolute_uri(self):
         return self.path.startswith(("http://", "https://"))
 
+    def _resolve_proxy_addresses(self, host):
+        if not host:
+            return []
+        try:
+            entries = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            return []
+        addresses = []
+        for entry in entries:
+            address = entry[4][0].split("%", 1)[0]
+            try:
+                addresses.append(ipaddress.ip_address(address))
+            except ValueError:
+                continue
+        return addresses
+
+    def _is_public_address(self, address):
+        return not (
+            address.is_private or address.is_loopback or address.is_link_local
+            or address.is_multicast or address.is_unspecified or address.is_reserved
+        )
+
+    def _validate_connect_destination(self, host, port):
+        if port != 443:
+            return None
+        addresses = self._resolve_proxy_addresses(host)
+        if not addresses or not all(self._is_public_address(address) for address in addresses):
+            return None
+        return str(addresses[0])
+
     def _proxy_http(self):
         if not self._proxy_allowed():
             self.send_error(403, "proxy restricted to the local network")
@@ -1606,6 +1638,27 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                                  "connection", "host", "content-length")
         }
         host, port = parts.hostname, parts.port or 80
+        addresses = self._resolve_proxy_addresses(host)
+        local_aliases = {
+            "127.0.0.1",
+            "172.29.0.1",
+            "192.168.49.1",
+            "192.168.254.211",
+        }
+        if not addresses:
+            self.send_error(502, "proxy destination did not resolve")
+            return
+        is_local_alias = (
+            port == self.server.server_address[1]
+            and (
+                host == self.server.server_address[0]
+                or host in local_aliases
+                or any(address.is_loopback for address in addresses)
+            )
+        )
+        if not is_local_alias:
+            self.send_error(403, "proxy destination restricted to the local FlameTV server")
+            return
         # Library traffic that arrives proxied (a TV system proxy sends
         # even :8000 requests here as absolute URIs) must stay local:
         # dialling 172.29.x.x/192.168.49.1 via the default route hairpins
@@ -1627,7 +1680,12 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             return
         self.send_response(resp.status, resp.reason)
         resp_len = resp.getheader("Content-Length")
+        header_name = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
         for k, v in resp.getheaders():
+            if not isinstance(k, str) or not header_name.fullmatch(k):
+                continue
+            if not isinstance(v, str) or "\r" in v or "\n" in v:
+                continue
             if k.lower() in ("transfer-encoding", "connection",
                              "keep-alive", "content-length",
                              "server", "date"):  # send_response adds ours
@@ -1661,8 +1719,12 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             self.send_error(400, "bad CONNECT authority")
             return
         host = host.strip("[]")
+        remote_host = self._validate_connect_destination(host, port)
+        if remote_host is None:
+            self.send_error(403, "CONNECT destination restricted to public HTTPS")
+            return
         try:
-            remote = socket.create_connection((host, port), timeout=15)
+            remote = socket.create_connection((remote_host, port), timeout=15)
         except OSError as e:
             self.send_error(502, f"proxy upstream failed: {e}")
             return

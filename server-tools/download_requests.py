@@ -46,12 +46,14 @@ Only loopback RPC is contacted; this worker opens no network ports.
 """
 import base64
 import html
+import ipaddress
 import json
 import os
 import re
 import signal
 import sys
 import time
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -257,7 +259,38 @@ def update_status(cfg, key, state, detail="", extra=None):
 # RSS / Atom parsing + title matching (no scraping, only user-supplied feeds)
 # --------------------------------------------------------------------------
 
+def _safe_feed_url(url):
+    """Validate configured RSS/API URLs before DNS or network access."""
+    parts = urllib.parse.urlsplit(str(url or "").strip())
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("feed URL must use http or https")
+    if parts.username or parts.password:
+        raise ValueError("feed URL must not contain credentials")
+    try:
+        addresses = {
+            entry[4][0]
+            for entry in socket.getaddrinfo(parts.hostname, parts.port or None,
+                                            type=socket.SOCK_STREAM)
+        }
+    except socket.gaierror as error:
+        raise ValueError("feed hostname could not be resolved") from error
+    if not addresses:
+        raise ValueError("feed hostname has no addresses")
+
+    for address in addresses:
+        try:
+            ip = ipaddress.ip_address(address.split("%", 1)[0])
+        except ValueError as error:
+            raise ValueError("feed hostname resolved to an invalid address") from error
+        if ip.is_unspecified or ip.is_loopback or ip.is_link_local or ip.is_multicast:
+            raise ValueError("feed URL resolves to a non-routed address")
+        if parts.scheme == "http" and not ip.is_private:
+            raise ValueError("plain HTTP feeds must resolve to private hosts")
+    return parts.geturl()
+
+
 def fetch_bytes(url):
+    url = _safe_feed_url(url)
     req = urllib.request.Request(
         url, headers={"User-Agent": "FlameTV-Requests/1.0 (+LAN media library)"}
     )

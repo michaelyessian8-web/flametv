@@ -90,11 +90,13 @@ _rate_cache = {}  # sid -> (timestamp, bytes_written)
 # --------------------------------------------------------------------------
 
 def _state_path(sid):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid or ""):
+        raise ValueError("invalid stream id")
     return os.path.join(ROOT, sid + ".json")
 
 
 def _load(sid):
-    if not sid or "/" in sid or "\\" in sid or sid.startswith("."):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid or ""):
         return None
     try:
         with open(_state_path(sid), encoding="utf-8") as fh:
@@ -106,7 +108,10 @@ def _load(sid):
 
 def _save(state):
     os.makedirs(ROOT, exist_ok=True)
-    path = _state_path(state["id"])
+    sid = state.get("id")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid or ""):
+        raise ValueError("invalid stream id")
+    path = _state_path(sid)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(state, fh, ensure_ascii=False, indent=2)
