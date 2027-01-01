@@ -13,6 +13,11 @@ updates:
           - "minor"
           - "patch"
     ignore:
+      # okhttp 5.x requires compileSdk 37 + AGP 8.13.2, which this build
+      # (compileSdk 34/AGP 8.13) cannot satisfy; only patch/minor are safe.
+      - dependency-name: "com.squareup.okhttp3:okhttp"
+        update-types:
+          - "version-update:semver-major"
       # libvlc/media3 are version-pinned for codec/format compatibility; let
       # patch/minor flow through CI but never auto-bump these majors.
       - dependency-name: "org.videolan.android:libvlc-all"
