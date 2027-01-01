@@ -23,8 +23,13 @@ object ExternalPlayerDetector {
     /** Known external video player packages. */
     private val EXTERNAL_PLAYERS = listOf(
         ExternalVideoPlayer("org.videolan.vlc", "VLC"),
+        ExternalVideoPlayer("com.mxtech.videoplayer.ad", "MX Player"),
+        ExternalVideoPlayer("com.mxtech.videoplayer.pro", "MX Player Pro"),
         ExternalVideoPlayer("org.xbmc.kodi", "Kodi"),
-        ExternalVideoPlayer("com.google.android.apps.youtube", "YouTube") // video via app, not stream
+        ExternalVideoPlayer("com.google.android.apps.youtube", "YouTube"),
+        ExternalVideoPlayer("com.google.android.videos", "Google TV"),
+        ExternalVideoPlayer("com.samsung.android.video", "Samsung Video"),
+        ExternalVideoPlayer("com.lge.videoplayer", "LG Video")
     )
 
     /** Check if any external video player is installed. */
@@ -47,8 +52,13 @@ object ExternalPlayerDetector {
     /** Open the URL in the best installed external player (Kodi first, then VLC). */
     fun openInBestInstalledPlayer(context: Context, url: String): Boolean {
         val players = availablePlayers(context)
-        // Prefer Kodi (smart TV box) first, then VLC
-        val ordered = players.sortedWith(compareBy { it.displayName == "VLC" })
+        // Prefer Kodi (smart TV box) first, then MX Player Pro, MX Player, then VLC
+        val ordered = players.sortedWith(compareBy(
+            { it.displayName != "Kodi" },
+            { it.displayName != "MX Player Pro" },
+            { it.displayName != "MX Player" },
+            { it.displayName == "VLC" }
+        ))
         for (player in ordered) {
             if (openInPlayer(context, url, player.packageName)) return true
         }

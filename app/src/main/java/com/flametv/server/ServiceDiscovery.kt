@@ -3,6 +3,7 @@ package com.flametv.server
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -29,10 +30,23 @@ object ServiceDiscovery {
         val manager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return null
         val latch = CountDownLatch(1)
         val resultRef = AtomicReference<DiscoveredServer?>(null)
+        // This device's own advertisements (its embedded server, seen via
+        // loopback/LAN) are kept only as a fallback: a LAN library host
+        // (e.g. a Debian box serving the full folder) must win over the
+        // phone's own small Termux folder when both advertise.
+        val fallbackRef = AtomicReference<DiscoveredServer?>(null)
+        val ownHosts = MediaServerService.ownIpv4Hosts()
+        // Android drops multicast without the lock on many devices; LAN
+        // library hosts (e.g. a Debian box) are otherwise never seen.
+        val multicastLock = runCatching {
+            (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
+                ?.createMulticastLock("flametv-mdns")
+                ?.apply { setReferenceCounted(false); acquire() }
+        }.getOrNull()
 
         val resolveListener = object : NsdManager.ResolveListener {
             override fun onResolveFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {
-                latch.countDown()
+                // Another service may still resolve; the timeout decides.
             }
 
             override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
@@ -49,16 +63,21 @@ object ServiceDiscovery {
                             ?.firstOrNull { it.key.equals(ServerAuth.TXT_TOKEN_KEY, ignoreCase = true) }
                             ?.let { String(it.value, Charsets.UTF_8) }
                             .orEmpty()
-                        resultRef.set(
-                            DiscoveredServer(
-                                // Canonical prewired port (FlameServer:8000)
-                                // on the discovered host - never the :8100
-                                // embedded fallback another device advertises.
-                                url = FlameServer.normalize("http://$h:${serviceInfo.port}"),
-                                username = if (token.isNotBlank()) ServerAuth.TOKEN_USER else "",
-                                password = token
-                            )
+                        val discovered = DiscoveredServer(
+                            // Canonical prewired port (FlameServer:8000)
+                            // on the discovered host - never the :8100
+                            // embedded fallback another device advertises.
+                            url = FlameServer.normalize("http://$h:${serviceInfo.port}"),
+                            username = if (token.isNotBlank()) ServerAuth.TOKEN_USER else "",
+                            password = token
                         )
+                        if (host in ownHosts) {
+                            // Own advertisement: remember as fallback, but
+                            // keep waiting for a LAN library host.
+                            fallbackRef.compareAndSet(null, discovered)
+                            return
+                        }
+                        resultRef.set(discovered)
                     }
                 } catch (e: Exception) {
                     // resolved with unusable address; treat as not found
@@ -94,6 +113,7 @@ object ServiceDiscovery {
                 discoveryListener
             )
         } catch (e: Exception) {
+            runCatching { multicastLock?.release() }
             return null
         }
         try {
@@ -106,6 +126,7 @@ object ServiceDiscovery {
         } catch (e: Exception) {
             // ignore
         }
-        return resultRef.get()
+        runCatching { multicastLock?.release() }
+        return resultRef.get() ?: fallbackRef.get()
     }
 }

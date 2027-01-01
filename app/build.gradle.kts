@@ -1,8 +1,8 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
-    id("org.jetbrains.kotlin.kapt")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
 }
 
 android {
@@ -13,8 +13,8 @@ android {
         applicationId = "com.flametv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 64
-        versionName = "1.5.7"
+        versionCode = 279
+        versionName = "1.7.111"
         multiDexEnabled = true
         // TMDB key baked in from the TMDB_API_KEY repo secret (CI) so fresh
         // installs never need it typed in. A key pasted in Server Setup
@@ -22,13 +22,20 @@ android {
         buildConfigField(
             "String", "TMDB_API_KEY", "\"${System.getenv("TMDB_API_KEY") ?: ""}\""
         )
+        buildConfigField(
+            "String", "TORBOX_API_KEY", "\"${System.getenv("TORBOX_API_KEY") ?: ""}\""
+        )
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
     }
-    kotlinOptions { jvmTarget = "1.8" }
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
+        }
+    }
 
     buildFeatures {
         compose = true
@@ -103,23 +110,33 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.compose.foundation:foundation")
 
     // Media3 / ExoPlayer (HTTP Range streaming, .mkv/.mp4/.avi, HEVC, AC3/EAC3)
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
-    implementation("androidx.media3:media3-ui:1.4.1")
-    implementation("androidx.media3:media3-datasource-okhttp:1.4.1")
+    // Keep every Media3 module on the same version as the Jellyfin FFmpeg
+    // decoder below (1.6.1+2 is built against Media3 1.7.1).
+    implementation("androidx.media3:media3-exoplayer:1.7.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.7.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.7.1")
+    implementation("androidx.media3:media3-ui:1.7.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.7.1")
+    // Media3 session (PiP support, media controls)
+    implementation("androidx.media3:media3-session:1.7.1")
+
+    // Jellyfin's Media3 FFmpeg extension: software-decodes AC-3/E-AC-3/DTS/
+    // TrueHD/FLAC/etc. to PCM on phones and TVs without passthrough hardware.
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.6.1+2")
 
     // Room (metadata + URLs + progress only - never video bytes)
-    implementation("androidx.room:room-runtime:2.7.2")
-    implementation("androidx.room:room-ktx:2.7.2")
-    kapt("androidx.room:room-compiler:2.7.2")
+    implementation("androidx.room:room-runtime:2.8.5")
+    implementation("androidx.room:room-ktx:2.8.5")
+    ksp("androidx.room:room-compiler:2.8.5")
 
     // Retrofit + OkHttp + Jsoup
     implementation("com.squareup.retrofit2:retrofit:2.9.0")
     implementation("com.squareup.retrofit2:converter-gson:2.9.0")
+    implementation("com.google.code.gson:gson:2.13.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
     implementation("org.jsoup:jsoup:1.23.2")

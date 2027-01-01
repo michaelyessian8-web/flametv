@@ -186,10 +186,10 @@ class MediaServerService : Service() {
          * address - only trusted local radio links, never the internet.
          */
         fun pickBindAddresses(): List<InetAddress> {
-            val result = mutableListOf(InetAddress.getLoopbackAddress())
+            val result = mutableListOf(InetAddress.getByName("127.0.0.1"), InetAddress.getByName("::1"))
             try {
                 for (iface in NetworkInterface.getNetworkInterfaces().toList()) {
-                    if (!iface.isUp || iface.isLoopback) continue
+                    if (iface.isLoopback) continue
                     for (addr in iface.inetAddresses.toList()) {
                         if (addr is Inet4Address && addr.isSiteLocalAddress) {
                             result.add(addr)
@@ -198,6 +198,46 @@ class MediaServerService : Service() {
                 }
             } catch (e: Exception) {
                 // loopback only
+            }
+            return result.distinct()
+        }
+
+        /** This device's own IPv4 host addresses (loopback + site-local,
+         *  incl. the Wi-Fi Direct 192.168.49.1 when hosting). Used to tell
+         *  "my own server" apart from a LAN library host during sync. */
+        fun ownIpv4Hosts(): Set<String> {
+            val result = mutableSetOf("127.0.0.1", "localhost")
+            try {
+                for (iface in NetworkInterface.getNetworkInterfaces().toList()) {
+                    if (iface.isLoopback) continue
+                    for (addr in iface.inetAddresses.toList()) {
+                        if (addr is Inet4Address && addr.isSiteLocalAddress) {
+                            addr.hostAddress?.let(result::add)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                // loopback only
+            }
+            return result
+        }
+
+        /** Site-local IPv4 addresses on this device as probe URLs
+         *  (http://<ip>:<port>). Lets clients try the actual bound LAN
+         *  addresses directly instead of only hardcoded IPs. */
+        fun pickProbeBases(port: Int = PORT): List<String> {
+            val result = mutableListOf<String>()
+            try {
+                for (iface in NetworkInterface.getNetworkInterfaces().toList()) {
+                    if (iface.isLoopback) continue
+                    for (addr in iface.inetAddresses.toList()) {
+                        if (addr is Inet4Address && addr.isSiteLocalAddress) {
+                            result.add("http://${addr.hostAddress}:$port")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                // ignore
             }
             return result.distinct()
         }

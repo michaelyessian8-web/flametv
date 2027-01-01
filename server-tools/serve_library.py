@@ -27,13 +27,14 @@ import argparse
 import base64
 import hashlib
 import hmac
+from dataclasses import asdict
 import html
 import http.client
 import json
 import os
+import socket
 import select
 import shutil
-import socket
 import socketserver
 import struct
 import subprocess
@@ -45,7 +46,6 @@ import zipfile
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
-
 # "Play now" streaming sessions. Imported lazily-tolerant: if the module is
 # missing the library server still works exactly as before.
 try:
@@ -54,6 +54,180 @@ except Exception as _streams_error:  # noqa: BLE001
     _streams = None
     sys.stderr.write(
         "[serve_library] streaming disabled: %s\n" % _streams_error
+    )
+
+# Archive.org public-domain torrent search (lazy-tolerant import).
+try:
+    import archive_org_torrents as _arch_torrents
+except Exception as _arch_error:  # noqa: BLE001
+    _arch_torrents = None
+    sys.stderr.write(
+        "[serve_library] archive.org torrents disabled: %s\n" % _arch_error
+    )
+
+# Stremio addon registry + fan-out (lazy-tolerant import).
+try:
+    import stremio_addons as _stremio_addons
+except Exception as _sa_error:  # noqa: BLE001
+    _stremio_addons = None
+    sys.stderr.write(
+        "[serve_library] stremio addons disabled: %s\n" % _sa_error
+    )
+
+# YTS (Yify) movie torrents (lazy-tolerant import).
+try:
+    import yts_torrents as _yts_torrents
+except Exception as _yt_error:  # noqa: BLE001
+    _yts_torrents = None
+    sys.stderr.write(
+        "[serve_library] YTS torrents disabled: %s\n" % _yt_error
+    )
+
+
+# TorrentClaw torrents (lazy-tolerant import).
+try:
+    import torrentclaw_torrents as _torrentclaw_torrents
+except Exception as _tc_error:  # noqa: BLE001
+    _torrentclaw_torrents = None
+    sys.stderr.write(
+        "[serve_library] TorrentClaw torrents disabled: %s\n" % _tc_error
+    )
+
+# The Pirate Bay (apibay.org JSON behind search.php?q=...&cat=0).
+try:
+    import thepiratebay_torrents as _tpb_torrents
+except Exception as _tpb_error:  # noqa: BLE001
+    _tpb_torrents = None
+    sys.stderr.write(
+        "[serve_library] ThePirateBay torrents disabled: %s\n" % _tpb_error
+    )
+
+# TorBox debrid (lazy-tolerant import).
+try:
+    import torbox_torrents as _torbox_torrents
+except Exception as _tb_error:  # noqa: BLE001
+    _torbox_torrents = None
+    sys.stderr.write(
+        "[serve_library] TorBox debrid disabled: %s\n" % _tb_error
+    )
+
+_TORBOX_MAX_FILE_BYTES = 200 * 1024 * 1024 * 1024  # Standard guardrail: 200 GiB
+
+
+def _torbox_playback_score(candidate):
+    """Rank hardware-decodable HEVC/H.264/AV1 at 10-35 Mbps over raw remuxes.
+
+    Without duration metadata, a 1.5-40 GiB file is a good size proxy for
+    ~10-35 Mbps encodes (feature films ~9-31 GiB, episodes ~3-12 GiB).
+    """
+    hay = " ".join(str(candidate.get(k) or "") for k in (
+        "title", "quality", "provider", "url", "name"
+    )).lower()
+    size = int(candidate.get("size") or 0)
+    gib = size / float(1024 ** 3)
+    score = _stream_compat_bonus(candidate) * 2
+    if 1.5 <= gib <= 40.0:
+        score += 6
+    elif gib > 80.0:
+        score -= 6
+    if any(tok in hay for tok in ("hevc", "x265", "h265", "x264", "h264", "av1")):
+        score += 4
+    if any(tok in hay for tok in ("aac", "ac3", "eac3", "ddp", "dd5", "atmos")):
+        score += 2
+    if any(tok in hay for tok in ("remux", "bd50", "untouched", "truehd", "dts-hd")):
+        score -= 5
+    if candidate.get("torbox"):
+        score += 3
+    return score
+
+
+def _torbox_upgrade_candidates(candidates, client_ip):
+    """Replace batch-verified cached TorBox magnets with fresh direct links.
+
+    Guardrails for TorBox Standard:
+      - batch-verify hashes in ONE /torrents/checkcached call (no per-magnet spam)
+      - drop any file/entry over 200 GiB
+      - cap requestdl calls per /api/resolve so a resolve cannot stall or burn
+        API quota
+      - rank hardware-decodable mid-bitrate encodes ahead of raw remuxes
+    """
+    if _torbox_torrents is None or not _torbox_torrents.TORBOX_API_KEY:
+        return candidates
+
+    candidates[:] = [
+        _c for _c in candidates
+        if int(_c.get("size") or 0) <= _TORBOX_MAX_FILE_BYTES
+    ]
+
+    magnets = [
+        _c for _c in candidates
+        if str(_c.get("url", "")).startswith("magnet:")
+    ]
+    hashes = [_torbox_torrents.extract_info_hash(_c["url"]) for _c in magnets]
+    cached_map = _torbox_torrents.batch_check_cached(hashes) if hashes else {}
+    verified = bool(cached_map)
+
+    def _is_cached(_c):
+        return bool(cached_map.get(
+            _torbox_torrents.extract_info_hash(_c["url"]), {}
+        ).get("cached"))
+
+    ordered = sorted(
+        (_c for _c in magnets if _is_cached(_c)),
+        key=lambda _c: -_torbox_playback_score(_c),
+    )
+
+    def _apply_link(_c, _res):
+        if not _res.get("ok"):
+            _c.pop("torbox", None)
+            return False
+        file_size = int(_res.get("file_size") or 0)
+        if file_size > _TORBOX_MAX_FILE_BYTES:
+            _c["size"] = file_size
+            _c.pop("torbox", None)
+            return False
+        _c["url"] = _res["url"]
+        _c["torbox"] = True
+        _c["provider"] = (_c.get("provider", "") + " (TorBox)").strip()
+        if file_size:
+            _c["size"] = file_size
+        return True
+
+    upgraded = 0
+    limit = getattr(_torbox_torrents, "MAX_UPGRADES_PER_RESOLVE", 12)
+    for _c in ordered:
+        if upgraded >= limit:
+            break
+        upgraded += 1
+        _res = _torbox_torrents.get_download_link_ex(_c["url"], user_ip=client_ip)
+        if _apply_link(_c, _res):
+            continue
+        if _res.get("status") == "link_offline":
+            time.sleep(2)
+            _apply_link(_c, _torbox_torrents.get_download_link_ex(
+                _c["url"], user_ip=client_ip
+            ))
+
+    # With a successful checkcached batch, keep only direct links and
+    # batch-verified cached magnets: TorBox Standard streams cached items,
+    # never waits on peers for an uncached torrent.
+    if verified:
+        candidates[:] = [
+            _c for _c in candidates
+            if not str(_c.get("url", "")).startswith("magnet:") or _is_cached(_c)
+        ]
+    for _c in candidates:
+        _c["torbox_score"] = _torbox_playback_score(_c)
+    return candidates
+
+
+# AI optimization layer via Kilo Gateway (lazy-tolerant import).
+try:
+    import ai_assistant as _ai
+except Exception as _ai_error:  # noqa: BLE001
+    _ai = None
+    sys.stderr.write(
+        "[serve_library] AI assistant disabled: %s\n" % _ai_error
     )
 
 
@@ -69,6 +243,45 @@ _PROBE_CACHE = {}
 # 25 minutes) plus any stray/orphaned ffmpeg burning CPU that this
 # server spawned but lost track of.
 _active_transcodes = {}
+
+# Remote-control command queue: phone app posts commands via
+# POST /api/remote/send; the TV long-polls GET /api/remote/poll?since=<seq>.
+# Commands are local-only / token-gated and restricted to a strict allowlist.
+# Each entry: {"seq": int, "cmd": str, "op": str|None, "ms": int|None, "ts": float}
+_remote_cmds = []
+_remote_seq = 0
+_remote_lock = __import__("threading").Lock()
+_MAX_REMOTE_CMDS = 200
+
+
+def _remote_allow(op):
+    return op in {
+        "up", "down", "left", "right", "ok", "back", "home",
+        "play", "pause", "volup", "voldown", "seek", "stop", "menu",
+    }
+
+
+def _remote_push(cmd, op=None, ms=None):
+    global _remote_seq
+    with _remote_lock:
+        _remote_seq += 1
+        entry = {
+            "seq": _remote_seq,
+            "cmd": cmd,
+            "op": op,
+            "ms": int(ms) if ms else None,
+            "ts": time.time(),
+        }
+        _remote_cmds.append(entry)
+        # Cap the queue so a disconnected TV never lets it grow unbounded.
+        if len(_remote_cmds) > _MAX_REMOTE_CMDS:
+            del _remote_cmds[: len(_remote_cmds) - _MAX_REMOTE_CMDS]
+        return _remote_seq
+
+
+def _remote_pop(since):
+    with _remote_lock:
+        return [e for e in _remote_cmds if e["seq"] > since], _remote_seq
 
 
 def _kill_proc(proc, why):
@@ -146,6 +359,22 @@ _HW_DECODERS = {
     "mpeg2video": "mpeg2_mediacodec",
     "mpeg4": "mpeg4_mediacodec",
 }
+
+
+def _stream_compat_bonus(candidate):
+    """MP4/AAC tie-break for TorBox/direct candidate sorting (lowest risk)."""
+    if _streams is None:
+        return 0
+    try:
+        return _streams.playback_compat_bonus(
+            candidate.get("url", ""),
+            candidate.get("provider", ""),
+            candidate.get("quality", ""),
+            candidate.get("title", ""),
+            candidate.get("name", ""),
+        )
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def _find_binary(name):
@@ -312,13 +541,32 @@ def _apk_version_fields(path):
     return version_name, version_code
 
 
+def _mirrored_apk_path(directory):
+    """Newest FlameTV.apk across one directory or a list of directories."""
+    if isinstance(directory, (list, tuple)):
+        paths = [os.path.join(d or ".", "FlameTV.apk") for d in directory]
+    else:
+        paths = [os.path.join(directory or ".", "FlameTV.apk")]
+    existing = []
+    for path in paths:
+        try:
+            existing.append((os.stat(path).st_mtime, path))
+        except OSError:
+            pass
+    if not existing:
+        return None
+    return max(existing, key=lambda item: item[0])[1]
+
+
 def _mirrored_apk_info(directory):
     """Version/size/SHA-256 of the FlameTV.apk mirrored in [directory].
 
     Cached by (mtime, size) so repeat checks cost one stat. Returns None
     when no readable APK is mirrored.
     """
-    path = os.path.join(directory or ".", "FlameTV.apk")
+    path = _mirrored_apk_path(directory)
+    if path is None:
+        return None
     try:
         st = os.stat(path)
     except OSError:
@@ -394,8 +642,101 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
     # Set from env/file in main(); (user, password) or None = open server.
     credentials = None
 
+    def __init__(self, *args, directories=None, **kwargs):
+        if directories:
+            self.directories = list(directories)
+        super().__init__(*args, **kwargs)
+
+    def _root_dirs(self):
+        dirs = getattr(self, "directories", None)
+        if dirs:
+            return dirs
+        return [getattr(self, "directory", None) or "."]
+
+    def _relative_under_root(self, path):
+        real = os.path.realpath(path)
+        for root in self._root_dirs():
+            base = os.path.realpath(root)
+            if real == base:
+                return ""
+            if real.startswith(base + os.sep):
+                return os.path.relpath(real, base)
+        return ""
+
+    def translate_path(self, path):
+        # Resolve against every configured library folder (first match wins)
+        # without allowing traversal outside any root.
+        raw = path.split("?", 1)[0].split("#", 1)[0]
+        rel = unquote(raw, errors="surrogatepass")
+        parts = []
+        for seg in rel.split("/"):
+            if not seg or seg in (".", ".."):
+                continue
+            parts.append(seg)
+        fallback = None
+        for root in self._root_dirs():
+            base = os.path.realpath(root)
+            cand = os.path.realpath(os.path.join(base, *parts)) if parts else base
+            if cand != base and not cand.startswith(base + os.sep):
+                continue
+            if fallback is None:
+                fallback = cand
+            if os.path.exists(cand):
+                return cand
+        if fallback is not None:
+            return fallback
+        return os.path.join(self._root_dirs()[0], *parts)
+
     # -- auth -------------------------------------------------------------
+    def _is_local_client(self):
+        # Return True if the connecting IP is a private/LAN subnet that should
+        # be auto-authorized without needing a token. We trust devices on the
+        # same hotspot/LAN; remote/internet clients must present a valid token.
+        remote = self.client_address[0] if self.client_address else ""
+        # Hotspot/ LAN ranges
+        local_ranges = [
+            "127.0.0.1", "::1",
+            "192.168.", "169.254.",   # link-local
+            "10.", "10.0.0.0/8",
+            "172.16.", "172.31.",   # 172.16.0.0/12
+            "100.64.", "100.127.",  # CGNAT
+        ]
+        for r in local_ranges:
+            if remote.startswith(r):
+                return True
+        return False
+
+    def _server_token(self):
+        # Token can come from env var or a file written by the phone (auto-push).
+        t = os.environ.get("FLAMETV_AUTH_TOKEN", "").strip()
+        if t:
+            return t
+        try:
+            with open(os.path.expanduser("~/.flametv_auth_token")) as f:
+                return f.read().strip()
+        except Exception:
+            return ""
+
     def _authorized(self):
+        # If FLAMETV_AUTH_TOKEN is set: local/LAN clients are auto-authorized
+        # (any device that joins the hotspot works out of the box); remote/
+        # internet clients must present the token (Bearer header or ?token=
+        # query param for stream URLs that cannot carry headers).
+        token = self._server_token()
+        if token:
+            if self._is_local_client():
+                return True  # auto-authorized on hotspot/LAN
+            header = self.headers.get("Authorization", "")
+            if header.startswith("Bearer ") and hmac.compare_digest(header[7:].strip(), token):
+                return True
+            qs = self.path.split("?", 1)[1] if "?" in self.path else ""
+            for part in qs.split("&"):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    if k.strip().lower() == "token" and hmac.compare_digest(urllib.parse.unquote(v).strip(), token):
+                        return True
+            return False  # remote without token
+        # No token configured: fall back to Basic auth if set.
         if self.credentials is None:
             return True
         header = self.headers.get("Authorization", "")
@@ -555,7 +896,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         # auto-discovery over this same link).
         info = None
         try:
-            info = _mirrored_apk_info(getattr(self, "directory", None))
+            info = _mirrored_apk_info(self._root_dirs())
         except Exception:
             info = None
         ver = ""
@@ -608,8 +949,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         # APK directly (auth-exempt), and sideload it. No pre-existing
         # app, no typed server URL - just join DIRECT-FlameTV (or the
         # same LAN) and tap Install.
-        directory = getattr(self, "directory", None)
-        apk_path = os.path.join(directory or ".", "FlameTV.apk") if directory else None
+        apk_path = _mirrored_apk_path(self._root_dirs())
         if not apk_path or not os.path.isfile(apk_path):
             self.send_response(404)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -977,7 +1317,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
 
     # -- "Play now" torrent streaming --------------------------------------
     def _apk_version(self):
-        info = _mirrored_apk_info(self.directory)
+        info = _mirrored_apk_info(self._root_dirs())
         if info is None:
             self._send_json({"ok": False, "detail": "no mirrored APK"}, 404)
             return
@@ -1034,6 +1374,38 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             body = "(no direct_proxy.log yet - the phone-side proxy has not run)\n"
         self._send_text(body)
 
+    def _ffprobe_av_probe(self, url):
+        """Measure audio/video start_time delta with ffprobe (best-effort).
+
+        Only private/loopback hosts and the known TorBox stream host are
+        allowed, so this local-only endpoint cannot be used as an SSRF probe.
+        """
+        if not shutil.which("ffprobe"):
+            return None
+        try:
+            parsed = urllib.parse.urlparse(url)
+            host = (parsed.hostname or "").lower()
+            allowed = (
+                host in ("127.0.0.1", "localhost", "::1", "api.torbox.app")
+                or host.startswith("192.168.")
+                or host.startswith("10.")
+                or host.startswith("172.16.")
+                or host.startswith("172.31.")
+            )
+            if parsed.scheme not in ("http", "https") or not allowed:
+                return None
+            cmd = [
+                "ffprobe", "-v", "error", "-protocol_whitelist", "file,http,https,tcp,tls",
+                "-show_entries", "stream=codec_type,codec_name,start_time,duration",
+                "-of", "json", url,
+            ]
+            out = subprocess.check_output(
+                cmd, timeout=8, stderr=subprocess.DEVNULL, text=True
+            )
+            return json.loads(out)
+        except Exception:  # noqa: BLE001 - ffprobe is strictly best-effort
+            return None
+
     def _read_json_body(self):
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -1057,43 +1429,66 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _copy_growing_file(self, handle, sid, start, size, available):
-        """Stream a file that is still downloading, pausing at the frontier.
+    def _proxy_torrserver_stream(self, target, sid):
+        """Proxy one stream request to TorrServer on loopback.
 
-        ExoPlayer's first progressive request has no Range header, so this
-        keeps the response open and writes bytes as they arrive. A stall
-        longer than the client read timeout simply ends the response; the
-        player reconnects with a fresh Range request.
+        TorrServer (127.0.0.1:8090, never LAN-facing) serves the file with
+        full Range support and holds the response open until the requested
+        pieces arrive, prioritising whatever the player is reading - this
+        replaces the old sequential-download frontier serving entirely.
+        Status/headers pass through; the body streams chunk by chunk.
         """
-        handle.seek(start)
-        pos = start
-        stalled = 0.0
-        while pos < size:
-            if pos >= available:
-                info = _streams.file_info(sid, touch=True)
-                if info:
-                    available = info[2]
-                if pos >= available:
-                    if available >= size:
-                        break
-                    time.sleep(0.25)
-                    stalled += 0.25
-                    if stalled >= 20.0:
-                        break
-                    continue
-            to_read = min(256 * 1024, available - pos)
-            try:
-                chunk = handle.read(to_read)
-            except OSError:
-                break
-            if not chunk:
-                break
-            try:
+        ts_url = os.environ.get("FLAMETV_TORRSERVER_URL") or "http://127.0.0.1:8090"
+        hostport = ts_url.split("://", 1)[-1].rstrip("/")
+        ts_host, _, ts_port = hostport.partition(":")
+        try:
+            ts_port = int(ts_port or 8090)
+        except ValueError:
+            ts_port = 8090
+        upstream_path = "/stream/%s?link=%s&index=%s&play" % (
+            urllib.parse.quote(target["name"]),
+            urllib.parse.quote(str(target["hash"])),
+            target["fileId"],
+        )
+        headers = {}
+        range_header = self.headers.get("Range", "")
+        if range_header:
+            headers["Range"] = range_header
+        conn = http.client.HTTPConnection(ts_host, ts_port, timeout=120)
+        try:
+            conn.request(self.command, upstream_path, headers=headers)
+            resp = conn.getresponse()
+        except (OSError, http.client.HTTPException):
+            self._stream_not_ready()
+            conn.close()
+            return
+        self.send_response(resp.status)
+        for name in ("Content-Type", "Content-Length", "Content-Range",
+                     "Accept-Ranges", "Etag", "Last-Modified"):
+            value = resp.getheader(name)
+            if value is not None:
+                self.send_header(name, value)
+        self.send_header("Cache-Control", "no-store")
+        if resp.getheader("Content-Length") is None:
+            # Chunked/close-delimited upstream: mirror that downstream.
+            self.send_header("Connection", "close")
+            self.close_connection = True
+        self.end_headers()
+        if self.command == "HEAD":
+            conn.close()
+            return
+        try:
+            while True:
+                chunk = resp.read(256 * 1024)
+                if not chunk:
+                    break
                 self.wfile.write(chunk)
-            except (BrokenPipeError, ConnectionResetError, OSError):
-                break
-            pos += len(chunk)
-            stalled = 0.0
+        except (BrokenPipeError, ConnectionResetError, OSError,
+                http.client.HTTPException):
+            pass
+        finally:
+            conn.close()
+            _streams.status(sid, touch=True)
 
     def _serve_stream(self):
         raw = unquote(self.path.split("?", 1)[0])
@@ -1102,116 +1497,18 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             self.send_error(404)
             return
         sid = parts[2]
-        info = _streams.file_info(sid, touch=True)
-        if not info:
+        target = _streams.stream_target(sid, touch=True)
+        if not target:
             self.send_error(404, "stream is not ready")
             return
-        path, size, available, rel = info
-        if (
-            not path
-            or not _streams.is_allowed_path(path)
-            or size <= 0
-        ):
-            self.send_error(404, "stream file missing")
-            return
-        if not os.path.isfile(path):
-            # Metadata is ready but Transmission has not created the file
-            # yet (or is mid-move from the incomplete folder).
-            self._stream_not_ready()
-            return
         if (self._query_params().get("tr") or [""])[0] == "1":
-            # Device cannot decode the source: transcode the stream file
-            # in place (same file the direct path above would serve).
-            self._serve_transcode(forced_path=path)
-            return
-
-        range_header = self.headers.get("Range", "")
-        start, end, partial = 0, size - 1, False
-        if range_header.startswith("bytes="):
-            spec = range_header[len("bytes="):].split(",", 1)[0].strip()
-            a, _, b = spec.partition("-")
-            try:
-                if a == "":
-                    n = int(b)
-                    if 1 <= n <= size:
-                        start, partial = size - n, True
-                else:
-                    start = int(a)
-                    if b:
-                        end = int(b)
-                    partial = True
-            except ValueError:
-                partial = False
-        if partial and (start < 0 or start >= size or end < start):
-            self.send_response(416)
-            self.send_header("Content-Range", f"bytes */{size}")
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
-        end = min(end, size - 1)
-        if start >= available:
-            # Give the downloader a short chance to catch up (seek just past
-            # the buffer). Beyond that, ask the player to retry later.
-            deadline = time.time() + 15.0
-            while time.time() < deadline:
-                time.sleep(0.4)
-                fresh = _streams.file_info(sid, touch=True)
-                if fresh:
-                    available = fresh[2]
-                if available > start:
-                    break
-            if start >= available:
-                self._stream_not_ready()
+            # Device cannot decode the source: transcode the TorrServer
+            # cache copy in place when it exists on disk.
+            cache_file = _streams.local_cache_file(sid)
+            if cache_file and _streams.is_allowed_path(cache_file):
+                self._serve_transcode(forced_path=cache_file)
                 return
-
-        mime = self.guess_type(rel or path)
-        try:
-            handle = open(path, "rb")
-        except OSError:
-            self.send_error(404, "stream file missing")
-            return
-
-        if partial:
-            end = min(end, available - 1)
-            self._range_remaining = end - start + 1
-            self.send_response(206)
-            self.send_header("Content-Type", mime)
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-            self.send_header("Content-Length", str(end - start + 1))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            if self.command == "HEAD":
-                handle.close()
-                return
-            handle.seek(start)
-            try:
-                self.copyfile(handle, self.wfile)
-            finally:
-                handle.close()
-            return
-
-        # No Range: ExoPlayer's initial progressive request. Stream live,
-        # including bytes downloaded after the response starts.
-        self._range_remaining = None
-        # The growing loop may end early at the download frontier with
-        # fewer bytes than Content-Length promises, so this response is
-        # always close-delimited under HTTP/1.1 keep-alive.
-        self.close_connection = True
-        self.send_response(200)
-        self.send_header("Content-Type", mime)
-        self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Content-Length", str(size))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Connection", "close")
-        self.end_headers()
-        if self.command == "HEAD":
-            handle.close()
-            return
-        try:
-            self._copy_growing_file(handle, sid, 0, size, available)
-        finally:
-            handle.close()
+        self._proxy_torrserver_stream(target, sid)
 
     def _privacy_status(self):
         path = os.path.join(
@@ -1255,7 +1552,9 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             )
             return
         payload = self._read_json_body()
-        if clean == "/stream/start":
+        if clean == "/stream/candidates":
+            self._send_json(_streams.search_candidates(payload))
+        elif clean == "/stream/start":
             self._send_json(_streams.start(payload))
         elif clean == "/stream/stop":
             self._send_json(_streams.stop(str(payload.get("id") or "")))
@@ -1392,6 +1691,15 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 pass
 
     def do_POST(self):
+        try:
+            self._do_post_body()
+        except Exception as error:  # noqa: BLE001
+            try:
+                self._send_json({"ok": False, "error": str(error)}, 500)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _do_post_body(self):
         if self._is_absolute_uri():
             self._proxy_http()
             return
@@ -1400,6 +1708,110 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             if self._require_auth():
                 self._proxy_log(True)
             return
+        if clean == "/api/auth/token":
+            # Local-only: phone pushes its generated token so the host
+            # picks it up without manual env-var editing.
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            try:
+                body = self._read_json_body()
+                token = str(body.get("token") or "").strip()
+                if not token:
+                    self._send_json({"ok": False, "detail": "missing token"}, 400)
+                    return
+                path = os.path.expanduser("~/.flametv_auth_token")
+                with open(path, "w") as f:
+                    f.write(token)
+                os.environ["FLAMETV_AUTH_TOKEN"] = token
+                self._send_json({"ok": True})
+            except Exception as error:  # noqa: BLE001
+                self._send_json({"ok": False, "detail": str(error)}, 500)
+            return
+        if clean == "/api/remote/send":
+            # Phone app pushes a remote-control command; TV polls /api/remote/poll.
+            # Local-only / token-gated; strict command allowlist.
+            if not self._authorized():
+                self._send_json({"ok": False, "detail": "unauthorized"}, 401)
+                return
+            try:
+                body = self._read_json_body()
+                cmd = str(body.get("cmd") or "ctl").strip()
+                op = str(body.get("op") or "").strip()
+                ms = body.get("ms")
+                if cmd not in ("cast", "ctl") or (cmd == "ctl" and not _remote_allow(op)):
+                    self._send_json({"ok": False, "detail": "bad command"}, 400)
+                    return
+                _remote_push(cmd, op=op, ms=ms)
+                self._send_json({"ok": True, "seq": _remote_seq})
+            except Exception as error:  # noqa: BLE001
+                self._send_json({"ok": False, "detail": str(error)}, 500)
+            return
+        if clean == "/api/torbox/key":
+            # Local-only: phone pushes its TorBox API key; TV fetches it.
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            try:
+                body = self._read_json_body()
+                key = str(body.get("key") or "").strip()
+                if not key:
+                    self._send_json({"ok": False, "detail": "missing key"}, 400)
+                    return
+                path = os.path.expanduser("~/.flametv_torbox_key")
+                with open(path, "w") as f:
+                    f.write(key)
+                self._send_json({"ok": True})
+            except Exception as error:  # noqa: BLE001
+                self._send_json({"ok": False, "detail": str(error)}, 500)
+            return
+        if clean == "/api/torbox/device/token":
+            if self._require_auth():
+                try:
+                    body = self._read_json_body()
+                    dc = str(body.get("device_code") or "").strip()
+                    if _torbox_torrents is None:
+                        self._send_json({"ok": False, "detail": "torbox module unavailable"}, 503)
+                    else:
+                        token = _torbox_torrents.poll_device_token(dc)
+                        if token:
+                            self._send_json({"ok": True, "token": token})
+                        else:
+                            self._send_json({"ok": True, "pending": True})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "detail": str(error)}, 500)
+            return
+        if clean == "/api/addons/toggle":
+            if self._require_auth():
+                try:
+                    body = self._read_json_body()
+                    if _stremio_addons is None:
+                        self._send_json({"ok": False, "detail": "addon module unavailable"}, 503)
+                    else:
+                        reg = _stremio_addons.get_registry()
+                        aid = str(body.get("id") or "").strip()
+                        enabled = bool(body.get("enabled", True))
+                        ok = reg.toggle(aid, enabled)
+                        reg.save()
+                        self._send_json({"ok": ok, "id": aid, "enabled": enabled})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "detail": str(error)}, 500)
+            return
+        if clean == "/api/addons/reset":
+            if self._require_auth():
+                try:
+                    body = self._read_json_body()
+                    if _stremio_addons is None:
+                        self._send_json({"ok": False, "detail": "addon module unavailable"}, 503)
+                    else:
+                        reg = _stremio_addons.get_registry()
+                        aid = str(body.get("id") or "").strip() or None
+                        count = reg.reset(aid)
+                        reg.save()
+                        self._send_json({"ok": True, "reset": count})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "detail": str(error)}, 500)
+            return
         if not clean.startswith("/stream/"):
             self.send_error(404)
             return
@@ -1407,6 +1819,40 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             self._do_stream_post()
 
     def do_GET(self):
+        try:
+            self._do_get_body()
+        except Exception as error:  # noqa: BLE001
+            try:
+                self._send_json({"ok": False, "error": str(error)}, 500)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _library_version(self):
+        """Cheap fingerprint of all library folders so clients detect changes."""
+        import os as _os
+        roots = [p for p in _os.environ.get("SERVE_DIRS", "").split("\n") if p]
+        if not roots:
+            root = os.environ.get("FLAMETV_MEDIA_DIR", "/media/filth/MOVIES2")
+            roots = [_os.environ.get("SERVE_DIR", root)]
+        count = 0
+        newest = 0.0
+        for root in roots:
+            try:
+                for dirpath, _, files in _os.walk(root):
+                    for fn in files:
+                        try:
+                            st = _os.stat(_os.path.join(dirpath, fn))
+                            count += 1
+                            if st.st_mtime > newest:
+                                newest = st.st_mtime
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+        return f"{count}:{int(newest)}"
+
+    def _do_get_body(self):
+        global _streams
         if self._is_absolute_uri():
             self._proxy_http()
             return
@@ -1420,13 +1866,170 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             self.send_header("Location", "/install")
             self.end_headers()
             return
+        if clean == "/api/torbox/key":
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            try:
+                with open(os.path.expanduser("~/.flametv_torbox_key")) as f:
+                    key = f.read().strip()
+                self._send_json({"ok": True, "key": key})
+            except Exception:
+                self._send_json({"ok": True, "key": ""})
+            return
+        if clean == "/api/torbox/library":
+            # Local-only TorBox cloud list fetched by the host (which always
+            # has outbound internet + the valid key) so TVs/phones on the
+            # direct hotspot never depend on their own DNS/internet route.
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            try:
+                import urllib.request
+                with open(os.path.expanduser("~/.flametv_torbox_key")) as f:
+                    key = f.read().strip()
+                if not key:
+                    self._send_json({"ok": True, "key": "", "data": []})
+                    return
+                req = urllib.request.Request(
+                    "https://api.torbox.app/v1/api/torrents/mylist",
+                    headers={"Authorization": "Bearer " + key,
+                             "User-Agent": "FlameTV/1.7"})
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    payload = json.load(resp)
+                # Include the key so client devices use the same valid key
+                # for direct playback permalinks.
+                payload["ok"] = True
+                payload["key"] = key
+                self._send_json(payload)
+            except Exception as error:  # noqa: BLE001
+                self._send_json({"ok": False, "detail": str(error)}, 502)
+            return
+        if clean == "/api/library/version":
+            # Local-only library fingerprint for instant-change detection.
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            self._send_json({"ok": True, "version": self._library_version()})
+            return
+        if clean == "/api/library/stream":
+            # Server-Sent Events: push the current library version immediately
+            # and re-push whenever it changes (new/removed/renamed files).
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            import json as _json
+            import time as _time
+            self.close_connection = False
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            last = self._library_version()
+            try:
+                self.wfile.write(b"data: " + _json.dumps({"version": last}).encode() + b"\n\n")
+                self.wfile.flush()
+                while True:
+                    _time.sleep(1)
+                    v = self._library_version()
+                    if v != last:
+                        last = v
+                        self.wfile.write(b"data: " + _json.dumps({"version": v}).encode() + b"\n\n")
+                        self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            return
+        if clean == "/api/ai/title":
+            # Local-only AI title cleanup (Kilo Gateway via ai_assistant).
+            # Returns clean title/year/media_type for a messy filename.
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            name = (q.get("name") or q.get("title") or [""])[0].strip()
+            if not name:
+                self._send_json({"ok": False, "detail": "missing name"}, 400)
+                return
+            result = {}
+            if _ai is not None and _ai.ai_enabled():
+                parsed = _ai.ai_parse_search_query(name) or {}
+                # ai_parse_search_query extracts natural-language queries;
+                # for filenames also ask for an optimized title string.
+                rewritten = _ai.ai_rewrite_query(name)
+                title = str(parsed.get("title") or rewritten or name).strip()
+                result = {
+                    "title": title,
+                    "year": parsed.get("year"),
+                    "media_type": parsed.get("media_type", ""),
+                }
+            self._send_json({"ok": True, **result})
+            return
+        if clean == "/api/ai/sync":
+            # Local-only AI A/V sync estimate (ffprobe start_time + Kilo AI).
+            # Positive offset_ms = delay audio relative to video.
+            if not self._is_local_client():
+                self._send_json({"ok": False, "detail": "local only"}, 403)
+                return
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            name = (q.get("name") or q.get("title") or [""])[0].strip()
+            url = (q.get("url") or [""])[0].strip()
+            probe = None
+            if url and _ai is not None:
+                probe = self._ffprobe_av_probe(url)
+            result = {"offset_ms": 0, "source": "none"}
+            if _ai is not None and _ai.ai_enabled():
+                result = _ai.ai_estimate_av_sync(name, url, probe) or result
+            self._send_json({"ok": True, **result})
+            return
         if clean in ("/healthz", "/health"):
             self._health()
+            return
+        if clean == "/api/torbox/device/start":
+            if self._require_auth():
+                try:
+                    if _torbox_torrents is None:
+                        self._send_json({"ok": False, "detail": "torbox module unavailable"}, 503)
+                    else:
+                        info = _torbox_torrents.start_device_code()
+                        if info is None:
+                            self._send_json({"ok": False, "detail": "failed to start device code flow"}, 500)
+                        else:
+                            self._send_json({"ok": True, **info})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "detail": str(error)}, 500)
+            return
+        if clean == "/api/torbox/device/status":
+            if self._require_auth():
+                try:
+                    if _torbox_torrents is None:
+                        self._send_json({"ok": False, "detail": "torbox module unavailable"}, 503)
+                    else:
+                        key = _torbox_torrents.TORBOX_API_KEY
+                        self._send_json({"ok": True, "authenticated": bool(key), "key_prefix": (key[:8] + "...") if key else ""})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "detail": str(error)}, 500)
             return
         if clean in ("/download",):
             self._download_page(True)
             return
         if clean in ("/install", "/install.apk"):
+            # APK bootstrap is LOCAL-ONLY: a device must join the hotspot
+            # (or LAN) to install. Remote/internet clients get 403 - the
+            # public install path is deliberately closed so tokens are
+            # never handed to uncontrolled installs.
+            if not self._is_local_client():
+                self.send_response(403)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                body = b"Install is only available on the local network. Join the FlameServer-Direct hotspot."
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(body)
+                return
             self._serve_install_apk()
             return
         if self.path.split("?", 1)[0].rstrip("/") == "/flametv-version.json":
@@ -1439,6 +2042,538 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         if self.path.split("?", 1)[0].rstrip("/") == "/proxy-log":
             if self._require_auth():
                 self._proxy_log(False)
+            return
+        if self.path.split("?", 1)[0].rstrip("/") == "/api/resolve":
+            if self._require_auth():
+                _client_ip = self.client_address[0]
+                qp = self._query_params()
+                media_type = (qp.get("mediaType") or ["movie"])[0].lower()
+                imdb_id = (qp.get("imdbId") or [""])[0].strip()
+                season = (qp.get("season") or [""])[0].strip()
+                episode = (qp.get("episode") or [""])[0].strip()
+                # AI query tracking: initialized before the no-imdbId branch so
+                # they're defined regardless of whether imdbId was provided.
+                _title_for_ai = (qp.get("title") or [""])[0].strip()
+                _title = _title_for_ai
+                _query_raw = _title_for_ai
+                _query_normalized = _title_for_ai
+                _ai_used = False
+                if not imdb_id:
+                    if _title and _ai is not None:
+                        try:
+                            _query_normalized = _ai.ai_rewrite_query(_title) or _title
+                            if _query_normalized != _title:
+                                _ai_used = True
+                        except Exception:  # noqa: BLE001
+                            _query_normalized = _title
+                    if _title:
+                        try:
+                            import urllib.request as _ur, urllib.parse as _up
+                            _ctype = "series" if media_type in ("tv", "series") else "movie"
+                            _c_url = f"https://v3-cinemeta.strem.io/catalog/{_ctype}/top/search={_up.quote(_query_normalized)}.json"
+                            with _ur.urlopen(_c_url, timeout=10) as _cr:
+                                _metas = (json.loads(_cr.read().decode("utf-8", errors="replace")).get("metas") or [])
+                            if _metas:
+                                imdb_id = str(_metas[0].get("imdb_id") or _metas[0].get("id") or "").strip()
+                        except Exception:
+                            pass
+                # Archive.org public-domain torrents: searched by title alone
+                # (no imdbId needed). Fail-fast: never blocks other sources.
+                _arch_candidates = []
+                _arch_query = (locals().get('_query_normalized') or locals().get('_title') or locals().get('title') or (qs.get('title', [''])[0] if 'qs' in locals() else '')).strip()
+                if _arch_query and _arch_torrents is not None:
+                    try:
+                        _arch = _arch_torrents.search_archive_org_torrents(
+                            title=_arch_query, max_results=8
+                        )
+                        _arch_candidates = [
+                            {
+                                "url": _c.get("torrent_url") or "",
+                                "provider": "archive.org",
+                                "quality": (_c.get("label") or "") + (
+                                    f" [{_c.get('size')} bytes]" if _c.get("size") else ""
+                                ),
+                                "archive_org": True,
+                            }
+                            for _c in _arch
+                        ]
+                    except Exception:  # noqa: BLE001
+                        _arch_candidates = []
+
+                # YTS (Yify) movie torrents: searched by title alone (no imdbId
+                # needed). Fail-fast: never blocks other sources.
+                _yts_candidates = []
+                if _arch_query and _yts_torrents is not None:
+                    try:
+                        _yts = _yts_torrents.search_yts_torrents(
+                            title=_arch_query, max_results=8
+                        )
+                        for _c in _yts:
+                            _link = _c.get("magnet") or ""
+                            if not _link:
+                                continue
+                            _yts_candidates.append({
+                                "url": _link,
+                                "provider": "YTS",
+                                "quality": (_c.get("label") or "") + (
+                                    f" [{_c.get('size') // (1024*1024)} MB]"
+                                    if _c.get("size") else ""
+                                ),
+                                "yts": True,
+                            })
+                    except Exception:  # noqa: BLE001
+                        _yts_candidates = []
+                # Merge YTS into arch candidates for the no-imdbId path.
+                _arch_candidates = _arch_candidates + _yts_candidates
+
+                # TorrentClaw: searched by title (no imdbId needed).
+                # Fail-fast: never blocks other sources.
+                _tc_candidates = []
+                if _arch_query and _torrentclaw_torrents is not None:
+                    try:
+                        _tc = _torrentclaw_torrents.search_torrentclaw(
+                            title=_arch_query, max_results=8
+                        )
+                        for _c in _tc:
+                            _link = _c.get("magnet") or ""
+                            if not _link:
+                                continue
+                            _tc_candidates.append({
+                                "url": _link,
+                                "provider": "TorrentClaw",
+                                "quality": (_c.get("label") or "") + (
+                                    f" [{_c.get('size') // (1024*1024)} MB]"
+                                    if _c.get("size") else ""
+                                ),
+                                "torrentclaw": True,
+                            })
+                    except Exception:  # noqa: BLE001
+                        _tc_candidates = []
+                _arch_candidates = _arch_candidates + _tc_candidates
+
+                # The Pirate Bay: search.php?q=<title>&cat=0 via apibay.org JSON.
+                _tpb_candidates = []
+                if _arch_query and _tpb_torrents is not None:
+                    try:
+                        _tpb_season = int(season) if season.isdigit() else None
+                        _tpb_episode = int(episode) if episode.isdigit() else None
+                        for _c in _tpb_torrents.search_thepiratebay(
+                            title=_arch_query, season=_tpb_season,
+                            episode=_tpb_episode, max_results=10,
+                        ):
+                            _tpb_candidates.append({
+                                "url": _c["magnet"],
+                                "provider": "ThePirateBay",
+                                "quality": _c["label"],
+                                "size": _c.get("size") or 0,
+                                "thepiratebay": True,
+                            })
+                    except Exception:  # noqa: BLE001
+                        _tpb_candidates = []
+                _arch_candidates = _arch_candidates + _tpb_candidates
+
+                # TorBox: upgrade magnet links to fresh direct download links
+                # (file_id-selected, user_ip-pinned CDN) at play time.
+                try:
+                    if _streams is not None:
+                        _arch_candidates[:] = [
+                            _c for _c in _arch_candidates
+                            if _streams._is_compatible_source(
+                                _c.get("title", ""), _c.get("url", ""))
+                        ]
+                    _torbox_upgrade_candidates(_arch_candidates, _client_ip)
+                except Exception:  # noqa: BLE001
+                    pass
+                # Sort: TorBox-cached direct sources first, then magnets, then others
+                _arch_candidates.sort(key=lambda c: (
+                    0 if c.get("torbox") else 1,
+                    0 if not str(c.get("url", "")).startswith("magnet:") else 1,
+                    -c.get("torbox_score", _stream_compat_bonus(c)),
+                ))
+
+                # AI re-ranking: ask Kilo Gateway to order candidates by likely
+                # playback quality. Falls back to heuristic ranking if AI is
+                # disabled/unreachable.
+                if _ai is not None and _ai.ai_enabled() and _arch_candidates:
+                    try:
+                        _ranked = _ai.ai_rank_streams(_arch_candidates, _title)
+                        if _ranked:
+                            _arch_candidates = _ranked
+                            _ai_used = True
+                    except Exception:  # noqa: BLE001
+                        pass
+
+                if not imdb_id:
+                    if _arch_candidates:
+                        _client_host = (self.headers.get("Host") or "192.168.50.1").split(":")[0]
+                        self._send_json({
+                            "streamUrl": _arch_candidates[0]["url"],
+                            "provider": _arch_candidates[0]["provider"],
+                            "quality": _arch_candidates[0]["quality"],
+                            "streams": _arch_candidates,
+                            "query_raw": _query_raw,
+                            "query_normalized": _query_normalized,
+                            "ai_used": _ai_used,
+                        })
+                    else:
+                        self._send_json({"error": "missing imdbId"}, 400)
+                    return
+
+                # Stremio addon fan-out: query all enabled addons in parallel,
+                # deduplicate, cap, and rank. Never blocks /api/resolve on a
+                # single broken addon.
+                _client_host = (self.headers.get("Host") or "192.168.50.1").split(":")[0]
+                try:
+                    if _stremio_addons is None:
+                        self._send_json({"error": "addon module unavailable"}, 503)
+                    else:
+                        req = {
+                            "imdbId": imdb_id,
+                            "mediaType": media_type,
+                            "tmdbId": str(qp.get("tmdbId") or [""])[0].strip() or "",
+                            "season": season,
+                            "episode": episode,
+                        }
+                        _addon_streams = _stremio_addons.fetch_streams_cached(req)
+                        # TorBox: upgrade magnet links to fresh direct links.
+                        try:
+                            if _streams is not None:
+                                _addon_streams[:] = [
+                                    _c for _c in _addon_streams
+                                    if _streams._is_compatible_source(
+                                        _c.get("title", ""), _c.get("url", ""))
+                                ]
+                            _torbox_upgrade_candidates(_addon_streams, _client_ip)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        # Sort cached/direct first, then hardware-decodable quality
+                        _addon_streams.sort(key=lambda c: (
+                            0 if c.get("torbox") else 1,
+                            0 if not str(c.get("url", "")).startswith("magnet:") else 1,
+                            -c.get("torbox_score", _stream_compat_bonus(c)),
+                        ))
+                        if not _addon_streams:
+                            # Fallback: try YTS (Yify) movie torrents by title
+                            # when no Stremio addon returned results.
+                            _yts_fallback = []
+                            if _yts_torrents is not None and _title:
+                                try:
+                                    _yts = _yts_torrents.search_yts_torrents(
+                                        title=_title, max_results=8
+                                    )
+                                    for _c in _yts:
+                                        _link = _c.get("magnet") or ""
+                                        if not _link:
+                                            continue
+                                        _yts_fallback.append({
+                                            "url": _link,
+                                            "provider": "YTS",
+                                            "quality": (_c.get("label") or "") + (
+                                                f" [{_c.get('size') // (1024*1024)} MB]"
+                                                if _c.get("size") else ""
+                                            ),
+                                            "yts": True,
+                                        })
+                                except Exception:  # noqa: BLE001
+                                    _yts_fallback = []
+                            # TorBox: upgrade YTS magnets to fresh direct links.
+                            try:
+                                if _streams is not None:
+                                    _yts_fallback[:] = [
+                                        _c for _c in _yts_fallback
+                                        if _streams._is_compatible_source(
+                                            _c.get("title", ""), _c.get("url", ""))
+                                    ]
+                                _torbox_upgrade_candidates(_yts_fallback, _client_ip)
+                            except Exception:  # noqa: BLE001
+                                pass
+                            # The Pirate Bay (search.php?q=<title>&cat=0) is
+                            # always included alongside any YTS fallback.
+                            if _title and _tpb_torrents is not None:
+                                try:
+                                    _tpb_season = int(season) if season.isdigit() else None
+                                    _tpb_episode = int(episode) if episode.isdigit() else None
+                                    for _c in _tpb_torrents.search_thepiratebay(
+                                        title=_title, season=_tpb_season,
+                                        episode=_tpb_episode, max_results=10,
+                                    ):
+                                        _yts_fallback.append({
+                                            "url": _c["magnet"],
+                                            "provider": "ThePirateBay",
+                                            "quality": _c["label"],
+                                            "thepiratebay": True,
+                                        })
+                                except Exception:  # noqa: BLE001
+                                    pass
+                            _yts_fallback.sort(key=lambda c: (
+                                0 if c.get("torbox") else 1,
+                                0 if not str(c.get("url", "")).startswith("magnet:") else 1,
+                                -c.get("torbox_score", _stream_compat_bonus(c)),
+                            ))
+                            if _yts_fallback:
+                                self._send_json({
+                                    "streamUrl": _yts_fallback[0]["url"],
+                                    "provider": _yts_fallback[0]["provider"],
+                                    "quality": _yts_fallback[0]["quality"],
+                                    "streams": _yts_fallback,
+                                    "query_raw": _query_raw,
+                                    "query_normalized": _query_normalized,
+                                    "ai_used": _ai_used,
+                                })
+                            else:
+                                    # Fallback: try TorrentClaw by title
+                                    _tc_fallback = []
+                                    if _torrentclaw_torrents is not None and _title:
+                                        try:
+                                            _tc = _torrentclaw_torrents.search_torrentclaw(
+                                                title=_title, max_results=8
+                                            )
+                                            for _c in _tc:
+                                                _link = _c.get("magnet") or ""
+                                                if not _link:
+                                                    continue
+                                                _tc_fallback.append({
+                                                    "url": _link,
+                                                    "provider": "TorrentClaw",
+                                                    "quality": (_c.get("label") or "") + (
+                                                        f" [{_c.get('size') // (1024*1024)} MB]"
+                                                        if _c.get("size") else ""
+                                                    ),
+                                                    "torrentclaw": True,
+                                                })
+                                        except Exception:  # noqa: BLE001
+                                            _tc_fallback = []
+                                    if _title and _tpb_torrents is not None:
+                                        try:
+                                            _tpb_season = int(season) if season.isdigit() else None
+                                            _tpb_episode = int(episode) if episode.isdigit() else None
+                                            for _c in _tpb_torrents.search_thepiratebay(
+                                                title=_title, season=_tpb_season,
+                                                episode=_tpb_episode, max_results=10,
+                                            ):
+                                                _tc_fallback.append({
+                                                    "url": _c["magnet"],
+                                                    "provider": "ThePirateBay",
+                                                    "quality": _c["label"],
+                                                    "thepiratebay": True,
+                                                })
+                                        except Exception:  # noqa: BLE001
+                                            pass
+                                    if _tc_fallback:
+                                        self._send_json({
+                                            "streamUrl": _tc_fallback[0]["url"],
+                                            "provider": _tc_fallback[0]["provider"],
+                                            "quality": _tc_fallback[0]["quality"],
+                                            "streams": _tc_fallback,
+                                            "query_raw": _query_raw,
+                                            "query_normalized": _query_normalized,
+                                            "ai_used": _ai_used,
+                                        })
+                                    else:
+                                        _tpb_fallback = []
+                                        if _tpb_torrents is not None and _title:
+                                            try:
+                                                _tpb_season = int(season) if season.isdigit() else None
+                                                _tpb_episode = int(episode) if episode.isdigit() else None
+                                                for _c in _tpb_torrents.search_thepiratebay(
+                                                    title=_title, season=_tpb_season,
+                                                    episode=_tpb_episode, max_results=10,
+                                                ):
+                                                    _tpb_fallback.append({
+                                                        "url": _c["magnet"],
+                                                        "provider": "ThePirateBay",
+                                                        "quality": _c["label"],
+                                                        "thepiratebay": True,
+                                                    })
+                                            except Exception:  # noqa: BLE001
+                                                _tpb_fallback = []
+                                        if _tpb_fallback:
+                                            self._send_json({
+                                                "streamUrl": _tpb_fallback[0]["url"],
+                                                "provider": _tpb_fallback[0]["provider"],
+                                                "quality": _tpb_fallback[0]["quality"],
+                                                "streams": _tpb_fallback,
+                                                "query_raw": _query_raw,
+                                                "query_normalized": _query_normalized,
+                                                "ai_used": _ai_used,
+                                            })
+                                        else:
+                                            self._send_json({"error": "no stream found"}, 404)
+                        else:
+                            def _rewrite_addon_host(_url):
+                                try:
+                                    _p = urllib.parse.urlsplit(_url)
+                                except Exception:
+                                    return _url
+                                if _p.hostname in ("127.0.0.1", "localhost"):
+                                    return urllib.parse.urlunsplit(
+                                        (_p.scheme or "http",
+                                         "%s:8000" % _client_host,
+                                         _p.path, _p.query, _p.fragment)
+                                    )
+                                return _url
+
+                            _candidates = []
+                            for _s in _addon_streams:
+                                _link = _s.get("magnet") or _s.get("httpUrl") or ""
+                                if not _link:
+                                    continue
+                                _candidates.append({
+                                    "url": _rewrite_addon_host(_link),
+                                    "provider": _s.get("addon", "addon"),
+                                    "quality": _s.get("title", ""),
+                                    "addon": _s.get("addon", ""),
+                                    "score": _s.get("score", 0),
+                                })
+                            # The Pirate Bay (search.php?q=<title>&cat=0) as an
+                            # additional source alongside the Stremio addons.
+                            if _title and _tpb_torrents is not None:
+                                try:
+                                    _tpb_season = int(season) if season.isdigit() else None
+                                    _tpb_episode = int(episode) if episode.isdigit() else None
+                                    for _t in _tpb_torrents.search_thepiratebay(
+                                        title=_title, season=_tpb_season,
+                                        episode=_tpb_episode, max_results=10,
+                                    ):
+                                        _candidates.append({
+                                            "url": _t["magnet"],
+                                            "provider": "ThePirateBay",
+                                            "quality": _t["label"],
+                                            "thepiratebay": True,
+                                        })
+                                except Exception:  # noqa: BLE001
+                                    pass
+                            # AI re-ranking: ask Kilo Gateway to order candidates
+                            # by likely playback quality. Falls back to heuristic
+                            # ranking if AI is disabled/unreachable.
+                            if _ai is not None and _ai.ai_enabled():
+                                try:
+                                    _ranked = _ai.ai_rank_streams(_candidates, _title)
+                                    if _ranked:
+                                        _candidates = _ranked
+                                        _ai_used = True
+                                except Exception:  # noqa: BLE001
+                                    pass
+                            self._send_json({
+                                "streamUrl": _candidates[0]["url"],
+                                "provider": _candidates[0]["provider"],
+                                "quality": _candidates[0]["quality"],
+                                "streams": _candidates,
+                                "query_raw": _query_raw,
+                                "query_normalized": _query_normalized,
+                                "ai_used": _ai_used,
+                            })
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"error": str(error)}, 502)
+            return
+        if self.path.split("?", 1)[0].rstrip("/") == "/api/addons":
+            if self._require_auth():
+                try:
+                    if _stremio_addons is None:
+                        self._send_json({"ok": False, "addons": [], "detail": "addon module unavailable"}, 503)
+                    else:
+                        reg = _stremio_addons.get_registry()
+                        self._send_json({
+                            "ok": True,
+                            "addons": [asdict(h) for h in reg.list_addons()],
+                        })
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "addons": [], "detail": str(error)}, 500)
+            return
+        if self.path.split("?", 1)[0].rstrip("/") == "/api/ai/status":
+            if self._require_auth():
+                try:
+                    if _ai is None:
+                        self._send_json({"ok": False, "provider": "local-only", "detail": "AI module unavailable"}, 503)
+                    else:
+                        self._send_json({"ok": True, **_ai.ai_status()})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "provider": "local-only", "detail": str(error)}, 500)
+            return
+        if clean == "/api/remote/poll":
+            # TV long-polls for remote-control commands from the phone.
+            # Local-only / token-gated.
+            if not self._authorized():
+                self._send_json({"ok": False, "detail": "unauthorized"}, 401)
+                return
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            since = int((q.get("since") or ["0"])[0])
+            # Long-poll up to 25s for a new command.
+            deadline = time.time() + 25
+            last_seq = since
+            while time.time() < deadline:
+                cmds, current_seq = _remote_pop(since)
+                if cmds:
+                    break
+                time.sleep(0.5)
+                cmds, current_seq = _remote_pop(since)
+                if cmds:
+                    break
+            cmds, current_seq = _remote_pop(since)
+            self._send_json({"ok": True, "since": since, "seq": current_seq, "cmds": cmds})
+            return
+        if self.path.split("?", 1)[0].rstrip("/") == "/api/subtitles/search":
+            if self._require_auth():
+                try:
+                    from urllib.parse import parse_qs, urlparse
+                    import urllib.request, json as _json
+                    q = parse_qs(urlparse(self.path).query)
+                    query = (q.get("q") or [""])[0]
+                    lang = (q.get("lang") or ["en"])[0]
+                    key = os.environ.get("OPENSUBTITLES_API_KEY", "").strip()
+                    if not key:
+                        self._send_json({"ok": False, "detail": "OPENSUBTITLES_API_KEY unset"}, 503)
+                        return
+                    url = "https://api.opensubtitles.com/api/v1/subtitles?query=" + urllib.parse.quote(query) + "&languages=" + urllib.parse.quote(lang)
+                    req = urllib.request.Request(url, headers={"Api-Key": key, "Content-Type": "application/json", "User-Agent": "FlameTV/1.0"})
+                    with urllib.request.urlopen(req, timeout=15) as r:
+                        data = _json.loads(r.read().decode("utf-8", "replace"))
+                    results = []
+                    for item in (data.get("data") or [])[:5]:
+                        attrs = item.get("attributes") or {}
+                        files = attrs.get("files") or []
+                        for f in files[:1]:
+                            fid = f.get("file_id")
+                            link = None
+                            if fid is not None:
+                                try:
+                                    # login to get bearer token
+                                    pw = os.environ.get("OPENSUBTITLES_PASSWORD", "").strip()
+                                    user = os.environ.get("OPENSUBTITLES_USER", "ycbl9cqty").strip()
+                                    token = None
+                                    if pw:
+                                        lreq = urllib.request.Request(
+                                            "https://api.opensubtitles.com/api/v1/login",
+                                            data=_json.dumps({"username": user, "password": pw}).encode(),
+                                            headers={"Api-Key": key, "Content-Type": "application/json", "User-Agent": "FlameTV/1.0"},
+                                            method="POST",
+                                        )
+                                        with urllib.request.urlopen(lreq, timeout=15) as lr:
+                                            token = _json.loads(lr.read().decode("utf-8", "replace")).get("token")
+                                    headers = {"Api-Key": key, "Content-Type": "application/json", "User-Agent": "FlameTV/1.0"}
+                                    if token:
+                                        headers["Authorization"] = "Bearer " + token
+                                    dlreq = urllib.request.Request(
+                                        "https://api.opensubtitles.com/api/v1/download",
+                                        data=_json.dumps({"file_id": fid}).encode(),
+                                        headers=headers,
+                                        method="POST",
+                                    )
+                                    with urllib.request.urlopen(dlreq, timeout=15) as dr:
+                                        dl = _json.loads(dr.read().decode("utf-8", "replace"))
+                                    link = dl.get("link")
+                                except Exception:
+                                    link = None
+                            results.append({
+                                "language": attrs.get("language"),
+                                "release": attrs.get("release"),
+                                "file_name": f.get("file_name"),
+                                "download_url": link,
+                            })
+                    self._send_json({"ok": True, "results": results})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "detail": str(error)}, 500)
             return
         if self.path.split("?", 1)[0].rstrip("/") == "/library/torrents":
             if self._require_auth():
@@ -1497,15 +2632,29 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
     def list_directory(self, path):
         # Same relative-href listing as stdlib, but dot entries (the private
         # .requests queue) are never shown. Files are still denied by
-        # _is_hidden_path even if a client guesses the name.
-        try:
-            names = sorted(
-                (n for n in os.listdir(path) if not n.startswith(".")),
-                key=str.lower,
-            )
-        except OSError:
+        # _is_hidden_path even if a client guesses the name. When several
+        # library roots are configured, their entries are merged here.
+        roots = self._root_dirs()
+        rel = self._relative_under_root(path)
+        entries = {}
+        dir_flags = {}
+        for root in roots:
+            directory = os.path.join(root, rel) if rel else root
+            try:
+                root_names = os.listdir(directory)
+            except OSError:
+                continue
+            for name in root_names:
+                if name.startswith("."):
+                    continue
+                full = os.path.join(directory, name)
+                entries.setdefault(name, full)
+                if os.path.isdir(full):
+                    dir_flags[name] = True
+        if not entries and not any(os.path.isdir(os.path.join(r, rel) if rel else r) for r in roots):
             self.send_error(404, "No permission to list directory")
             return None
+        names = sorted(entries, key=str.lower)
         display = html.escape(unquote(self.path.split("?", 1)[0]))
         rows = [
             "<!DOCTYPE html><html><head><meta charset=\"utf-8\">",
@@ -1523,7 +2672,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 '<li><a href="/download"><b>New device? Install '
                 "FlameTV.apk here</b></a></li>")
         for name in names:
-            is_dir = os.path.isdir(os.path.join(path, name))
+            is_dir = dir_flags.get(name, False)
             href = urllib.parse.quote(name) + ("/" if is_dir else "")
             label = html.escape(name) + ("/" if is_dir else "")
             rows.append(f'<li><a href="{href}">{label}</a></li>')
@@ -1622,20 +2771,38 @@ def start_stream_gc():
 def main():
     ap = argparse.ArgumentParser(description="FlameTV library server")
     ap.add_argument("--port", type=int, default=8000)
-    ap.add_argument("--bind", default="127.0.0.1",
-                    help="interface to bind (default loopback; start scripts pass the LAN IP)")
-    ap.add_argument("--directory", default=".")
+    ap.add_argument("--bind", default="0.0.0.0",
+                    help="interface to bind (default 0.0.0.0 = all interfaces, accepts LAN + remote/VPN)")
+    ap.add_argument(
+        "--directory", action="append", default=None,
+        help="folder to serve (repeat or comma-separate for multiple folders)")
     ap.add_argument("--user", default=os.environ.get("FLAMETV_USER", "flametv"))
     ap.add_argument("--password", default=None)
     ap.add_argument("--password-file", default=None)
     args = ap.parse_args()
 
+    directories = []
+    for item in (args.directory or ["."]):
+        for part in str(item).split(","):
+            part = part.strip()
+            if not part:
+                continue
+            resolved = os.path.abspath(os.path.expanduser(part))
+            if resolved not in directories:
+                directories.append(resolved)
+    if not directories:
+        directories = [os.path.abspath(".")]
+
     password = load_password(args)
     if password:
         RangeRequestHandler.credentials = (args.user, password)
 
-    handler = partial(RangeRequestHandler, directory=args.directory)
+    handler = partial(
+        RangeRequestHandler, directory=directories[0],
+        directories=directories)
     try:
+        os.environ["SERVE_DIR"] = directories[0]
+        os.environ["SERVE_DIRS"] = "\n".join(directories)
         httpd = FastThreadingHTTPServer((args.bind, args.port), handler)
     except OSError as e:
         # Usually an orphaned previous instance (Termux kill) still holds
@@ -1647,7 +2814,7 @@ def main():
     httpd.daemon_threads = True
     auth = "Basic auth ON" if password else "NO AUTH (trusted-LAN only!)"
     print(f"FlameTV library server on http://{args.bind}:{args.port} "
-          f"serving {os.path.abspath(args.directory)} - {auth}", flush=True)
+          f"serving {', '.join(directories)} - {auth}", flush=True)
     start_health_watchdog(args.bind, args.port)
     start_stream_gc()
     start_transcode_reaper()

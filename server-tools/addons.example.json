@@ -1,0 +1,92 @@
+{
+  "addons": [
+    {
+      "id": "torrentio",
+      "name": "Torrentio",
+      "manifest_url": "https://torrentio.strem.fun/manifest.json",
+      "enabled": true,
+      "priority": 100,
+      "timeout_sec": 6
+    },
+    {
+      "id": "yarr",
+      "name": "YARR! (Yet Another Rapid Retriever)",
+      "manifest_url": "http://127.0.0.1:58827/manifest.json",
+      "enabled": true,
+      "priority": 98,
+      "timeout_sec": 10
+    },
+    {
+      "id": "orion",
+      "name": "Orion",
+      "manifest_url": "https://5a0d1888fa64-orion.baby-beamup.club/eyJhcGkiOiJBRlREOE5FQk5DUEZOR0ZKRUFOVFNHQkQ4RlQ4QTNRUiIsImxpbmtMaW1pdCI6IjEwIiwic29ydFZhbHVlIjoiYmVzdCIsImF1ZGlvY2hhbm5lbHMiOiIyLDYsOCIsInZpZGVvcXVhbGl0eSI6ImhkNGssaGQxMDgwLGhkNzIwLHNkIiwibGlzdE9wdCI6InRvcnJlbnQiLCJkZWJyaWRzZXJ2aWNlcyI6W10sImF1ZGlvbGFuZ3VhZ2VzIjpbXSwiYWRkaXRpb25hbFBhcmFtZXRlcnMiOiIifQ/manifest.json",
+      "enabled": true,
+      "priority": 1,
+      "timeout_sec": 15
+    },
+    {
+      "id": "mediafusion",
+      "name": "MediaFusion",
+      "manifest_url": "https://stremio.mediafusion.max/manifest.json",
+      "enabled": true,
+      "priority": 90,
+      "timeout_sec": 8
+    },
+    {
+      "id": "notorrent",
+      "name": "NoTorrent",
+      "manifest_url": "https://addon.notorrent2.workers.dev/manifest.json",
+      "enabled": true,
+      "priority": 88,
+      "timeout_sec": 8
+    },
+    {
+      "id": "hdhub",
+      "name": "HdHub",
+      "manifest_url": "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiI0ZDg2NGFjNi1mNTI3LTRlMTItOTE5My1hNDBlNGQ0M2JkYmYiLCJxdWFsaXRpZXMiOiIxMDgwcCw3MjBwLDQ4MHAiLCJzb3J0IjoiZGVzYyIsIm1xIjoxMCwibXAiOjEwLCJjYXRhbG9ncyI6ImZlYXR1cmVkLHBvcHVsYXIifQ/manifest.json",
+      "enabled": true,
+      "priority": 86,
+      "timeout_sec": 8
+    },
+    {
+      "id": "scplus",
+      "name": "SCPlus",
+      "manifest_url": "https://scplus.duckdns.org/c.12fd22ca096257f9d9a5cbab51314058a85e7014/manifest.json",
+      "enabled": true,
+      "priority": 85,
+      "timeout_sec": 10
+    },
+    {
+      "id": "thepiratebay",
+      "name": "ThePirateBay Catalog",
+      "manifest_url": "https://5db836ec3ef8-thepiratebay-ctl.baby-beamup.club/manifest.json",
+      "enabled": true,
+      "priority": 84,
+      "timeout_sec": 10
+    },
+    {
+      "id": "cinetorrent",
+      "name": "CineTorrent",
+      "manifest_url": "https://150203dd784e-cinetorrent-addon.baby-beamup.club/manifest.json",
+      "enabled": true,
+      "priority": 82,
+      "timeout_sec": 10
+    },
+    {
+      "id": "pipe",
+      "name": "Pipe",
+      "manifest_url": "https://pipe.boringways.workers.dev/eyJyIjpbIjhLIiwiMjE2MHAiLCIxNDQwcCIsIjM2MHAiLCIyNDBwIiwiMTQ0cCIsIlVua25vd24iXSwicSI6WyJDQU0iLCJUUyIsIlRDIiwiU0NSIiwiVW5rbm93biJdLCJ0cyI6InNlZWRlcnMiLCJtcyI6MTAsInMiOjEwLCJ1IjoxLCJ0YiI6IjRkODY0YWM2LWY1MjctNGUxMi05MTkzLWE0MGU0ZDQzYmRiZiJ9/manifest.json",
+      "enabled": true,
+      "priority": 80,
+      "timeout_sec": 10
+    }
+  ],
+  "addon_fanout": {
+    "max_workers": 10,
+    "global_deadline_sec": 10,
+    "max_results_total": 25,
+    "max_per_addon": 5,
+    "circuit_breaker_failures": 3,
+    "cooldown_sec": 300
+  }
+}

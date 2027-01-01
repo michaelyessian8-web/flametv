@@ -47,9 +47,21 @@ class EmbeddedHttpServer(
             try {
                 // Bind to the LAN/Wi-Fi + loopback addresses only (never
                 // 0.0.0.0): the library must not be reachable from outside
-                // the home network. Empty list falls back to loopback.
-                val addrs = bindAddresses.ifEmpty { listOf(InetAddress.getLoopbackAddress()) }
-                val sockets = addrs.distinct().map { ServerSocket(port, 50, it) }
+                // the home network. Empty list falls back to both loopback
+                // addresses (IPv4 127.0.0.1 and IPv6 ::1).
+                val addrs = if (bindAddresses.isEmpty()) {
+                    listOf(InetAddress.getByName("127.0.0.1"), InetAddress.getByName("::1"))
+                } else {
+                    bindAddresses.distinct()
+                }
+                val sockets = mutableListOf<ServerSocket>()
+                for (addr in addrs) {
+                    try {
+                        sockets += ServerSocket(port, 50, addr)
+                    } catch (e: Exception) {
+                        // one address failing must not kill all bindings
+                    }
+                }
                 serverSockets = sockets
                 for (ss in sockets) {
                     thread(name = "flametv-http-accept") {

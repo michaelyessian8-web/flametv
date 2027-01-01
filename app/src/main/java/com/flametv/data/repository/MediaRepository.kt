@@ -81,6 +81,24 @@ class MediaRepository(private val dao: MediaItemDao) {
         onProgress("Found ${discovered.size} video file(s). Indexing…")
 
         val now = System.currentTimeMillis()
+        val currentHost = parsedUrl.host
+
+        // Rewrite stale URLs from old server IPs to the current server's host,
+        // preserving progress/TMDB metadata. Matches by fileName so a file that
+        // moved from http://192.168.12.209:8000/file.mkv to
+        // http://192.168.50.1:8000/file.mkv keeps its row instead of orphaning
+        // the old entry and creating a duplicate.
+        val existingByFileName = dao.getAll().associateBy { it.fileName }
+        for (file in discovered) {
+            val existing = existingByFileName[file.fileName]
+            if (existing != null && existing.url != file.url) {
+                val existingHost = runCatching { java.net.URI(existing.url).host }.getOrNull()
+                if (existingHost != null && existingHost != currentHost) {
+                    dao.update(existing.copy(url = file.url))
+                }
+            }
+        }
+
         val completeItems = discovered.map { file ->
             val parsed = TorrentFilenameParser.parse(file.fileName)
             val existing = dao.getByUrl(file.url)
@@ -115,7 +133,17 @@ class MediaRepository(private val dao: MediaItemDao) {
         )
         val items = completeItems + incompleteItems
         if (items.isNotEmpty()) dao.insertAll(items)
-        if (items.isNotEmpty()) dao.deleteMissing(items.map { it.url })
+        if (items.isNotEmpty()) {
+            // Prune only THIS host's stale URLs. A global deleteMissing
+            // wiped titles indexed from another server (e.g. switching
+            // the phone from its own Termux folder to the LAN library
+            // host deleted all phone-downloaded titles from the index).
+            val keep = items.map { it.url }.toSet()
+            val stale = dao.allUrls().filter { url ->
+                url !in keep && runCatching { java.net.URI(url).host }.getOrNull() == parsedUrl.host
+            }
+            if (stale.isNotEmpty()) dao.deleteByUrls(stale)
+        }
 
         if (tmdbApiKey.isNotBlank()) {
             onProgress("Fetching TMDB artwork…")
@@ -204,6 +232,26 @@ class MediaRepository(private val dao: MediaItemDao) {
                 out
             }
     }.getOrDefault(emptyList())
+
+    /** TMDB id -> IMDb id (tt...), which Stremio addons key on. Null if unknown/offline. */
+    suspend fun imdbIdFor(tmdbId: Int, isTv: Boolean, apiKey: String): String? =
+        withContext(Dispatchers.IO) {
+            if (apiKey.isBlank()) return@withContext null
+            runCatching {
+                val kind = if (isTv) "tv" else "movie"
+                val url = "https://api.themoviedb.org/3/$kind/$tmdbId/external_ids".toHttpUrlOrNull()
+                    ?.newBuilder()?.addQueryParameter("api_key", apiKey)?.build()
+                    ?: return@runCatching null
+                OkHttpClient.Builder()
+                    .connectTimeout(8, TimeUnit.SECONDS)
+                    .readTimeout(10, TimeUnit.SECONDS)
+                    .build()
+                    .newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use null
+                        JSONObject(resp.body?.string().orEmpty()).optString("imdb_id").ifBlank { null }
+                    }
+            }.getOrNull()
+        }
 
     private suspend fun enrichWithTmdb(
         items: List<MediaItemEntity>,

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +42,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import coil.compose.AsyncImage
 import com.flametv.data.database.MediaItemEntity
+import com.flametv.data.network.TmdbEpisode
+import com.flametv.data.network.TmdbItem
 import com.flametv.ui.LibraryViewModel
 import com.flametv.ui.continueEpisodeForShow
 import com.flametv.ui.episodesForShow
@@ -58,32 +62,37 @@ fun DetailsScreen(
     viewModel: LibraryViewModel,
     startItemId: Int,
     /** (item, startFromBeginning) - false resumes an in-progress item at its last position. */
-    onPlay: (MediaItemEntity, Boolean) -> Unit
+    onPlay: (MediaItemEntity, Boolean) -> Unit,
+    onBack: () -> Unit = {}
 ) {
     val all by viewModel.allItems.collectAsState()
-    val start = all.firstOrNull { it.id == startItemId } ?: all.firstOrNull()
+    val start = all.firstOrNull { it.id == startItemId }
     if (start == null) {
         Box(Modifier.fillMaxSize().background(BackgroundBlack), contentAlignment = Alignment.Center) {
-            Text("Loading…", color = Color.White, fontSize = 18.sp)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Title not found.", color = Color.White, fontSize = 18.sp)
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = onBack) { Text("Back") }
+            }
         }
         return
     }
 
-    // Incomplete (still downloading) titles stream in place from the host
-    // download instead of opening the regular player route.
+    // Incomplete (still downloading) titles are rerouted to the host stream
+    // route by MainActivity's play(); keep one path for every Play button.
     val playHandler: (MediaItemEntity, Boolean) -> Unit = { ep, restart ->
-        if (ep.incomplete) viewModel.streamLibraryTitle(ep) else onPlay(ep, restart)
+        onPlay(ep, restart)
     }
 
     if (!start.isTv) {
-        MovieDetails(item = start, onPlay = { restart -> playHandler(start, restart) })
+        MovieDetails(item = start, viewModel = viewModel, onPlay = { restart -> playHandler(start, restart) })
     } else {
         TvShowDetails(viewModel = viewModel, start = start, onPlay = playHandler)
     }
 }
 
 @Composable
-private fun MovieDetails(item: MediaItemEntity, onPlay: (Boolean) -> Unit) {
+private fun MovieDetails(item: MediaItemEntity, viewModel: LibraryViewModel, onPlay: (Boolean) -> Unit) {
     val pagePad = pagePadding()
     val overviewEndPad = if (isCompactWidth()) pagePad else 200.dp
     val textFraction = if (isCompactWidth()) 0.95f else 0.65f
@@ -138,6 +147,41 @@ private fun MovieDetails(item: MediaItemEntity, onPlay: (Boolean) -> Unit) {
                             modifier = Modifier.height(48.dp).tvActivate { onPlay(true) }
                         ) { Text("↺  Restart", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
                     }
+                    Button(
+                        onClick = {
+                            viewModel.resolveAndStreamInternet(
+                                com.flametv.data.network.TmdbItem(
+                                    id = item.tmdbId ?: 0,
+                                    mediaType = "movie",
+                                    title = item.title,
+                                    overview = item.overview,
+                                    posterPath = item.posterUrl.ifBlank { null },
+                                    backdropPath = item.backdropUrl.ifBlank { null },
+                                    voteAverage = item.rating,
+                                    releaseDate = item.year?.toString()
+                                ), "movie"
+                            )
+                        },
+                        shape = RoundedCornerShape(6),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF2196F3),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.height(48.dp).tvActivate {
+                            viewModel.resolveAndStreamInternet(
+                                com.flametv.data.network.TmdbItem(
+                                    id = item.tmdbId ?: 0,
+                                    mediaType = "movie",
+                                    title = item.title,
+                                    overview = item.overview,
+                                    posterPath = item.posterUrl.ifBlank { null },
+                                    backdropPath = item.backdropUrl.ifBlank { null },
+                                    voteAverage = item.rating,
+                                    releaseDate = item.year?.toString()
+                                ), "movie"
+                            )
+                        }
+                    ) { Text("🌐  Stream", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
                 }
             }
         }
@@ -149,6 +193,11 @@ private fun MovieDetails(item: MediaItemEntity, onPlay: (Boolean) -> Unit) {
     }
 }
 
+private sealed interface ShowEpisode {
+    data class Library(val item: MediaItemEntity) : ShowEpisode
+    data class Remote(val episode: TmdbEpisode) : ShowEpisode
+}
+
 @Composable
 private fun TvShowDetails(
     viewModel: LibraryViewModel,
@@ -156,15 +205,77 @@ private fun TvShowDetails(
     onPlay: (MediaItemEntity, Boolean) -> Unit
 ) {
     val all by viewModel.allItems.collectAsState()
-    val episodes = remember(all, start.showKey) { episodesForShow(all, start) }
-    val seasons = remember(episodes) { episodes.mapNotNull { it.season }.distinct().sorted() }
-    var selectedSeason by remember(start.id) { mutableIntStateOf(start.season ?: seasons.firstOrNull() ?: 1) }
-    if (selectedSeason !in seasons && seasons.isNotEmpty()) selectedSeason = seasons.first()
-    val seasonEpisodes = episodes.filter { (it.season ?: 1) == selectedSeason }
+    val episodes = remember(all, start.id) { episodesForShow(all, start) }
+    val tmdbEpisodes by viewModel.libraryShowEpisodes.collectAsState()
+    val tmdbEpisodesLoading by viewModel.libraryShowEpisodesLoading.collectAsState()
+    LaunchedEffect(start.id) {
+        viewModel.loadLibraryShowEpisodes(start.tmdbId, start.title, episodes)
+    }
+    val seasons = remember(tmdbEpisodes, episodes) {
+        (tmdbEpisodes.map { it.seasonNumber } + episodes.map { it.season ?: 1 })
+            .filter { it > 0 }.distinct().sorted()
+    }
+    var selectedSeason by remember(start.id) { mutableIntStateOf(start.season ?: 1) }
+    LaunchedEffect(seasons) {
+        if (seasons.isNotEmpty() && selectedSeason !in seasons) {
+            selectedSeason = start.season?.takeIf { it in seasons } ?: seasons.first()
+        }
+    }
+    // Build the Discover-shaped TMDB item for streaming episodes that are not
+    // in the library folder; resolution uses the same id/title/imdb path.
+    val showItem = remember(
+        start.tmdbId, start.title, start.overview, start.posterUrl,
+        start.backdropUrl, start.rating, start.year
+    ) {
+        TmdbItem(
+            id = start.tmdbId ?: 0,
+            mediaType = "tv",
+            name = start.title,
+            overview = start.overview,
+            posterPath = start.posterUrl.ifBlank { null },
+            backdropPath = start.backdropUrl.ifBlank { null },
+            voteAverage = start.rating,
+            releaseDate = start.year?.toString(),
+            firstAirDate = start.year?.toString()
+        )
+    }
+    // All episodes of the selected season: library rows as before, plus
+    // missing ones from TMDB that stream via the same resolver as Discover.
+    val seasonEpisodes: List<ShowEpisode> = remember(selectedSeason, tmdbEpisodes, episodes) {
+        val tmdbSeason = tmdbEpisodes.filter { it.seasonNumber == selectedSeason }
+            .sortedBy { it.episodeNumber }
+        val librarySeason = episodes.filter { (it.season ?: 1) == selectedSeason }
+            .sortedBy { it.episode ?: 0 }
+        val libraryByNumber = librarySeason.associateBy { it.episode ?: 0 }
+        val tmdbNumbers = tmdbSeason.map { it.episodeNumber }.toSet()
+        val merged = buildList {
+            tmdbSeason.forEach { ep ->
+                val lib = libraryByNumber[ep.episodeNumber]
+                add(if (lib != null) ShowEpisode.Library(lib) else ShowEpisode.Remote(ep))
+            }
+            librarySeason.forEach { lib ->
+                if ((lib.episode ?: 0) !in tmdbNumbers) add(ShowEpisode.Library(lib))
+            }
+        }
+        merged.sortedWith(
+            compareBy<ShowEpisode> {
+                when (it) {
+                    is ShowEpisode.Library -> it.item.episode ?: 0
+                    is ShowEpisode.Remote -> it.episode.episodeNumber
+                }
+            }
+        )
+    }
     // Main button target: resume the in-progress episode, else the next
     // unfinished one, else episode 1 (replay). Never a finished episode
     // resumed into its closing seconds.
-    val continueTarget = remember(episodes) { continueEpisodeForShow(episodes) } ?: start
+    // When no episodes can be selected (empty list), fall back to the show
+    // representative (groupedShows already picks the first episode, i.e. S1E1)
+    // and force season/episode to 1 so the stream starts at S1E1.
+    val continueTarget = remember(episodes) {
+        continueEpisodeForShow(episodes)
+            ?: start.copy(season = start.season ?: 1, episode = start.episode ?: 1)
+    }
     val resumeEpisode = episodes.filter { it.isInProgress }.maxByOrNull { it.lastPlayedAt }
     val pagePad = pagePadding()
     val textFraction = if (isCompactWidth()) 0.95f else 0.65f
@@ -211,17 +322,17 @@ private fun TvShowDetails(
                             Text(
                                 when {
                                     continueTarget.incomplete ->
-                                        "▶  Stream S${continueTarget.season ?: 0}E${continueTarget.episode ?: 0}" +
+                                        "▶  Stream S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}" +
                                             " · ${(continueTarget.downloadPercent * 100).toInt()}% downloaded"
                                     resumeEpisode != null && resumeEpisode.id == continueTarget.id &&
                                         resumeEpisode.durationMs > 0 ->
-                                        "▶  Resume S${continueTarget.season ?: 0}E${continueTarget.episode ?: 0}" +
+                                        "▶  Resume S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}" +
                                             " · ${formatWatchTime(resumeEpisode.durationMs - resumeEpisode.positionMs)} left"
                                     resumeEpisode != null && resumeEpisode.id == continueTarget.id ->
-                                        "▶  Resume S${continueTarget.season ?: 0}E${continueTarget.episode ?: 0}" +
+                                        "▶  Resume S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}" +
                                             " · ${formatWatchTime(resumeEpisode.positionMs)}"
                                     episodes.all { it.isFinished } -> "▶  Play Again"
-                                    else -> "▶  Play S${continueTarget.season ?: 0}E${continueTarget.episode ?: 0}"
+                                    else -> "▶  Play S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}"
                                 },
                                 fontSize = 17.sp, fontWeight = FontWeight.Bold
                             )
@@ -263,8 +374,34 @@ private fun TvShowDetails(
             }
         }
 
-        items(seasonEpisodes, key = { "ep-${it.id}" }) { ep ->
-            EpisodeRow(episode = ep, onPlay = { onPlay(ep, false) })
+        if (tmdbEpisodesLoading && tmdbEpisodes.isEmpty()) {
+            item {
+                Text(
+                    "Loading full episode list…",
+                    color = TextSecondary, fontSize = 14.sp,
+                    modifier = Modifier.padding(start = pagePad, bottom = 8.dp)
+                )
+            }
+        }
+        items(seasonEpisodes, key = { ep ->
+            when (ep) {
+                is ShowEpisode.Library -> "ep-${ep.item.id}"
+                is ShowEpisode.Remote ->
+                    "remote-${ep.episode.seasonNumber}-${ep.episode.episodeNumber}"
+            }
+        }) { ep ->
+            when (ep) {
+                is ShowEpisode.Library ->
+                    EpisodeRow(episode = ep.item, onPlay = { onPlay(ep.item, false) })
+                is ShowEpisode.Remote -> MissingEpisodeRow(
+                    episode = ep.episode,
+                    onStream = {
+                        viewModel.resolveAndStreamInternet(
+                            showItem, "tv", ep.episode.seasonNumber, ep.episode.episodeNumber
+                        )
+                    }
+                )
+            }
         }
     }
 }
@@ -347,6 +484,62 @@ private fun EpisodeRow(episode: MediaItemEntity, onPlay: () -> Unit) {
         }
         if (focused) {
             Text("▶  Play", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 16.dp))
+        }
+    }
+}
+
+/** An episode the library folder does not contain: tappable to stream it
+ *  through the same host resolver Discover uses. */
+@Composable
+private fun MissingEpisodeRow(
+    episode: TmdbEpisode,
+    onStream: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = pagePadding(), vertical = 6.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (focused) SurfaceDark.copy(alpha = 0.9f) else Color(0xFF1A1A1F))
+            .border(2.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(8.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .tvClickable { onStream() }
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "${episode.episodeNumber}", color = Color(0xFFB3B3B3), fontSize = 24.sp,
+            fontWeight = FontWeight.Bold, modifier = Modifier.width(48.dp)
+        )
+        Box(Modifier.size(width = 200.dp, height = 112.dp).clip(RoundedCornerShape(6.dp)).background(SurfaceDark)) {
+            val still = episode.stillUrl()
+            if (still.isNotBlank()) {
+                AsyncImage(still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            } else if (focused) {
+                Text("∞", color = Color.White, fontSize = 28.sp, modifier = Modifier.align(Alignment.Center))
+            }
+            Text(
+                "NOT IN LIBRARY", color = Color(0xFFFFB74D), fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+            )
+        }
+        Column(Modifier.padding(start = 20.dp).weight(1f)) {
+            Text(
+                episode.name.ifBlank { "Episode ${episode.episodeNumber}" },
+                color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
+            )
+            Text(
+                episode.overview.ifBlank { "Not in the library folder - stream it from the host." },
+                color = TextSecondary, fontSize = 14.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)
+            )
+            Text(
+                "∞  Stream · same as Discover", color = Color(0xFFFF8A65), fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+        if (focused) {
+            Text("∞  Stream", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(start = 16.dp))
         }
     }

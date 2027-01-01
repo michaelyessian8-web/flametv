@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write   # needed to attach the APK to a Release on tags
+  contents: read
 
 concurrency:
   group: build-${{ github.ref }}
@@ -23,6 +23,8 @@ jobs:
     name: Build release APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write   # needed to attach the APK to a Release on tags
 
     steps:
       - name: Checkout
@@ -40,9 +42,10 @@ jobs:
 
       # GitHub ubuntu runners ship the Android SDK + cmdline-tools preinstalled
       # (setup-android@v3 is broken: it tries to install the removed 'tools' package).
-      - name: Install SDK packages (platform 34)
+      - name: Install SDK packages (platform 35)
         run: |
-          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$ANDROID_HOME"
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDKMANAGER" ]; then
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
@@ -51,15 +54,16 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
+          echo "local.properties: $(cat local.properties)"
 
-      - name: Set up Gradle 8.9
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.14.4'
 
       - name: Generate Gradle wrapper (project has no wrapper jar checked in)
         if: hashFiles('gradle/wrapper/gradle-wrapper.jar') == ''
-        run: gradle wrapper --gradle-version 8.9 --distribution-type bin
+        run: gradle wrapper --gradle-version 8.14.4 --distribution-type bin
 
       # Stable signing key (stored as a repo secret, never committed) so new
       # versions install over old ones. Without the secret the build falls
@@ -78,9 +82,34 @@ jobs:
           # Baked into the APK as BuildConfig.TMDB_API_KEY so installs work
           # without typing the key in Server Setup. Empty if unset.
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TORBOX_API_KEY: ${{ secrets.TORBOX_API_KEY }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify baked API keys (no secrets printed)
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TORBOX_API_KEY: ${{ secrets.TORBOX_API_KEY }}
+        run: |
+          python3 - << 'PY'
+          import json, os, urllib.request
+          tb_key = os.environ.get("TORBOX_API_KEY", "").strip()
+          if tb_key:
+              try:
+                  req = urllib.request.Request(
+                      "https://api.torbox.app/v1/api/torrents/mylist",
+                      headers={"Authorization": "Bearer " + tb_key})
+                  with urllib.request.urlopen(req, timeout=15) as r:
+                      d = json.load(r)
+                  data = d.get("data")
+                  items = data if isinstance(data, list) else (data or {}).get("items", [])
+                  print("TorBox key:", "OK, %d items" % len(items) if d.get("success") else "INVALID (%s)" % d.get("error"))
+              except Exception as e:
+                  print("TorBox key: check failed (%s)" % type(e).__name__)
+          else:
+              print("TorBox key: not set")
+          PY
 
       - name: Stage APK
         run: |

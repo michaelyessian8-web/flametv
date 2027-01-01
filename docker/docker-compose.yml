@@ -7,12 +7,9 @@ services:
     container_name: flametv-library
     restart: unless-stopped
     ports:
-      # Loopback only by default: reachable from this host only. To serve
-      # the LAN (TV/phone on the same Wi-Fi), change to your server's LAN
-      # IP, e.g. "192.168.1.20:8000:8000". NEVER publish this port to the
-      # internet / port-forward it - set FLAMETV_PASSWORD instead if the
-      # LAN is not fully trusted.
-      - "127.0.0.1:8000:8000"
+      # Bind to all interfaces so remote clients (VPS/LAN) can reach it.
+      # Set FLAMETV_AUTH_TOKEN and require it from remote clients.
+      - "0.0.0.0:8000:8000"
     volumes:
       # The virtual drive: your video library folder, mounted read-only.
       # Default ./library next to this file; override with LIBRARY_DIR,
@@ -25,3 +22,4 @@ services:
       # beyond your own machine. Empty = no auth (trusted LAN only).
       FLAMETV_USER: "${FLAMETV_USER:-flametv}"
       FLAMETV_PASSWORD: "${FLAMETV_PASSWORD:-}"
+      FLAMETV_AUTH_TOKEN: "${FLAMETV_AUTH_TOKEN:-flametv-direct}"

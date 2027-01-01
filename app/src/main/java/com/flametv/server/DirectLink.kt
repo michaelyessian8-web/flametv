@@ -116,13 +116,23 @@ object DirectLink {
     }
 
     /** The peer automation should prefer: the last phone we joined, else
-     *  the first available peer. */
+     *  the first available FlameTV peer. Unknown devices (roku, phones,
+     *  etc.) are never auto-connected to and never trigger a connect prompt. */
+    private fun isFlamePeer(device: WifiP2pDevice): Boolean {
+        val name = device.deviceName?.lowercase() ?: return false
+        return name.contains("flametv") || name.contains("direct-flametv") ||
+            name.startsWith("direct-")
+    }
+
     private fun preferredPeer(peers: List<WifiP2pDevice>): WifiP2pDevice? {
+        val flamePeers = peers.filter { isFlamePeer(it) }
         val last = lastPeerAddress()
         if (!last.isNullOrBlank()) {
-            peers.firstOrNull { it.deviceAddress.equals(last, ignoreCase = true) }?.let { return it }
+            flamePeers.firstOrNull { it.deviceAddress.equals(last, ignoreCase = true) }
+                ?.let { return it }
         }
-        return peers.firstOrNull { it.status == WifiP2pDevice.AVAILABLE } ?: peers.firstOrNull()
+        return flamePeers.firstOrNull { it.status == WifiP2pDevice.AVAILABLE }
+            ?: flamePeers.firstOrNull()
     }
 
     /** API 33+ needs NEARBY_WIFI_DEVICES; older Android needs location. */
@@ -415,6 +425,7 @@ object DirectLink {
         if (sinceAttempt < 20_000L) return
         val app = appContext ?: return
         val target = preferredPeer(st.peers) ?: return
+        if (!isFlamePeer(target)) return
         connectTo(app, target)
     }
 
@@ -658,6 +669,31 @@ object DirectLink {
             _state.update { it.copy(message = "Force-update signal sent to TV") }
         } catch (e: Exception) {
             _state.update { it.copy(message = "Force-update failed: ${e.message}") }
+        }
+    }
+
+    /** Phone: send a cast command (play on TV) or remote control (ctl) over UDP. */
+    fun sendCast(context: Context, payload: String) {
+        ensureInit(context)
+        val app = appContext ?: context.applicationContext
+        if (!hasPermission(context)) {
+            _state.update { it.copy(message = "Allow the nearby-devices permission first.") }
+            return
+        }
+        val st = _state.value
+        if (!st.isGroupOwner) {
+            _state.update { it.copy(message = "Only the phone (group owner) can cast.") }
+            return
+        }
+        try {
+            val socket = DatagramSocket()
+            val broadcastAddr = InetAddress.getByName("255.255.255.255")
+            val sendAddr = InetSocketAddress(broadcastAddr, UDP_PORT)
+            val msg = payload.toByteArray(StandardCharsets.UTF_8)
+            socket.send(DatagramPacket(msg, msg.size, sendAddr))
+            socket.close()
+        } catch (e: Exception) {
+            _state.update { it.copy(message = "Cast failed: ${e.message}") }
         }
     }
 

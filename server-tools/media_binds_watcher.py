@@ -59,10 +59,14 @@ def is_private_kept(ip):
         n = [int(p) for p in parts]
     except ValueError:
         return False
+    # Only P2P (192.168.49.x) and loopback (127.x.x.x) — never home LAN
+    if n[0] == 127:
+        return True
+    if n[0] == 192 and n[1] == 168 and n[2] == 49:
+        return True
+    # All other 192.168.x.x are home LAN: skip them
     if n[0] == 192 and n[1] == 168:
-        return True
-    if n[0] == 172 and 16 <= n[1] <= 31:
-        return True
+        return False
     return False
 
 

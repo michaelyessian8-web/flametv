@@ -15,7 +15,7 @@
 #      ONE copy of every video; point FLAMETV_MEDIA_DIR at an SD card /
 #      network mount to keep internal storage completely free)
 #   6. (re)starts by pidfile only: media server :8000, auto-sync watcher,
-#      download-request worker, transmission-daemon
+#      download-request worker, transmission-daemon, torrserver (loopback)
 #   7. verifies live: /download page, dot-folder hiding (404 + listings),
 #      Range streaming, Transmission RPC, worker pidfiles
 #   8. installs a Termux:Boot entry so all of it returns after reboot
@@ -92,7 +92,9 @@ command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
 # --- 1. helper scripts in $HOME --------------------------------------------
 step "1/8 Helper scripts"
 for f in serve_library.py auto_sync_torrents.py download_requests.py \
+         flametv_streams.py purge_sequential_streams.py \
          start_media_server.sh start_auto_sync.sh start_download_requests.sh \
+         start_torrserver.sh \
          stop_download_requests.sh stop_auto_sync.sh setup_all.sh \
          flametv-automation.example.json keep_termux_alive.sh; do
     src="$SCRIPT_DIR/$f"
@@ -106,6 +108,7 @@ for f in serve_library.py auto_sync_torrents.py download_requests.py \
 done
 python3 -m py_compile "$HOME_DIR/serve_library.py" \
     "$HOME_DIR/auto_sync_torrents.py" "$HOME_DIR/download_requests.py" \
+    "$HOME_DIR/flametv_streams.py" "$HOME_DIR/purge_sequential_streams.py" \
     && ok "python helpers compile" || bad "python helpers do not compile"
 
 # --- 2. virtual library folders --------------------------------------------
@@ -133,6 +136,21 @@ if grep -q 'example.test' "$CONFIG_FILE" 2>/dev/null; then
 fi
 if [ -n "${FLAMETV_MEDIA_DIR:-}" ]; then
     info "FLAMETV_MEDIA_DIR=$MEDIA_DIR overrides the config at runtime"
+fi
+
+# --- 3b. server password for VLC remote access ------------------------------
+step "3b/8 Server password (VLC remote access)"
+PW_FILE="$HOME_DIR/.flametv_server_password"
+if [ -f "$PW_FILE" ] && [ -s "$PW_FILE" ]; then
+    ok "server password already set ($PW_FILE)"
+else
+    PW=$(head -c 24 /dev/urandom 2>/dev/null | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+    if [ -z "$PW" ]; then
+        PW=$(date +%s | sha256sum | base64 | head -c 24)
+    fi
+    printf '%s' "$PW" > "$PW_FILE"
+    chmod 600 "$PW_FILE"
+    ok "created server password at $PW_FILE"
 fi
 
 # --- 4. Transmission install ---------------------------------------------------
@@ -197,6 +215,40 @@ else
         else
             bad "ffmpeg install failed (run: pkg install -y ffmpeg)"
         fi
+    fi
+fi
+
+# --- 4b. TorrServer install (loopback streamer for "Play now") ----------------
+# TorrServer (MatriX.152, android-arm64) does torrent-to-HTTP streaming with
+# per-range piece prioritisation - the old sequential Transmission engine
+# was far too slow to stream from. It runs bound to 127.0.0.1:8090 ONLY;
+# serve_library.py proxies authenticated :8000 stream requests to it.
+step "4b/8 TorrServer (loopback streamer)"
+TS_BIN="$HOME_DIR/torrserver"
+TS_URL="https://github.com/YouROK/TorrServer/releases/download/MatriX.152/TorrServer-android-arm64"
+if [ -x "$TS_BIN" ]; then
+    ok "torrserver binary already installed ($TS_BIN)"
+elif [ -f "/sdcard/Download/TorrServer-android-arm64" ]; then
+    cp "/sdcard/Download/TorrServer-android-arm64" "$TS_BIN" && chmod +x "$TS_BIN" \
+        && ok "torrserver installed from /sdcard/Download copy" \
+        || bad "could not copy torrserver from /sdcard/Download"
+elif [ "$SKIP_INSTALL" = "1" ]; then
+    info "torrserver missing and --skip-install set: streaming unavailable until installed"
+else
+    info "downloading torrserver (MatriX.152 android-arm64, ~65 MB)..."
+    if python3 - "$TS_URL" "$TS_BIN" >"$HOME_DIR/torrserver_install.log" 2>&1 <<'PYEOF'
+import sys, urllib.request, os
+url, dest = sys.argv[1], sys.argv[2]
+tmp = dest + ".tmp"
+urllib.request.urlretrieve(url, tmp)
+os.chmod(tmp, 0o755)
+os.replace(tmp, dest)
+print("installed", dest)
+PYEOF
+    then
+        [ -x "$TS_BIN" ] && ok "torrserver installed" || bad "torrserver download produced no binary"
+    else
+        bad "torrserver download failed (see ~/torrserver_install.log; or push the binary to /sdcard/Download/TorrServer-android-arm64 and re-run)"
     fi
 fi
 
@@ -283,10 +335,12 @@ step "6/8 Services"
 if [ "$NO_RESTART" = "1" ]; then
     info "--no-restart: leaving running processes alone"
 else
-    stop_pidfile "$HOME_DIR/media_server.pid" "media server"
+    stop_pidfile "$HOME_DIR/media_server.pid" "media server (legacy LAN)"
     stop_pidfile "$HOME_DIR/media_server_p2p.pid" "p2p media server"
+    stop_pidfile "$HOME_DIR/media_server_loopback.pid" "loopback media server"
     stop_pidfile "$HOME_DIR/auto_sync_torrents.pid" "auto-sync"
     stop_pidfile "$HOME_DIR/download_requests.pid" "download worker"
+    stop_pidfile "$HOME_DIR/torrserver.pid" "torrserver"
     stop_pidfile "$TRANSMISSION_PIDFILE" "transmission-daemon"
 fi
 
@@ -321,12 +375,16 @@ fi
 sh "$HOME_DIR/start_media_server.sh" || bad "media server starter failed"
 sh "$HOME_DIR/start_auto_sync.sh" || bad "auto-sync starter failed"
 sh "$HOME_DIR/start_download_requests.sh" || bad "download worker starter failed"
+if [ -x "$HOME_DIR/torrserver" ]; then
+    sh "$HOME_DIR/start_torrserver.sh" || bad "torrserver starter failed (streaming unavailable)"
+else
+    info "torrserver not installed - Play-now streaming unavailable until installed"
+fi
 
 # --- 7. verify -------------------------------------------------------------------
 step "7/8 Live verification"
-LAN_IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^192\.168\.[0-9]+\.[0-9]+$' | grep -v '^192\.168\.49\.' | head -1)
-[ -n "$LAN_IP" ] || LAN_IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
-BASE="http://${LAN_IP:-127.0.0.1}:8000"
+# No LAN bind any more: verify against loopback (127.0.0.1).
+BASE="http://127.0.0.1:8000"
 python3 - "$BASE" "$HOME_DIR/download_requests.py" "$HOME_DIR" <<'PYEOF'
 import importlib.util, os, sys, urllib.error, urllib.request
 base, worker_path, home = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -372,7 +430,15 @@ try:
 except Exception as e:
     print(f"  ..   Transmission RPC unavailable ({e}) - install/start it to enable downloads")
 
-for name in ("media_server", "auto_sync_torrents", "download_requests"):
+try:
+    with urllib.request.urlopen("http://127.0.0.1:8090/echo", timeout=5) as resp:
+        ts_ok = resp.status == 200
+except Exception:
+    ts_ok = False
+print(("  OK  " if ts_ok else "  FAIL") + " TorrServer /echo on 127.0.0.1:8090")
+if not ts_ok: failures.append("torrserver")
+
+for name in ("media_server_p2p", "media_server_loopback", "auto_sync_torrents", "download_requests"):
     try:
         with open(f"{home}/{name}.pid") as fh:
             pid = int(fh.read().strip())
@@ -417,7 +483,18 @@ echo "Partial downloads:         $MEDIA_DIR/.incoming (hidden, one copy only)"
 echo "TV install page:           $BASE/download"
 echo "Direct APK:                $BASE/FlameTV.apk"
 echo "Config:                    $CONFIG_FILE"
-echo "Logs:                      ~/media_server.log ~/auto_sync.log ~/download_requests.log ~/transmission.log"
+echo "Logs:                      ~/media_server.log ~/auto_sync.log ~/download_requests.log ~/transmission.log ~/torrserver.log"
+echo "Streaming:                 TorrServer on 127.0.0.1:8090 (loopback, proxied via :8000)"
+echo ""
+echo "--- VLC remote access -----------------------------------------------"
+echo "VLC on any LAN device can open the library directly:"
+echo "  http://127.0.0.1:8000/<path/to/video.mkv> (loopback)"
+echo "  or on the P2P access point: http://192.168.49.1:8000/<path/to/video.mkv> (group owner)"
+echo "If a server password was set ($PW_FILE), open in VLC as:"
+echo "  http://flametv:<password>@127.0.0.1:8000/<path/to/video.mkv> (loopback)"
+echo "  or http://flametv:<password>@192.168.49.1:8000/<path/to/video.mkv> (P2P)"
+echo "  Username is always \"flametv\"."
+echo "Never port-forward this server - binds loopback + P2P only."
 echo ""
 echo "Still manual (cannot be done from Termux):"
 echo "  1. FlameTV app > Server Setup: grant 'All files access' (queue"

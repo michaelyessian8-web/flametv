@@ -1,0 +1,53 @@
+package com.flametv.player
+
+import androidx.media3.exoplayer.DefaultLoadControl
+
+/**
+ * Single-prebuffer, memory-safe [DefaultLoadControl] for the onn. 4K box
+ * (2 GB RAM / 8 GB flash).
+ *
+ * Buffer once up front (4 s) to start playback quickly, then hold a 25–60 s
+ * cushion to absorb transient network dips without pausing playback again.
+ * The 48 MB byte cap (with prioritizeTimeOverSizeThresholds = false) keeps
+ * high-bitrate 4K remuxes from exhausting the device's heap.
+ *
+ * A single immutable instance is created per ExoPlayer: Media3 1.11's
+ * DefaultLoadControl keeps per-player state (loadingStates / allocator) that
+ * must never be swapped mid-stream.
+ */
+object StreamLoadControl {
+    const val MIN_BUFFER_MS = 25_000
+    const val MAX_BUFFER_MS = 60_000
+    const val BUFFER_FOR_PLAYBACK_MS = 4_000
+    const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 15_000
+    const val TARGET_BUFFER_BYTES = 48 * 1024 * 1024
+
+    fun create(
+        preBufferMs: Int = BUFFER_FOR_PLAYBACK_MS,
+        rebufferMs: Int = BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+    ): androidx.media3.exoplayer.LoadControl {
+        val base = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            MIN_BUFFER_MS,
+            MAX_BUFFER_MS,
+            preBufferMs,
+            rebufferMs
+        )
+        .setTargetBufferBytes(TARGET_BUFFER_BYTES)
+        .setPrioritizeTimeOverSizeThresholds(false)
+        .setBackBuffer(10_000, true)
+        .build()
+        return BufferingLoadControl(base)
+    }
+}
+
+/** Wraps [DefaultLoadControl] so buffering continues on pause until the
+ *  max buffer is reached (stale chunks evicted by the LRU cache evictor). */
+class BufferingLoadControl(private val delegate: DefaultLoadControl) : androidx.media3.exoplayer.LoadControl by delegate {
+    override fun shouldContinueLoading(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean {
+        if (delegate.shouldContinueLoading(parameters)) return true
+        // Keep pulling data while paused so the full cushion fills; LRU evicts
+        // stale chunks once the 350 MB cache cap is reached.
+        return parameters.bufferedDurationUs < StreamLoadControl.MAX_BUFFER_MS * 1000L
+    }
+}

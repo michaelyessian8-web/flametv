@@ -43,6 +43,19 @@ interface TmdbApi {
         @Query("language") language: String = "en-US"
     ): TmdbItem
 
+    /** IMDb id lookup (for torrent-addon fallbacks that only accept tt ids). */
+    @GET("movie/{id}/external_ids")
+    suspend fun getMovieExternalIds(
+        @Query("api_key") apiKey: String,
+        @Path("id") id: Int
+    ): TmdbExternalIds
+
+    @GET("tv/{id}/external_ids")
+    suspend fun getTvExternalIds(
+        @Query("api_key") apiKey: String,
+        @Path("id") id: Int
+    ): TmdbExternalIds
+
     @GET("tv/{id}/season/{season_number}")
     suspend fun getSeason(
         @Query("api_key") apiKey: String,
@@ -95,6 +108,8 @@ interface TmdbApi {
         @Query("sort_by") sortBy: String = "popularity.desc",
         @Query("page") page: Int = 1,
         @Query("vote_count.gte") voteCountGte: Int = 50,
+        @Query("with_watch_providers") withWatchProviders: String? = null,
+        @Query("watch_region") watchRegion: String? = null,
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("language") language: String = "en-US"
     ): TmdbSearchResponse
@@ -105,9 +120,15 @@ interface TmdbApi {
         @Query("sort_by") sortBy: String = "popularity.desc",
         @Query("page") page: Int = 1,
         @Query("vote_count.gte") voteCountGte: Int = 50,
+        @Query("with_watch_providers") withWatchProviders: String? = null,
+        @Query("watch_region") watchRegion: String? = null,
         @Query("language") language: String = "en-US"
     ): TmdbSearchResponse
 }
+
+data class TmdbExternalIds(
+    @SerializedName("imdb_id") val imdbId: String? = null
+)
 
 data class TmdbSearchResponse(
     val page: Int = 1,
@@ -127,7 +148,8 @@ data class TmdbItem(
     @SerializedName("backdrop_path") val backdropPath: String? = null,
     @SerializedName("vote_average") val voteAverage: Float = 0f,
     @SerializedName("release_date") val releaseDate: String? = null,
-    @SerializedName("first_air_date") val firstAirDate: String? = null
+    @SerializedName("first_air_date") val firstAirDate: String? = null,
+    val seasons: List<TmdbSeason> = emptyList()
 ) {
     val displayTitle: String get() = title ?: name ?: originalTitle ?: originalName ?: ""
     fun posterUrl(size: String = "w500"): String = when {
