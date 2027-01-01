@@ -2771,8 +2771,8 @@ def start_stream_gc():
 def main():
     ap = argparse.ArgumentParser(description="FlameTV library server")
     ap.add_argument("--port", type=int, default=8000)
-    ap.add_argument("--bind", default="0.0.0.0",
-                    help="interface to bind (default 0.0.0.0 = all interfaces, accepts LAN + remote/VPN)")
+    ap.add_argument("--bind", default="127.0.0.1",
+                    help="interface to bind (default 127.0.0.1 = loopback only; pass the LAN/private IP explicitly to serve LAN)")
     ap.add_argument(
         "--directory", action="append", default=None,
         help="folder to serve (repeat or comma-separate for multiple folders)")
