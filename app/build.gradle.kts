@@ -13,8 +13,8 @@ android {
         applicationId = "com.flametv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 279
-        versionName = "1.7.111"
+        versionCode = 280
+        versionName = "1.7.112"
         multiDexEnabled = true
         // TMDB key baked in from the TMDB_API_KEY repo secret (CI) so fresh
         // installs never need it typed in. A key pasted in Server Setup
@@ -94,6 +94,19 @@ android {
 }
 
 dependencies {
+    // Supply-chain constraints: keep transitive Android/build dependencies
+    // aligned on versions that contain the fixes for open security advisories.
+    implementation(platform("io.netty:netty-bom:4.1.137.Final"))
+    implementation("org.bouncycastle:bcprov-jdk18on:1.85")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.85")
+    implementation("org.bouncycastle:bcutil-jdk18on:1.85")
+    implementation("org.jdom:jdom2:2.0.6.1")
+    implementation("com.google.protobuf:protobuf-java:3.25.5")
+    implementation("com.google.protobuf:protobuf-kotlin:3.25.5")
+    implementation("com.google.guava:guava:33.8.0-jre")
+    implementation("org.bitbucket.b_c:jose4j:0.9.7")
+    implementation("org.apache.commons:commons-compress:1.28.0")
+
     val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)
