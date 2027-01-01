@@ -105,7 +105,7 @@ dependencies {
 
     // Jetpack Compose for TV
     implementation("androidx.tv:tv-material:1.0.0-beta01")
-    implementation("androidx.tv:tv-foundation:1.0.0-beta01")
+    implementation("androidx.tv:tv-foundation:1.0.0")
 
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
