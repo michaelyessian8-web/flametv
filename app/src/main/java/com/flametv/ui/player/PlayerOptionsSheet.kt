@@ -64,7 +64,9 @@ fun PlayerOptionsSheet(
     initialTab: String = "Playback"
 ) {
     val tabs = listOf("Playback", "Video", "Audio", "Subtitles", "Sources", "Interface")
-    var tab by remember { mutableStateOf(initialTab.coerceIn(tabs)) }
+    var tab by remember {
+        mutableStateOf(tabs.firstOrNull { it == initialTab } ?: tabs.first())
+    }
 
     // When the sheet opens, park D-pad focus on the first tab so the remote
     // can immediately navigate the options on TV (otherwise the sheet is
