@@ -431,6 +431,7 @@ fun PlayerScreen(
     val streamSourceOptions by viewModel.streamSourceOptions.collectAsState()
     var showSources by remember(item.id) { mutableStateOf(false) }
     var showOptions by remember(item.id) { mutableStateOf(false) }
+    var optionsInitialTab by remember(item.id) { mutableStateOf("Playback") }
     BackHandler { if (showOptions) showOptions = false else onExit() }
     var sleepDeadlineMs by remember(item.id) { mutableLongStateOf(0L) }
     var sleepAtEnd by remember(item.id) { mutableStateOf(false) }
@@ -1556,13 +1557,23 @@ fun PlayerScreen(
                         )
                     }
                     Button(
-                        onClick = { showOptions = true; pokeControls() },
+                        onClick = { optionsInitialTab = "Subtitles"; showOptions = true; pokeControls() },
                         shape = RoundedCornerShape(24.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF2A2A2A),
                             contentColor = Color.White
                         ),
-                        modifier = Modifier.tvActivate { showOptions = true; pokeControls() }
+                        modifier = Modifier.tvActivate { optionsInitialTab = "Subtitles"; showOptions = true; pokeControls() }
+                            .padding(start = 8.dp)
+                    ) { Text("CC Subtitles", fontSize = 13.sp) }
+                    Button(
+                        onClick = { showOptions = true; optionsInitialTab = "Playback"; pokeControls() },
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF2A2A2A),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.tvActivate { showOptions = true; optionsInitialTab = "Playback"; pokeControls() }
                             .padding(start = 8.dp)
                     ) { Text("⚙ Options", fontSize = 13.sp) }
                     Button(
@@ -1862,7 +1873,8 @@ fun PlayerScreen(
                     sleepDeadlineMs = if (min > 0) System.currentTimeMillis() + min * 60_000L else 0L
                     sleepAtEnd = min == -1
                 },
-                onClose = { showOptions = false; pokeControls() }
+                onClose = { showOptions = false; optionsInitialTab = "Playback"; pokeControls() },
+                initialTab = optionsInitialTab
             )
         }
 
