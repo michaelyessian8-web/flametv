@@ -2513,6 +2513,68 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             cmds, current_seq = _remote_pop(since)
             self._send_json({"ok": True, "since": since, "seq": current_seq, "cmds": cmds})
             return
+        if self.path.split("?", 1)[0].rstrip("/") == "/api/subtitles/search":
+            if self._require_auth():
+                try:
+                    from urllib.parse import parse_qs, urlparse
+                    import urllib.request, json as _json
+                    q = parse_qs(urlparse(self.path).query)
+                    query = (q.get("q") or [""])[0]
+                    lang = (q.get("lang") or ["en"])[0]
+                    key = os.environ.get("OPENSUBTITLES_API_KEY", "").strip()
+                    if not key:
+                        self._send_json({"ok": False, "detail": "OPENSUBTITLES_API_KEY unset"}, 503)
+                        return
+                    url = "https://api.opensubtitles.com/api/v1/subtitles?query=" + urllib.parse.quote(query) + "&languages=" + urllib.parse.quote(lang)
+                    req = urllib.request.Request(url, headers={"Api-Key": key, "Content-Type": "application/json", "User-Agent": "FlameTV/1.0"})
+                    with urllib.request.urlopen(req, timeout=15) as r:
+                        data = _json.loads(r.read().decode("utf-8", "replace"))
+                    results = []
+                    for item in (data.get("data") or [])[:5]:
+                        attrs = item.get("attributes") or {}
+                        files = attrs.get("files") or []
+                        for f in files[:1]:
+                            fid = f.get("file_id")
+                            link = None
+                            if fid is not None:
+                                try:
+                                    # login to get bearer token
+                                    pw = os.environ.get("OPENSUBTITLES_PASSWORD", "").strip()
+                                    user = os.environ.get("OPENSUBTITLES_USER", "ycbl9cqty").strip()
+                                    token = None
+                                    if pw:
+                                        lreq = urllib.request.Request(
+                                            "https://api.opensubtitles.com/api/v1/login",
+                                            data=_json.dumps({"username": user, "password": pw}).encode(),
+                                            headers={"Api-Key": key, "Content-Type": "application/json", "User-Agent": "FlameTV/1.0"},
+                                            method="POST",
+                                        )
+                                        with urllib.request.urlopen(lreq, timeout=15) as lr:
+                                            token = _json.loads(lr.read().decode("utf-8", "replace")).get("token")
+                                    headers = {"Api-Key": key, "Content-Type": "application/json", "User-Agent": "FlameTV/1.0"}
+                                    if token:
+                                        headers["Authorization"] = "Bearer " + token
+                                    dlreq = urllib.request.Request(
+                                        "https://api.opensubtitles.com/api/v1/download",
+                                        data=_json.dumps({"file_id": fid}).encode(),
+                                        headers=headers,
+                                        method="POST",
+                                    )
+                                    with urllib.request.urlopen(dlreq, timeout=15) as dr:
+                                        dl = _json.loads(dr.read().decode("utf-8", "replace"))
+                                    link = dl.get("link")
+                                except Exception:
+                                    link = None
+                            results.append({
+                                "language": attrs.get("language"),
+                                "release": attrs.get("release"),
+                                "file_name": f.get("file_name"),
+                                "download_url": link,
+                            })
+                    self._send_json({"ok": True, "results": results})
+                except Exception as error:  # noqa: BLE001
+                    self._send_json({"ok": False, "detail": str(error)}, 500)
+            return
         if self.path.split("?", 1)[0].rstrip("/") == "/library/torrents":
             if self._require_auth():
                 if _streams is None:
