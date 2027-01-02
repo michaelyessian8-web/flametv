@@ -10,7 +10,7 @@ Environment variables:
   AI_PROVIDER        "groq" (default) | "kilo" | "local-only"
   AI_API_URL         https://api.groq.com/openai/v1/chat/completions
   AI_API_KEY         <Groq API key> (unset => local-only mode)
-  AI_MODEL           model name (e.g. llama-3.3-70b-versatile; Groq default if unset)
+  AI_MODEL           model name (e.g. qwen/qwen3.8-27b; Groq default if unset)
   AI_TIMEOUT_SEC     15  (strict timeout so /api/resolve never stalls)
 
 Circuit breaker: after N consecutive failures/timeouts, skip AI calls for a
@@ -159,7 +159,7 @@ def _chat_completions(messages: list, model: Optional[str] = None) -> Optional[d
         return None
 
     payload = {
-        "model": model or AI_MODEL or "llama-3.3-70b-versatile",
+        "model": model or AI_MODEL or "qwen/qwen3.8-27b",
         "messages": messages,
         "temperature": 0,
         "response_format": {"type": "json_object"},
