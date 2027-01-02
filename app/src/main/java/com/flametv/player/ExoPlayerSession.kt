@@ -106,9 +106,10 @@ class ExoPlayerSession(
     private var prefetchContentLength: Long? = null
     private var prefetchProbed: Boolean = false
     private var prefetchJob: Job? = null
-    private val healthExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-        Thread(r, "flametv-health").apply { isDaemon = true }
-    }
+    private val healthExecutor = java.util.concurrent.Executors
+        .newSingleThreadScheduledExecutor { r ->
+            Thread(r, "flametv-health").apply { isDaemon = true }
+        }
     private var healthFuture: java.util.concurrent.Future<*>? = null
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
