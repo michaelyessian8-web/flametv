@@ -142,10 +142,9 @@ class BufferingLoadControl(
         // (no-buffer) mode this is the only loading path and must never be
         // turned off wholesale.
         if (delegate.shouldContinueLoading(parameters)) return true
-        if (!continueOnPause || parameters.playWhenReady) return false
-        // User paused: keep filling the ahead cushion until either the time
-        // target or the byte budget is reached. The byte cap is required on
-        // 2 GB TV boxes; ignoring it can OOM on high-bitrate 4K streams.
+        if (!continueOnPause) return false
+        // Keep filling the ahead cushion until either the time target or the
+        // byte budget is reached (both during playback and when paused).
         if (parameters.bufferedDurationUs >= maxBufferMs * 1000L) return false
         val allocator = delegate.allocator
         return maxBufferBytes <= 0 || allocator.totalBytesAllocated < maxBufferBytes
