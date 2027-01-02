@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""FlameTV AI optimization layer via Kilo Gateway (OpenAI-compatible).
+"""FlameTV AI optimization layer via Groq (OpenAI-compatible).
 
 Provides query rewriting and stream re-ranking for /api/resolve using
-Kilo Gateway's chat completions API. Never hardcodes API keys: everything
+Groq's chat completions API. Never hardcodes API keys: everything
 is read from environment variables. When AI_API_KEY is unset/empty, or the
 gateway is unreachable, falls back cleanly to local heuristics.
 
 Environment variables:
-  AI_PROVIDER        "kilo" (default) | "local-only"
-  AI_API_URL         https://api.kilo.ai/api/gateway/v1/chat/completions
-  AI_API_KEY         <Kilo Gateway key> (unset => local-only mode)
-  AI_MODEL           model name (provider default if unset)
-  AI_TIMEOUT_SEC     2.5  (strict timeout so /api/resolve never stalls)
+  AI_PROVIDER        "groq" (default) | "kilo" | "local-only"
+  AI_API_URL         https://api.groq.com/openai/v1/chat/completions
+  AI_API_KEY         <Groq API key> (unset => local-only mode)
+  AI_MODEL           model name (e.g. llama-3.3-70b-versatile; Groq default if unset)
+  AI_TIMEOUT_SEC     15  (strict timeout so /api/resolve never stalls)
 
 Circuit breaker: after N consecutive failures/timeouts, skip AI calls for a
 cooldown period, then retry. Results cached locally (TTL ~20 min) keyed by
@@ -31,12 +31,14 @@ from typing import Optional
 # Configuration (env-driven, no hardcoded keys)
 # ---------------------------------------------------------------------------
 
-AI_PROVIDER = os.environ.get("AI_PROVIDER", "kilo").strip().lower()
+AI_PROVIDER = os.environ.get("AI_PROVIDER", "groq").strip().lower()
 AI_API_URL = os.environ.get(
     "AI_API_URL",
-    "https://api.kilo.ai/api/gateway/v1/chat/completions",
+    "https://api.groq.com/openai/v1/chat/completions",
 ).strip()
-AI_API_KEY = os.environ.get("AI_API_KEY", "").strip()
+AI_API_KEY = os.environ.get("AI_API_KEY", "").strip() or os.environ.get(
+    "GROQ_API_KEY", ""
+).strip()
 AI_MODEL = os.environ.get("AI_MODEL", "").strip()
 AI_TIMEOUT_SEC = float(os.environ.get("AI_TIMEOUT_SEC", "15").strip() or "15")
 
@@ -157,7 +159,7 @@ def _chat_completions(messages: list, model: Optional[str] = None) -> Optional[d
         return None
 
     payload = {
-        "model": model or AI_MODEL or "kilo-default",
+        "model": model or AI_MODEL or "llama-3.3-70b-versatile",
         "messages": messages,
         "temperature": 0,
         "response_format": {"type": "json_object"},
@@ -409,7 +411,7 @@ def ai_status() -> dict:
     with _ai_lock:
         st = dict(_ai_state)
     return {
-        "provider": "kilo" if ai_enabled() else "local-only",
+        "provider": AI_PROVIDER if ai_enabled() else "local-only",
         "enabled": ai_enabled(),
         "model": AI_MODEL or "(provider default)",
         "health": st["health"],
