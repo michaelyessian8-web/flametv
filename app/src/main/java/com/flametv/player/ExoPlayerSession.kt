@@ -106,6 +106,10 @@ class ExoPlayerSession(
     private var prefetchContentLength: Long? = null
     private var prefetchProbed: Boolean = false
     private var prefetchJob: Job? = null
+    private val healthExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "flametv-health").apply { isDaemon = true }
+    }
+    private var healthFuture: java.util.concurrent.Future<*>? = null
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
@@ -295,6 +299,7 @@ class ExoPlayerSession(
                 .setBandwidthMeter(meter)
                 .build()
             exoPlayer = player
+            startHealthReporting(mediaUrl)
             player.volume = if (volumeBoost) 2f else 1f
             player.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -676,6 +681,47 @@ class ExoPlayerSession(
         exoPlayer?.volume = if (enabled) 2f else 1f
     }
 
+    /** Report buffer health to the host so it can prefetch ahead (split-load catch-up). */
+    private fun startHealthReporting(mediaUrl: String) {
+        if (!mediaUrl.contains("/stream/")) return
+        val uri = android.net.Uri.parse(mediaUrl)
+        val origin = "${uri.scheme}://${uri.authority}"
+        val segs = uri.pathSegments
+        val sid = if (segs.size >= 2 && segs[0] == "stream") segs[1] else ""
+        if (sid.isEmpty()) return
+        stopHealthReporting()
+        healthFuture = healthExecutor.scheduleWithFixedDelay({
+            try {
+                val p = exoPlayer ?: return@scheduleWithFixedDelay
+                if (!p.isPlaying) return@scheduleWithFixedDelay
+                val pos = p.currentPosition
+                val dur = p.duration
+                val buf = (p.bufferedPosition - p.currentPosition).coerceAtLeast(0)
+                val body = org.json.JSONObject().apply {
+                    put("sid", sid)
+                    put("bufferedMs", buf)
+                    put("positionMs", pos)
+                    put("durationMs", if (dur == androidx.media3.common.C.TIME_UNSET) 0L else dur)
+                    put("level", if (buf > 60_000) 3 else if (buf > 20_000) 2 else if (buf > 5_000) 1 else 0)
+                    put("draining", buf < 15_000)
+                }.toString()
+                val conn = java.net.URL("$origin/api/stream/health?sid=$sid")
+                    .openConnection() as java.net.HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.outputStream.use { it.write(body.toByteArray()) }
+                conn.responseCode
+                conn.disconnect()
+            } catch (e: Exception) { /* telemetry best-effort */ }
+        }, 5, 5, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    private fun stopHealthReporting() {
+        healthFuture?.cancel(false)
+        healthFuture = null
+    }
+
     /** Release all ExoPlayer resources. */
     override fun release() {
         exoPlayer?.let { player ->
@@ -695,6 +741,7 @@ class ExoPlayerSession(
         prebufferError = null
         prefetchJob?.cancel()
         prefetchJob = null
+        stopHealthReporting()
         prefetchUrl = ""
         prefetchHeaders = null
         prefetchContentLength = null
