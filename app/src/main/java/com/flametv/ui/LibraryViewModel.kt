@@ -843,7 +843,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         if (item.id == 0) return
         discoverTvEpisodesJob?.cancel()
         discoverTvEpisodesJob = viewModelScope.launch(Dispatchers.IO) {
-            val key = preferences.settings.first().tmdbApiKey.trim()
+            val key = tmdbApiKey()
             if (key.isBlank()) {
                 _discoverTvSeasons.value = emptyList()
                 _discoverTvEpisodes.value = emptyList()
@@ -866,7 +866,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         discoverTvEpisodesJob?.cancel()
         discoverTvEpisodesJob = viewModelScope.launch(Dispatchers.IO) {
             _discoverTvEpisodesLoading.value = true
-            val key = preferences.settings.first().tmdbApiKey.trim()
+            val key = tmdbApiKey()
             val episodes = if (key.isBlank() || tmdbId <= 0) emptyList() else
                 runCatching { TmdbClient.api.getSeason(key, tmdbId, seasonNumber).episodes }
                     .getOrNull().orEmpty()
@@ -879,7 +879,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         discoverTvEpisodesJob?.cancel()
         discoverTvEpisodesJob = viewModelScope.launch(Dispatchers.IO) {
             _discoverTvEpisodesLoading.value = true
-            val key = preferences.settings.first().tmdbApiKey.trim()
+            val key = tmdbApiKey()
             val tmdbId = resolveTmdbTvIdForDiscover(key, item)
             val episodes = if (key.isBlank() || tmdbId <= 0) emptyList() else
                 runCatching { TmdbClient.api.getSeason(key, tmdbId, seasonNumber).episodes }
@@ -896,7 +896,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         discoverTvEpisodesJob?.cancel()
         discoverTvEpisodesJob = viewModelScope.launch(Dispatchers.IO) {
             _discoverTvEpisodesLoading.value = true
-            val key = preferences.settings.first().tmdbApiKey.trim()
+            val key = tmdbApiKey()
             val allEpisodes = if (key.isBlank()) emptyList() else {
                 // External catalog items (YTS/TVmaze/Jikan/AniList/Archive) use
                 // namespaced fake IDs that TMDB doesn't know. Resolve to a real
@@ -956,13 +956,19 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val libraryShowEpisodesLoading: StateFlow<Boolean> = _libraryShowEpisodesLoading
     private var libraryShowEpisodesJob: Job? = null
 
+    /** TMDB key: user override from Server Setup, else the baked-in key. */
+    private suspend fun tmdbApiKey(): String {
+        val user = preferences.settings.first().tmdbApiKey.trim()
+        return user.ifBlank { com.flametv.BuildConfig.TMDB_API_KEY.trim() }
+    }
+
     fun loadLibraryShowEpisodes(tmdbId: Int?, showTitle: String, episodes: List<MediaItemEntity>) {
         libraryShowEpisodesJob?.cancel()
         // Clear stale episodes whenever we (re)load for a (possibly new) show.
         _libraryShowEpisodes.value = emptyList()
         _libraryShowEpisodesLoading.value = true
         libraryShowEpisodesJob = viewModelScope.launch(Dispatchers.IO) {
-            val key = preferences.settings.first().tmdbApiKey.trim()
+            val key = tmdbApiKey()
             if (key.isBlank()) {
                 _libraryShowEpisodes.value = emptyList()
                 _libraryShowEpisodesLoading.value = false
@@ -1425,7 +1431,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             _discoverLoading.value = true
             _discoverStatus.value = "Loading titles…"
             try {
-                val key = preferences.settings.first().tmdbApiKey.trim()
+                val key = tmdbApiKey()
                 val rows = ArrayList<DiscoverRow>()
                 suspend fun add(
                     title: String,
@@ -1680,7 +1686,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             _discoverLoading.value = true
             try {
-                val key = preferences.settings.first().tmdbApiKey.trim()
+                val key = tmdbApiKey()
                 if (key.isBlank()) return@launch
                 var added = 0
 
@@ -1784,7 +1790,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             _discoverLoading.value = true
             _discoverStatus.value = "Searching TMDB for “$q”…"
             try {
-                val key = preferences.settings.first().tmdbApiKey.trim()
+                val key = tmdbApiKey()
                 if (key.isBlank()) {
                     _discoverStatus.value =
                         "Add your free TMDB API key in Server Setup to search titles."

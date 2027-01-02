@@ -254,6 +254,19 @@ fun CloudShowScreen(
         return if (m != null) "S%02dE%02d".format(m.groupValues[1].toInt(), m.groupValues[2].toInt()) else "▶"
     }
     val playingEpisode = sorted.firstOrNull { it.name == nowPlayingFileName }
+    val seasonOf: (TorBoxClient.TorBoxItem) -> Int? = { ep ->
+        episodeNumber.find(ep.name)?.groupValues?.get(1)?.toIntOrNull()
+    }
+    val seasons = remember(sorted) { sorted.mapNotNull { seasonOf(it) }.distinct().sorted() }
+    val unlistedEps = remember(sorted) { sorted.filter { seasonOf(it) == null } }
+    var selectedSeason by remember(showTitle) { mutableStateOf<String>("all") }
+    val displayed = remember(sorted, selectedSeason) {
+        when (selectedSeason) {
+            "all" -> sorted
+            "unlisted" -> unlistedEps
+            else -> sorted.filter { seasonOf(it) == selectedSeason.removePrefix("s").toIntOrNull() }
+        }
+    }
     LazyColumn(
         Modifier.fillMaxSize().background(BackgroundBlack),
         contentPadding = PaddingValues(start = pagePad, end = pagePad, top = 24.dp, bottom = 48.dp)
@@ -278,7 +291,7 @@ fun CloudShowScreen(
                 Column(Modifier.weight(1f)) {
                     Text(showTitle, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "${sorted.size} cloud episode${if (sorted.size == 1) "" else "s"}  ·  White border = selected",
+                        "${displayed.size} cloud episode${if (displayed.size == 1) "" else "s"}  ·  White border = selected",
                         color = TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)
                     )
                     if (playingEpisode != null) {
@@ -291,7 +304,41 @@ fun CloudShowScreen(
                 }
             }
         }
-        items(sorted, key = { "${it.cardId}-${it.id}" }) { ep ->
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val keys = buildList {
+                    add("all")
+                    seasons.forEach { add("s$it") }
+                    if (unlistedEps.isNotEmpty()) add("unlisted")
+                }
+                keys.forEach { k ->
+                    val on = k == selectedSeason
+                    val label = when (k) {
+                        "all" -> "All"
+                        "unlisted" -> "Unlisted"
+                        else -> "Season ${k.removePrefix("s")}"
+                    }
+                    Box(
+                        Modifier.tvFocusBorder().tvClickable { selectedSeason = k }
+                            .background(
+                                if (on) Color(0xFF2A2A32) else Color(0xFF1C1C22),
+                                RoundedCornerShape(6.dp)
+                            )
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            label,
+                            color = if (on) Color.White else Color(0xFFB3B3B3),
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+            }
+        }
+        items(displayed, key = { "${it.cardId}-${it.id}" }) { ep ->
             val badge = episodeBadge(ep)
             val epLabel = episodeLabel(ep)
             val playing = playingEpisode?.name == ep.name
