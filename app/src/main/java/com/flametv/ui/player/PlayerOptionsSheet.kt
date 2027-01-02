@@ -278,6 +278,11 @@ fun PlayerOptionsSheet(
                             "Play saved phone files before online sources",
                             settings.preferLocalLibrary
                         ) { onUpdate(settings.copy(preferLocalLibrary = it)) }
+                        ToggleRow(
+                            "Stream now (no buffering)",
+                            "Minimal in-memory buffer, no disk precache/read-ahead; may re-buffer on slow links",
+                            settings.noBuffer
+                        ) { onUpdate(settings.copy(noBuffer = it)) }
                         ChoiceRow("Buffer ahead", "Read-ahead cushion; playback starts as soon as data arrives") {
                             listOf(15, 30, 60, 120).forEach { s ->
                                 OptionChip(

@@ -246,7 +246,9 @@ class ExoPlayerSession(
         headers: Map<String, String>? = null,
         subtitles: List<Map<String, String>>? = null,
         mimeType: String? = null,
-        prebufferSec: Int = 120
+        prebufferSec: Int = 120,
+        /** When true, keep almost nothing buffered (no disk precache/read-ahead). */
+        noBuffer: Boolean = false
     ) {
         currentMediaUrl = mediaUrl
         _prebufferPhase = PrebufferPhase.IDLE
@@ -274,7 +276,8 @@ class ExoPlayerSession(
             // filling while playing and on pause; LRU evicts stale chunks.
             // Built once (immutable) so Media3 never hits the runtime-swap NPE.
             val loadControl = StreamLoadControl.create(
-                bufferAheadMs = prebufferSec.coerceIn(0, 300) * 1_000L
+                bufferAheadMs = prebufferSec.coerceIn(0, 300) * 1_000L,
+                noBuffer = noBuffer
             )
             // Extension renderers ON as fallback for DTS/TrueHD/AC-3/E-AC-3
             // when MediaCodec cannot handle the format natively.
