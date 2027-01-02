@@ -279,8 +279,13 @@ fun PlayerOptionsSheet(
                             settings.preferLocalLibrary
                         ) { onUpdate(settings.copy(preferLocalLibrary = it)) }
                         ToggleRow(
-                            "Stream now (no buffering)",
-                            "Minimal in-memory buffer, no disk precache/read-ahead; may re-buffer on slow links",
+                            "No-rebuffer mode",
+                            "Fast start + large ahead-cushion that keeps filling while playing; avoids stalls (bounded by memory/bandwidth)",
+                            settings.noRebuffer
+                        ) { onUpdate(settings.copy(noRebuffer = it)) }
+                        ToggleRow(
+                            "Minimal buffer (no precache)",
+                            "Tiny in-memory buffer, no disk precache/read-ahead; may re-buffer on slow links",
                             settings.noBuffer
                         ) { onUpdate(settings.copy(noBuffer = it)) }
                         ChoiceRow("Buffer ahead", "Read-ahead cushion; playback starts as soon as data arrives") {

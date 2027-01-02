@@ -36,6 +36,8 @@ data class PlayerSettings(
     val prebufferSec: Int = 120,
     /** Stream straight through with minimal buffering; no disk precache/read-ahead. */
     val noBuffer: Boolean = false,
+    /** No-rebuffer: large ahead-cushion that keeps filling while playing. */
+    val noRebuffer: Boolean = true,
     val downloadSpeedCapKbps: Int = 0,
     val lastWorkingSource: String = ""
 )
@@ -65,6 +67,7 @@ class PlayerSettingsRepository(context: Context) {
             wifiOnly = p[WIFI_ONLY] ?: false,
             prebufferSec = migratedPrebufferSec(p),
             noBuffer = p[NO_BUFFER] ?: false,
+            noRebuffer = p[NO_REBUFFER] ?: true,
             downloadSpeedCapKbps = p[SPEED_CAP_KBPS] ?: 0,
             lastWorkingSource = p[LAST_WORKING_SOURCE] ?: ""
         )
@@ -105,6 +108,7 @@ class PlayerSettingsRepository(context: Context) {
                     wifiOnly = p[WIFI_ONLY] ?: false,
                     prebufferSec = migratedPrebufferSec(p),
                     noBuffer = p[NO_BUFFER] ?: false,
+                    noRebuffer = p[NO_REBUFFER] ?: true,
                     downloadSpeedCapKbps = p[SPEED_CAP_KBPS] ?: 0,
                     lastWorkingSource = p[LAST_WORKING_SOURCE] ?: ""
                 )
@@ -128,6 +132,7 @@ class PlayerSettingsRepository(context: Context) {
             p[WIFI_ONLY] = s.wifiOnly
             p[PREBUFFER_SEC] = s.prebufferSec
             p[NO_BUFFER] = s.noBuffer
+            p[NO_REBUFFER] = s.noRebuffer
             p[SPEED_CAP_KBPS] = s.downloadSpeedCapKbps
             p[LAST_WORKING_SOURCE] = s.lastWorkingSource
         }
@@ -155,6 +160,7 @@ class PlayerSettingsRepository(context: Context) {
         // installs (including TVs) to the old buffer rules.
         val PREBUFFER_SEC = intPreferencesKey("player_prebuffer_sec_v2")
         val NO_BUFFER = booleanPreferencesKey("player_no_buffer")
+        val NO_REBUFFER = booleanPreferencesKey("player_no_rebuffer")
         val LEGACY_PREBUFFER_SEC = intPreferencesKey("player_prebuffer_sec")
         val SPEED_CAP_KBPS = intPreferencesKey("player_download_speed_cap_kbps")
         val V3_MIGRATED = booleanPreferencesKey("player_v3_prefs_migrated")

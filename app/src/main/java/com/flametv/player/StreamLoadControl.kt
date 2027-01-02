@@ -31,16 +31,28 @@ object StreamLoadControl {
         /** When true, keep almost nothing buffered: tiny in-memory gate, no
          *  read-ahead cushion and no pause-fill, so nothing is written to disk
          *  / precached beyond the active read window. */
-        noBuffer: Boolean = false
+        noBuffer: Boolean = false,
+        /** No-rebuffer mode: fast start but a large ahead-cushion that keeps
+         *  filling while playing (and on pause), so playback doesn't stall.
+         *  Prefetch is bounded by device memory/bandwidth; if the source cannot
+         *  sustain real-time the cushion is still as large as allowed. */
+        noRebuffer: Boolean = false
     ): androidx.media3.exoplayer.LoadControl {
-        val (minMs, maxMs, preMs, rebufMs, targetBytes, continueOnPause) = if (noBuffer) {
-            // Minimal in-memory gate only; no read-ahead cushion, no pause-fill.
-            val tiny = 1_000
-            TinyBuffers(tiny, tiny, 500, 1_000, 2 * 1024 * 1024, false)
-        } else {
-            val mx = bufferAheadMs.coerceIn(MIN_BUFFER_MS.toLong(), 180_000L).toInt()
-            val mn = minOf(MIN_BUFFER_MS, mx / 2)
-            TinyBuffers(mn, mx, preBufferMs, rebufferMs, TARGET_BUFFER_BYTES, true)
+        val (minMs, maxMs, preMs, rebufMs, targetBytes, continueOnPause) = when {
+            noBuffer -> {
+                // Minimal in-memory gate only; no read-ahead cushion, no pause-fill.
+                val tiny = 1_000
+                TinyBuffers(tiny, tiny, 500, 1_000, 2 * 1024 * 1024, false)
+            }
+            noRebuffer -> {
+                // Big cushion (up to 10 min), generous byte budget, continuous fill.
+                TinyBuffers(30_000, 600_000, 5_000, 15_000, 256 * 1024 * 1024, true)
+            }
+            else -> {
+                val mx = bufferAheadMs.coerceIn(MIN_BUFFER_MS.toLong(), 180_000L).toInt()
+                val mn = minOf(MIN_BUFFER_MS, mx / 2)
+                TinyBuffers(mn, mx, preBufferMs, rebufferMs, TARGET_BUFFER_BYTES, true)
+            }
         }
         val base = DefaultLoadControl.Builder()
             .setBufferDurationsMs(minMs, maxMs, preMs, rebufMs)
