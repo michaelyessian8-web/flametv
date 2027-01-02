@@ -420,24 +420,35 @@ class ExoPlayerSession(
 
     private suspend fun prefetchLoop() {
         while (true) {
-            val player = exoPlayer
-            if (player == null) return
+            val player = exoPlayer ?: return
             val url = prefetchUrl
             if (url.isEmpty() || url.startsWith("file:")) {
                 delay(1_000L)
                 continue
             }
-            if (player.playbackState != Player.STATE_READY || !player.isPlaying) {
+            // Guard against the player being released mid-iteration (otherwise
+            // player.playbackState throws IllegalStateException on a released
+            // ExoPlayer and crashes the prefetch coroutine).
+            val ready: Boolean
+            val dur: Long
+            val bufAhead: Long
+            try {
+                if (player.playbackState != Player.STATE_READY || !player.isPlaying) {
+                    delay(1_000L)
+                    continue
+                }
+                dur = player.duration
+                if (dur <= 0L) {
+                    delay(1_000L)
+                    continue
+                }
+                bufAhead = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
+            } catch (e: IllegalStateException) {
                 delay(1_000L)
                 continue
             }
-            val duration = player.duration
-            if (duration <= 0L) {
-                delay(1_000L)
-                continue
-            }
-            val bufferedAhead =
-                (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
+            val duration = dur
+            val bufferedAhead = bufAhead
             val desiredAheadMs =
                 (prefetchPrebufferSec * 1_000L + 30_000L).coerceAtMost(300_000L)
             if (bufferedAhead >= desiredAheadMs) {
@@ -725,6 +736,11 @@ class ExoPlayerSession(
 
     /** Release all ExoPlayer resources. */
     override fun release() {
+        // Stop background work BEFORE releasing the player so they don't touch a
+        // released ExoPlayer (which throws IllegalStateException).
+        prefetchJob?.cancel()
+        prefetchJob = null
+        stopHealthReporting()
         exoPlayer?.let { player ->
             try {
                 player.clearVideoTextureView(textureView)
@@ -740,9 +756,6 @@ class ExoPlayerSession(
         pendingSeekMs = null
         _prebufferPhase = PrebufferPhase.IDLE
         prebufferError = null
-        prefetchJob?.cancel()
-        prefetchJob = null
-        stopHealthReporting()
         prefetchUrl = ""
         prefetchHeaders = null
         prefetchContentLength = null
