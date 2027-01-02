@@ -91,6 +91,12 @@ class BufferingLoadControl(
     // ExoPlayer calls it while building and the interface default throws.
     override fun retainBackBufferFromKeyframe(): Boolean = true
 
+    // DefaultLoadControl in this Media3 version doesn't implement onStopped
+    // either; ExoPlayer calls it on stop and the interface default throws.
+    override fun onStopped() {
+        // no-op: delegate has no back-buffer state to clear here
+    }
+
     override fun shouldContinueLoading(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean {
         if (!continueOnPause) return false
         if (delegate.shouldContinueLoading(parameters)) return true
