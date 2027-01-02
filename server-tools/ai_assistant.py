@@ -49,6 +49,33 @@ AI_COOLDOWN_SEC = int(os.environ.get("AI_COOLDOWN_SEC", "300").strip() or "300")
 # Result cache TTL (~20 minutes)
 AI_CACHE_TTL = int(os.environ.get("AI_CACHE_TTL", "1200").strip() or "1200")
 
+# Groq rate limiting: never fire more than one request per min-interval and
+# never exceed AI_RATE_MAX_PER_MIN in any rolling minute. When limited we fail
+# fast (return None -> local heuristics) rather than queue/stall /api/resolve.
+AI_RATE_MIN_INTERVAL_SEC = float(os.environ.get("AI_RATE_MIN_INTERVAL_SEC", "2").strip() or "2")
+AI_RATE_MAX_PER_MIN = int(os.environ.get("AI_RATE_MAX_PER_MIN", "30").strip() or "30")
+_rate_lock = threading.Lock()
+_rate_last_ts = 0.0
+_rate_min_ts = 0.0
+_rate_count = 0
+
+
+def _rate_limit_ok() -> bool:
+    """Token/interval gate. Returns False if a request would over-rate-limit."""
+    global _rate_last_ts, _rate_min_ts, _rate_count
+    now = time.time()
+    with _rate_lock:
+        if now - _rate_min_ts >= 60:
+            _rate_min_ts = now
+            _rate_count = 0
+        if _rate_count >= AI_RATE_MAX_PER_MIN:
+            return False
+        if now - _rate_last_ts < AI_RATE_MIN_INTERVAL_SEC:
+            return False
+        _rate_last_ts = now
+        _rate_count += 1
+        return True
+
 
 def ai_enabled() -> bool:
     """True when AI should be attempted (provider != local-only and key set)."""
@@ -156,6 +183,10 @@ def _chat_completions(messages: list, model: Optional[str] = None) -> Optional[d
     Strict timeout so callers never stall.
     """
     if not ai_enabled():
+        return None
+
+    # Throttle before hitting Groq so we don't over-request / trip 429s.
+    if not _rate_limit_ok():
         return None
 
     payload = {

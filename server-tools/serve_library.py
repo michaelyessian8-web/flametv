@@ -596,6 +596,69 @@ def _mirrored_apk_info(directory):
     return info
 
 
+# Client buffer-health telemetry (TV -> server) for split-load catch-up.
+# The TV reports buffered/position/duration while playing a torrent /stream;
+# the server stores it per sid and can use it to prefetch ahead when the client
+# is draining (see _proxy_torrserver_stream).
+_STREAM_HEALTH: dict = {}
+_STREAM_HEALTH_LOCK = threading.Lock()
+_STREAM_KICK_TS: dict = {}
+_STREAM_KICK_LOCK = threading.Lock()
+
+
+def _record_stream_health(sid: str, payload: dict) -> dict:
+    try:
+        with _STREAM_HEALTH_LOCK:
+            merged = {**( _STREAM_HEALTH.get(sid) or {}), **payload, "ts": time.time()}
+            _STREAM_HEALTH[sid] = merged
+        return merged
+    except Exception:
+        return {}
+
+
+def _get_stream_health(sid: str) -> dict:
+    with _STREAM_HEALTH_LOCK:
+        return dict(_STREAM_HEALTH.get(sid) or {})
+
+
+def _kick_stream_ahead(target: dict, start: int, ahead: int = 16 * 1024 * 1024) -> None:
+    """Background prefetch kick: ask TorrServer to also fetch a chunk ahead of the
+    client's read cursor when the TV reports its buffer draining. Doesn't alter
+    the streamed body; just advances the torrent download frontier."""
+    try:
+        ts_url = os.environ.get("FLAMETV_TORRSERVER_URL") or "http://127.0.0.1:8090"
+        hp = ts_url.split("://", 1)[-1].rstrip("/")
+        thost, _, tport = hp.partition(":")
+        try:
+            tport = int(tport or 8090)
+        except ValueError:
+            tport = 8090
+        upstream_path = "/stream/%s?link=%s&index=%s&play" % (
+            urllib.parse.quote(str(target["name"])),
+            urllib.parse.quote(str(target["hash"])),
+            target["fileId"],
+        )
+        end = max(start + 1, start + ahead)
+        def _run():
+            try:
+                conn = http.client.HTTPConnection(thost, tport, timeout=30)
+                conn.request("GET", upstream_path, headers={"Range": f"bytes={start}-{end}"})
+                resp = conn.getresponse()
+                # Read and discard a bounded amount so TorrServer fetches ahead.
+                total = 0
+                while total < ahead:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                conn.close()
+            except Exception:
+                pass
+        threading.Thread(target=_run, daemon=True).start()
+    except Exception:
+        pass
+
+
 class RangeRequestHandler(SimpleHTTPRequestHandler):
     server_version = "FlameTV/1.0"
     sys_version = ""
@@ -1454,6 +1517,25 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         range_header = self.headers.get("Range", "")
         if range_header:
             headers["Range"] = range_header
+        # Split-load catch-up: if the TV reported its buffer draining, also pull
+        # an ahead chunk in the background so TorrServer fetches the frontier.
+        try:
+            import re as _re
+            health = _get_stream_health(sid)
+            low = health.get("bufferedMs")
+            if health.get("draining") or (low is not None and low < 15_000):
+                m = _re.match(r"bytes=(\d+)", range_header or "")
+                if m:
+                    start = int(m.group(1))
+                    with _STREAM_KICK_LOCK:
+                        last = _STREAM_KICK_TS.get(sid, 0.0)
+                        if time.time() - last > 3:
+                            _STREAM_KICK_TS[sid] = time.time()
+                            threading.Thread(
+                                target=_kick_stream_ahead, args=(target, start), daemon=True
+                            ).start()
+        except Exception:
+            pass
         conn = http.client.HTTPConnection(ts_host, ts_port, timeout=120)
         try:
             conn.request(self.command, upstream_path, headers=headers)
@@ -1704,6 +1786,23 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             self._proxy_http()
             return
         clean = self.path.split("?", 1)[0].rstrip("/")
+        if clean == "/api/stream/health":
+            # TV -> server buffer telemetry (LAN-only, no sensitive data).
+            try:
+                body = self._read_json_body() or {}
+            except Exception:
+                body = {}
+            sid = str(body.get("sid") or "")
+            if not sid:
+                q = urllib.parse.parse_qs(urlparse(self.path).query)
+                sid = str((q.get("sid") or [""])[0])
+            if sid:
+                _record_stream_health(sid, {
+                    k: body.get(k) for k in
+                    ("bufferedMs", "positionMs", "durationMs", "level", "draining")
+                })
+            self._send_json({"ok": True})
+            return
         if clean == "/proxy-log/clear":
             if self._require_auth():
                 self._proxy_log(True)
@@ -1860,6 +1959,15 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         # when joining a network with no internet. We redirect to /install
         # so the browser opens and auto-downloads the APK.
         clean = self.path.split("?", 1)[0].rstrip("/")
+        if clean == "/api/stream/health":
+            q = urllib.parse.parse_qs(urlparse(self.path).query)
+            sid = str((q.get("sid") or [""])[0])
+            if sid:
+                self._send_json({"ok": True, "health": _get_stream_health(sid)})
+            else:
+                with _STREAM_HEALTH_LOCK:
+                    self._send_json({"ok": True, "health": dict(_STREAM_HEALTH)})
+            return
         if clean in ("/generate_204", "/gen_204", "/hotspot-detect.html",
                      "/ncsi.txt", "/connecttest.txt", "/redirect"):
             self.send_response(302)
