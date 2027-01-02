@@ -139,7 +139,12 @@ object StreamClient {
         body: String? = null
     ): Request.Builder {
         val builder = Request.Builder().url(url)
-        if (settings.username.isNotBlank() &&
+        val token = settings.serverAuthToken.trim()
+        if (token.isNotEmpty()) {
+            // Shared secret with the host server; required by the
+            // token-gated endpoints (e.g. /api/torbox/device/token).
+            builder.header("Authorization", "Bearer $token")
+        } else if (settings.username.isNotBlank() &&
             PrivateHosts.credentialsAllowed(url)
         ) {
             builder.header(

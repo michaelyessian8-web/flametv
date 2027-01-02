@@ -27,6 +27,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import ipaddress
 from dataclasses import asdict
 import html
 import http.client
@@ -46,6 +47,55 @@ import zipfile
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
+def _is_public_ip(ip):
+    """True when *ip* is a globally routable unicast address."""
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return not (
+        ip.is_private or ip.is_loopback or ip.is_link_local
+        or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+    )
+
+
+def _proxy_target_allowed(host, port):
+    """Reject private/loopback/link-local/metadata proxy targets.
+
+    The forward proxy exists to give the TV internet access. Letting it dial
+    RFC1918/ULA/link-local/metadata addresses turns it into an internal
+    network scanner (SSRF). The library's own loopback hairpin is allowed
+    by the caller, not here.
+    """
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if not _is_public_ip(ip):
+            return False
+    return True
+
+
+def _safe_header_value(value):
+    """Strip CR/LF so an upstream header cannot split the response."""
+    return str(value).replace("\r", "").replace("\n", "")
+
+
+def _path_under(path, roots):
+    """True when *path* (symlinks resolved) is inside one of *roots*."""
+    real = os.path.realpath(path)
+    for root in roots:
+        base = os.path.realpath(root)
+        if real == base or real.startswith(base + os.sep):
+            return True
+    return False
+
+
 # "Play now" streaming sessions. Imported lazily-tolerant: if the module is
 # missing the library server still works exactly as before.
 try:
@@ -391,8 +441,15 @@ def _find_binary(name):
     return None
 
 
-def _probe_media(path):
-    """ffprobe stream list for path (cached), or None when unavailable."""
+def _probe_media(path, roots=None):
+    """ffprobe stream list for path (cached), or None when unavailable.
+
+    *roots* (when provided) confines the probe to served/torrent directories;
+    the path comes from request data, so it must never reach ffprobe as an
+    arbitrary filesystem path (path traversal).
+    """
+    if roots is not None and not _path_under(path, roots):
+        return None
     try:
         st = os.stat(path)
         key = (path, st.st_size, st.st_mtime_ns)
@@ -824,6 +881,39 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         path = unquote(self.path.split("?", 1)[0])
         return any(part.startswith(".") for part in path.split("/") if part)
 
+    def _require_token(self):
+        """Require the shared token even from the LAN.
+
+        Used for endpoints that hand out credentials or change server
+        state; any device on the hotspot must present the token rather than
+        being trusted just by its subnet.
+        """
+        if self._is_apk_path():
+            return True
+        token = self._server_token()
+        if token:
+            header = self.headers.get("Authorization", "")
+            if header.startswith("Bearer ") and hmac.compare_digest(
+                    header[7:].strip(), token):
+                return True
+            qs = self.path.split("?", 1)[1] if "?" in self.path else ""
+            for part in qs.split("&"):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    if k.strip().lower() == "token" and hmac.compare_digest(
+                            urllib.parse.unquote(v).strip(), token):
+                        return True
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Bearer realm="FlameTV"')
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", "12")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(b"Unauthorized")
+            return False
+        # No token configured: fall back to the normal (basic/no) auth.
+        return self._authorized()
+
     def _require_auth(self):
         if self._is_apk_path():
             return True
@@ -1108,9 +1198,19 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         """
         if forced_path:
             path = forced_path
+            if _streams is None or not _streams.is_allowed_path(path):
+                self.send_error(403, "transcode source outside allowed directories")
+                return
+            probe_roots = self._root_dirs() + _streams.allowed_roots()
         else:
             raw_path = self.path.split("?", 1)[0]
             path = self.translate_path(raw_path)
+            probe_roots = self._root_dirs()
+            # translate_path already drops "..", but re-check the resolved
+            # path (symlinks included) against the served roots.
+            if not _path_under(path, probe_roots):
+                self.send_error(403, "path outside served directories")
+                return
         if not os.path.isfile(path):
             self.send_error(404)
             return
@@ -1140,7 +1240,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         max_h = 1080 if max_w >= 1920 else 720
 
         # --- Stream selection from the probe (all audio + text subs) ---
-        streams = _probe_media(path)
+        streams = _probe_media(path, probe_roots)
         video_index = None
         video_codec = ""
         src_w = 0
@@ -1447,6 +1547,10 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             return None
         try:
             parsed = urllib.parse.urlparse(url)
+            # Reject option/control injection: the URL is a single argv
+            # element and must be a plain absolute http(s) URL.
+            if url.startswith("-") or any(ch in url for ch in "\r\n\x00"):
+                return None
             host = (parsed.hostname or "").lower()
             allowed = (
                 host in ("127.0.0.1", "localhost", "::1", "api.torbox.app")
@@ -1700,6 +1804,11 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 or host.startswith("172.29.")
                 or host in ("192.168.49.1", "192.168.254.211", "127.0.0.1")):
             host = "127.0.0.1"
+        if host == "127.0.0.1" and port == self.server.server_address[1]:
+            pass  # local hairpin: this server's own library
+        elif not self._proxy_target_allowed(host, port):
+            self.send_error(403, "proxy target must be a public host")
+            return
         try:
             conn = http.client.HTTPConnection(host, port, timeout=30)
             conn.request(self.command, path, body=body, headers=headers)
@@ -1707,14 +1816,16 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         except OSError as e:
             self.send_error(502, f"proxy upstream failed: {e}")
             return
-        self.send_response(resp.status, resp.reason)
+        self.send_response(resp.status, _safe_header_value(resp.reason or ""))
         resp_len = resp.getheader("Content-Length")
         for k, v in resp.getheaders():
             if k.lower() in ("transfer-encoding", "connection",
                              "keep-alive", "content-length",
                              "server", "date"):  # send_response adds ours
                 continue
-            self.send_header(k, v)
+            # CR/LF are stripped: an upstream header must never be able to
+            # split this response (HTTP response splitting).
+            self.send_header(k, _safe_header_value(v))
         if resp_len is not None:
             self.send_header("Content-Length", resp_len)
         else:
@@ -1743,6 +1854,9 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             self.send_error(400, "bad CONNECT authority")
             return
         host = host.strip("[]")
+        if not self._proxy_target_allowed(host, port):
+            self.send_error(403, "proxy target must be a public host")
+            return
         try:
             remote = socket.create_connection((host, port), timeout=15)
         except OSError as e:
@@ -1866,7 +1980,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 self._send_json({"ok": False, "detail": str(error)}, 500)
             return
         if clean == "/api/torbox/device/token":
-            if self._require_auth():
+            if self._require_token():
                 try:
                     body = self._read_json_body()
                     dc = str(body.get("device_code") or "").strip()
@@ -2890,6 +3004,15 @@ def main():
     ap.add_argument("--password", default=None)
     ap.add_argument("--password-file", default=None)
     args = ap.parse_args()
+
+    if args.bind in ("0.0.0.0", "::", "") and \
+            os.environ.get("FLAMETV_ALLOW_WILDCARD_BIND") != "1":
+        # CWE-1327: never listen on all interfaces by default. Pass the
+        # LAN/private IP explicitly (or opt in with the env var above).
+        print("FlameTV server: refusing to bind the wildcard address; "
+              "pass the LAN/private IP explicitly (or set "
+              "FLAMETV_ALLOW_WILDCARD_BIND=1 to override)", file=sys.stderr)
+        return 1
 
     directories = []
     for item in (args.directory or ["."]):

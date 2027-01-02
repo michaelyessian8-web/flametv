@@ -46,10 +46,12 @@ Only loopback RPC is contacted; this worker opens no network ports.
 """
 import base64
 import html
+import ipaddress
 import json
 import os
 import re
 import signal
+import socket
 import sys
 import time
 import urllib.error
@@ -257,7 +259,41 @@ def update_status(cfg, key, state, detail="", extra=None):
 # RSS / Atom parsing + title matching (no scraping, only user-supplied feeds)
 # --------------------------------------------------------------------------
 
+def _feed_url_is_public(url):
+    """True when *url* resolves only to public IPs.
+
+    Feed URLs are user-supplied, but fetching them must not turn the host
+    into an internal-network proxy (SSRF: 192.168.x, 10.x, 127.x, metadata
+    endpoints, ...). Set FLAMETV_FEED_ALLOW_PRIVATE=1 to opt back in for a
+    private feed server.
+    """
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if ip.version == 6 and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if (ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+            return False
+    return True
+
+
 def fetch_bytes(url):
+    if os.environ.get("FLAMETV_FEED_ALLOW_PRIVATE") != "1" \
+            and not _feed_url_is_public(url):
+        raise ValueError("feed URL must be a public http(s) host")
     req = urllib.request.Request(
         url, headers={"User-Agent": "FlameTV-Requests/1.0 (+LAN media library)"}
     )

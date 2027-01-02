@@ -89,15 +89,21 @@ _rate_cache = {}  # sid -> (timestamp, bytes_written)
 # State helpers
 # --------------------------------------------------------------------------
 
+_SID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
 def _state_path(sid):
+    if not _SID_RE.match(sid or ""):
+        return None
     return os.path.join(ROOT, sid + ".json")
 
 
 def _load(sid):
-    if not sid or "/" in sid or "\\" in sid or sid.startswith("."):
+    path = _state_path(sid)
+    if path is None:
         return None
     try:
-        with open(_state_path(sid), encoding="utf-8") as fh:
+        with open(path, encoding="utf-8") as fh:
             value = json.load(fh)
         return value if isinstance(value, dict) else None
     except (OSError, ValueError):
@@ -107,6 +113,8 @@ def _load(sid):
 def _save(state):
     os.makedirs(ROOT, exist_ok=True)
     path = _state_path(state["id"])
+    if path is None:
+        raise ValueError("invalid stream id")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(state, fh, ensure_ascii=False, indent=2)
@@ -1351,12 +1359,21 @@ def local_cache_file(sid):
     if not state or not state.get("rel"):
         return ""
     root = state.get("savePath") or os.path.join(ROOT, sid, "data")
-    candidate = os.path.join(root, state["rel"])
+    rel = str(state["rel"]).replace("\\", "/")
+    # Torrent file names can contain subdirs, but never absolute paths or
+    # ".." escapes: the transcode source must stay inside the save root.
+    if os.path.isabs(rel) or ".." in rel.split("/") or "\x00" in rel:
+        return ""
+    candidate = os.path.join(root, rel)
+    real_root = os.path.realpath(root)
+    real = os.path.realpath(candidate)
+    if real != real_root and not real.startswith(real_root + os.sep):
+        return ""
     return candidate if os.path.isfile(candidate) else ""
 
 
-def is_allowed_path(path):
-    """True when a stream file lives under a torrent/serving directory."""
+def allowed_roots():
+    """Directories torrent/cache files may live under (symlinks resolved)."""
     roots = [os.path.realpath(ROOT)]
     try:
         media = _cfg().get("media_dir")
@@ -1375,8 +1392,14 @@ def is_allowed_path(path):
             roots.append(os.path.realpath(incomplete))
     except (OSError, ValueError):
         pass
+    return roots
+
+
+def is_allowed_path(path):
+    """True when a stream file lives under a torrent/serving directory."""
     real = os.path.realpath(path or "")
-    return any(real == root or real.startswith(root + os.sep) for root in roots)
+    return any(real == root or real.startswith(root + os.sep)
+               for root in allowed_roots())
 
 
 def stop(sid):
@@ -1392,12 +1415,19 @@ def stop(sid):
             return {"ok": True, "removed": False, "detail": "already gone"}
         if state.get("hash"):
             _ts_drop(state["hash"])
-        shutil.rmtree(state.get("dir") or os.path.join(ROOT, sid),
-                      ignore_errors=True)
-        try:
-            os.remove(_state_path(sid))
-        except OSError:
-            pass
+        target = state.get("dir") or os.path.join(ROOT, sid)
+        root = os.path.realpath(ROOT)
+        real_target = os.path.realpath(target)
+        if real_target != root and not real_target.startswith(root + os.sep):
+            # Never rmtree outside the stream root (corrupted/hostile state).
+            target = os.path.join(ROOT, sid)
+        shutil.rmtree(target, ignore_errors=True)
+        state_path = _state_path(sid)
+        if state_path is not None:
+            try:
+                os.remove(state_path)
+            except OSError:
+                pass
         return {"ok": True, "removed": True, "detail": "stream stopped"}
 
 
