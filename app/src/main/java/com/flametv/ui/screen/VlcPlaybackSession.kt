@@ -102,9 +102,11 @@ class VlcPlaybackSession(
      *  setting as the startup buffer, so cap it at the fast-start window
      *  (<=4s) instead of waiting for the full 60s read-ahead target; ExoPlayer
      *  remains the primary backend and keeps the 60s cushion. */
-    private fun vlcOptions(prebufferSec: Int, audioDelayMs: Long) = listOf(
-        "--network-caching=${minOf(prebufferSec.coerceIn(5, 300), 12) * 1000}",
-        "--file-caching=${minOf(prebufferSec.coerceIn(5, 300), 12) * 1000}",
+    private fun vlcOptions(prebufferSec: Int, audioDelayMs: Long, noBuffer: Boolean) = listOf(
+        // No-buffer: 1 s cache, essentially stream-through (VLC still needs a
+        // tiny floor, it won't accept 0).
+        "--network-caching=${if (noBuffer) 1 else minOf(prebufferSec.coerceIn(5, 300), 12) * 1000}",
+        "--file-caching=${if (noBuffer) 1 else minOf(prebufferSec.coerceIn(5, 300), 12) * 1000}",
         "--audio-desync=${audioDelayMs.coerceIn(-5000L, 5000L)}",
         "--codec=all",
         "--avcodec-hw=auto",
@@ -181,13 +183,14 @@ class VlcPlaybackSession(
         headers: Map<String, String>? = null,
         subtitles: List<Map<String, String>>? = null,
         prebufferSec: Int = 60,
-        audioDelayMs: Long = 0L
+        audioDelayMs: Long = 0L,
+        noBuffer: Boolean = false
     ) {
         release()
         try {
             currentUrl = mediaUrl
             pendingSeekMs = null
-            val opts = vlcOptions(prebufferSec, audioDelayMs)
+            val opts = vlcOptions(prebufferSec, audioDelayMs, noBuffer)
             libVLC = LibVLC(context, ArrayList(opts))
             mediaPlayer = MediaPlayer(libVLC!!)
             // Explicit volume: LibVLC defaults to 100 (audible) but make sure
