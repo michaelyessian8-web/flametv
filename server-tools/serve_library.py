@@ -1794,7 +1794,8 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
                 body = {}
             sid = str(body.get("sid") or "")
             if not sid:
-                q = urllib.parse.parse_qs(urlparse(self.path).query)
+                from urllib.parse import urlparse as _up, parse_qs as _pq
+                q = _pq(_up(self.path).query)
                 sid = str((q.get("sid") or [""])[0])
             if sid:
                 _record_stream_health(sid, {
@@ -1960,7 +1961,8 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         # so the browser opens and auto-downloads the APK.
         clean = self.path.split("?", 1)[0].rstrip("/")
         if clean == "/api/stream/health":
-            q = urllib.parse.parse_qs(urlparse(self.path).query)
+            from urllib.parse import urlparse as _up, parse_qs as _pq
+            q = _pq(_up(self.path).query)
             sid = str((q.get("sid") or [""])[0])
             if sid:
                 self._send_json({"ok": True, "health": _get_stream_health(sid)})
