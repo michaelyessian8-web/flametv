@@ -67,10 +67,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flametv.data.database.MediaItemEntity
+import com.flametv.data.network.TorBoxClient
 import com.flametv.data.parser.TorrentFilenameParser
 import com.flametv.player.StreamCandidate
 import com.flametv.ui.LibraryViewModel
 import com.flametv.ui.nextEpisodeAfter
+import com.flametv.ui.nextTorboxEpisode
+import com.flametv.ui.torboxRefFromUrl
 import com.flametv.ui.tvActivate
 import com.flametv.ui.player.PlaybackErrorMapper
 import com.flametv.ui.player.PlaybackErrorOverlay
@@ -275,6 +278,8 @@ fun PlayerScreen(
     itemId: Int,
     onExit: () -> Unit,
     onPlayNext: (Int) -> Unit,
+    /** TorBox cloud next episode (transient item, not a Room row). */
+    onPlayNextTorbox: (TorBoxClient.TorBoxItem) -> Unit = {},
     /** True = ignore saved position and start at 0 (Details "Restart"). */
     startFromBeginning: Boolean = false,
     /** Play-now stream: an in-memory item that is never stored in Room. */
@@ -306,6 +311,20 @@ fun PlayerScreen(
         }
         return
     }
+
+    // TorBox cloud items are transient (id 0, never a Room row): keep their
+    // position under torrent/file id and auto-advance to the next episode.
+    val torboxRef = remember(item.url) { torboxRefFromUrl(item.url) }
+    val isTorboxPlayback = torboxRef != null
+    val torboxItems by viewModel.torboxItems.collectAsState()
+    val torboxNext = remember(item.url, torboxItems) {
+        if (isTorboxPlayback) nextTorboxEpisode(item.url, torboxItems) else null
+    }
+    // -1 until the saved position has been loaded (TorBox only).
+    var torboxResumeMs by remember(item.url) {
+        mutableLongStateOf(if (isTorboxPlayback) -1L else 0L)
+    }
+    var torboxAdvanced by remember(item.url) { mutableStateOf(false) }
 
     // Back (phone gesture or TV remote) must run the caller's exit hook so a
     // Play-now stream can delete its temporary copy on the host.
@@ -648,9 +667,23 @@ fun PlayerScreen(
         }
     }
 
+    // Load a saved TorBox position before the first prepare. The stream
+    // effect below waits on torboxResumeMs and re-runs once loaded.
+    LaunchedEffect(item.url) {
+        if (isTorboxPlayback) {
+            torboxResumeMs = runCatching { viewModel.getTorboxPosition(item.url) }
+                .getOrDefault(0L)
+            if (torboxResumeMs > 0L && !startFromBeginning) pendingSeekMs = torboxResumeMs
+        } else {
+            torboxResumeMs = 0L
+        }
+    }
+
     // Create/recreate session when streamUrl changes or first time.
     // Auto-select: try ExoPlayer first, fall back to VLC if Exo cannot prepare.
-    LaunchedEffect(streamUrl, startFromBeginning, streamHeaders, streamMime, playbackRetryNonce) {
+    LaunchedEffect(streamUrl, startFromBeginning, streamHeaders, streamMime, playbackRetryNonce, torboxResumeMs) {
+        // TorBox: wait for the saved position before the first prepare.
+        if (isTorboxPlayback && torboxResumeMs < 0L) return@LaunchedEffect
         playbackError = ""
         initialBuffering = true
         // Clear the stream cache if free storage is critically low (< 500 MB).
@@ -1181,8 +1214,25 @@ fun PlayerScreen(
             val active = activeSession
             if (active is ExoPlayerSession || active is VlcPlaybackSession) {
                 if (isPlaying() && duration() > 0L) {
-                    viewModel.saveProgress(item.id, currentPosition(), duration())
+                    if (item.id > 0) viewModel.saveProgress(item.id, currentPosition(), duration())
+                    else if (isTorboxPlayback) viewModel.saveTorboxPosition(
+                        item.url, currentPosition(), duration()
+                    )
                 }
+            }
+        }
+    }
+
+    // Final TorBox position when leaving/pausing (the 10s loop covers playback).
+    DisposableEffect(item.id) {
+        onDispose {
+            if (isTorboxPlayback) {
+                val pos = lastPositionMs.takeIf { it > 0L } ?: currentPosition()
+                val dur = duration()
+                // Skip when the session is already gone (duration 0) so we
+                // don't overwrite a cleared "finished" entry with a bare
+                // position; the 10s autosave has the full duration.
+                if (pos > 0L && dur > 0L) viewModel.saveTorboxPosition(item.url, pos, dur)
             }
         }
     }
@@ -1238,15 +1288,27 @@ fun PlayerScreen(
         }
     }
 
-    // Show the Up Next card as the closing credits start (last ~2 min).
-    LaunchedEffect(exoSession, vlcSession) {
+    // Show the Up Next card as the closing credits start (last ~2 min),
+    // or auto-advance TorBox episodes when autoplay-next is on (at the end).
+    LaunchedEffect(exoSession, vlcSession, torboxNext, playerSettings.autoPlayNext) {
         while (true) {
-            kotlinx.coroutines.delay(5_000)
+            kotlinx.coroutines.delay(2_000)
             val controller: PlayerController? = exoSession ?: vlcSession
             val dur = controller?.getDuration() ?: 0L
-            if (nextEpisode != null && dur > 0L && !showNext) {
-                val remaining = dur - (controller?.getCurrentPosition() ?: 0L)
-                if (remaining in 0..CREDITS_WINDOW_MS) showNext = true
+            if (dur <= 0L) continue
+            val remaining = dur - (controller?.getCurrentPosition() ?: 0L)
+            if (isTorboxPlayback && torboxNext != null) {
+                if (playerSettings.autoPlayNext) {
+                    if (remaining <= 1_500L && !torboxAdvanced) {
+                        torboxAdvanced = true
+                        onPlayNextTorbox(torboxNext)
+                        return@LaunchedEffect
+                    }
+                } else if (remaining in 0..CREDITS_WINDOW_MS) {
+                    showNext = true
+                }
+            } else if (nextEpisode != null && !showNext && remaining in 0..CREDITS_WINDOW_MS) {
+                showNext = true
             }
         }
     }
@@ -1754,6 +1816,31 @@ fun PlayerScreen(
                             viewModel.saveProgress(item.id, lastPositionMs, vlcSession?.getDuration() ?: 0)
                             onPlayNext(nextEpisode.id)
                         }
+                ) { Text("▶  Next Episode", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                Text("Press Back to return to details", color = Color(0xFFB3B3B3), fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 10.dp))
+            }
+        }
+
+        // TorBox Up Next (manual when autoplay-next is off).
+        val nextTb = torboxNext
+        if (showNext && isTorboxPlayback && nextTb != null && !playerSettings.autoPlayNext) {
+            Column(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp)
+                    .background(Color.Black.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    "Up Next: ${nextTb.displayTitle.ifBlank { nextTb.name }}",
+                    color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold
+                )
+                Button(
+                    onClick = { onPlayNextTorbox(nextTb) },
+                    shape = RoundedCornerShape(8),
+                    colors = ButtonDefaults.buttonColors(containerColor = YouTubeRedDim, contentColor = Color.White),
+                    modifier = Modifier.focusRequester(nextFocus).padding(top = 14.dp)
+                        .tvActivate { onPlayNextTorbox(nextTb) }
                 ) { Text("▶  Next Episode", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
                 Text("Press Back to return to details", color = Color(0xFFB3B3B3), fontSize = 13.sp,
                     modifier = Modifier.padding(top = 10.dp))

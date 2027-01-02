@@ -280,6 +280,29 @@ private fun FlameTvApp() {
         ))
         navController.navigate("player/0") { launchSingleTop = true }
     }
+
+    /** TorBox next-episode: replace the current player route (fresh position). */
+    fun playTorboxNext(tb: TorBoxClient.TorBoxItem) {
+        val key = viewModel.settings.value.torboxApiKey.ifBlank { com.flametv.BuildConfig.TORBOX_API_KEY }
+        val file = TorBoxClient.bestPlaybackFile(tb.files)
+        val url = if (file != null) {
+            TorBoxClient.playbackUrl(key, tb.id, file.id)
+        } else {
+            TorBoxClient.playbackUrlZip(key, tb.id)
+        }
+        val epTag = Regex("""S\d{1,2}E\d{1,2}""", RegexOption.IGNORE_CASE).find(tb.name)?.value
+        val cloudTitle = tb.displayTitle.ifBlank { tb.name }
+        viewModel.setTorboxPlayback(MediaItemEntity(
+            url = url,
+            fileName = file?.name ?: tb.name,
+            title = if (epTag != null) "$cloudTitle · $epTag" else cloudTitle
+        ))
+        navController.navigate("player/0") {
+            launchSingleTop = true
+            popUpTo("player/{itemId}?restart={restart}") { inclusive = true }
+        }
+    }
+
     fun openCloudShow(title: String) {
         val encoded = java.net.URLEncoder.encode(title, "UTF-8").replace("+", "%20")
         navController.navigate("cloudshow?title=$encoded") {
@@ -501,7 +524,8 @@ private fun FlameTvApp() {
                             launchSingleTop = true
                             popUpTo("player/{itemId}?restart={restart}") { inclusive = true }
                         }
-                    }
+                    },
+                    onPlayNextTorbox = { tb -> playTorboxNext(tb) }
                 )
             }
             // "Play now": an ephemeral host-streamed torrent. Leaving this

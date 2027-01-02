@@ -34,6 +34,7 @@ import com.flametv.data.network.TorBoxClient
 import com.flametv.data.repository.MediaRepository
 import com.flametv.data.repository.PreferencesRepository
 import com.flametv.data.repository.ServerSettings
+import com.flametv.data.repository.TorboxPositionStore
 import com.flametv.server.DirectLink
 import com.flametv.server.DirectState
 import com.flametv.server.FlameServer
@@ -2818,6 +2819,20 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.saveProgress(id, positionMs, durationMs) }
     }
 
+    suspend fun getTorboxPosition(url: String): Long {
+        val ref = torboxRefFromUrl(url) ?: return 0L
+        return TorboxPositionStore.get(getApplication(), ref.torrentId, ref.fileId)
+    }
+
+    fun saveTorboxPosition(url: String, positionMs: Long, durationMs: Long) {
+        val ref = torboxRefFromUrl(url) ?: return
+        viewModelScope.launch {
+            TorboxPositionStore.save(
+                getApplication(), ref.torrentId, ref.fileId, positionMs, durationMs
+            )
+        }
+    }
+
     suspend fun getById(id: Int): MediaItemEntity? = repository.getById(id)
 
     /** The LAN/direct-link mirror file the phone server (:8000) serves to
@@ -2978,6 +2993,48 @@ fun nextEpisodeAfter(items: List<MediaItemEntity>, current: MediaItemEntity): Me
     val eps = episodesForShow(items, current)
     val idx = eps.indexOfFirst { it.id == current.id }
     return eps.getOrNull(idx + 1)
+}
+
+/** TorBox cloud items have id 0 and no Room row; key their progress by the
+ *  torrent/file ids embedded in the playback URL. */
+data class TorboxRef(val torrentId: Int, val fileId: Int)
+
+fun torboxRefFromUrl(url: String): TorboxRef? {
+    if (!url.contains("api.torbox.app", ignoreCase = true)) return null
+    val tid = Regex("""[?&]torrent_id=(\d+)""").find(url)
+        ?.groupValues?.get(1)?.toIntOrNull() ?: return null
+    val fid = Regex("""[?&]file_id=(\d+)""").find(url)
+        ?.groupValues?.get(1)?.toIntOrNull() ?: -1
+    return TorboxRef(tid, fid)
+}
+
+/** Next episode of the same show in the TorBox cloud, or null. */
+fun nextTorboxEpisode(
+    currentUrl: String,
+    items: List<TorBoxClient.TorBoxItem>
+): TorBoxClient.TorBoxItem? {
+    val ref = torboxRefFromUrl(currentUrl) ?: return null
+    val current = items.firstOrNull {
+        it.id == ref.torrentId && it.files.any { f -> f.id == ref.fileId }
+    } ?: return null
+    if (current.showTitle.isBlank()) return null
+    fun ep(tb: TorBoxClient.TorBoxItem): Pair<Int, Int>? {
+        val m = Regex("""S(\d{1,2})E(\d{1,2})""", RegexOption.IGNORE_CASE)
+            .find(tb.name)
+            ?: Regex("""S(\d{1,2})E(\d{1,2})""", RegexOption.IGNORE_CASE)
+                .find(tb.displayTitle)
+        return m?.let {
+            (it.groupValues[1].toIntOrNull() ?: 0) to (it.groupValues[2].toIntOrNull() ?: 0)
+        }
+    }
+    val cur = ep(current) ?: return null
+    val sameShow = items.filter {
+        it.showTitle.equals(current.showTitle, ignoreCase = true) ||
+            normalizeShowTitle(it.showTitle) == normalizeShowTitle(current.showTitle)
+    }
+    return sameShow.mapNotNull { tb -> ep(tb)?.let { tb to it } }
+        .filter { it.second > cur }
+        .minByOrNull { it.second }?.first
 }
 
 /**
