@@ -171,6 +171,9 @@ def _chat_completions(messages: list, model: Optional[str] = None) -> Optional[d
         headers={
             "Authorization": "Bearer %s" % AI_API_KEY,
             "Content-Type": "application/json",
+            # Groq/WAF rejects the default Python-urllib user agent (HTTP 403,
+            # "error code: 1010"); send a normal UA instead.
+            "User-Agent": "Mozilla/5.0 (FlameTV)",
         },
         method="POST",
     )
