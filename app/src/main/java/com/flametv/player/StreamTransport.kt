@@ -1,8 +1,11 @@
 package com.flametv.player
 
 import android.content.Context
+import android.net.Uri
 import android.os.StatFs
+import android.util.Log
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
@@ -191,6 +194,44 @@ object StreamTransport {
     }
 
     fun cacheSpaceBytes(): Long = cache?.cacheSpace ?: 0L
+
+    /**
+     * Best-effort read-ahead: pulls [startByte, endByte) of an HTTP(S) stream
+     * through the shared disk cache and discards the bytes, so the player can
+     * later read them from disk instead of the network. Used by the ExoPlayer
+     * adaptive prefetcher; never on the playback path, so failures are
+     * swallowed. The cache key is [androidx.media3.datasource.cache.CacheKeyFactory.DEFAULT]
+     * (DataSpec.key ?: URI), the same key the player uses, so the bytes land
+     * in the same cache entry.
+     */
+    fun prefetchBytes(
+        context: Context,
+        url: String,
+        headers: Map<String, String>?,
+        startByte: Long,
+        endByte: Long
+    ) {
+        if (endByte <= startByte) return
+        val dataSource = CacheDataSource.Factory()
+            .setCache(cache(context))
+            .setUpstreamDataSourceFactory(okHttpDataSourceFactory(headers))
+            .createDataSource()
+        try {
+            val spec = DataSpec(Uri.parse(url), startByte, endByte - startByte)
+            dataSource.open(spec)
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = dataSource.read(buffer, 0, buffer.size)
+                if (read < 0) break
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("StreamTransport", "Prefetch $startByte-$endByte failed", e)
+        } finally {
+            runCatching { dataSource.close() }
+        }
+    }
 
     /** Clear cached video chunks on demand or when storage is critically low. */
     @Synchronized

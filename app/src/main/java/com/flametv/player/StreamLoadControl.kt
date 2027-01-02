@@ -7,7 +7,8 @@ import androidx.media3.exoplayer.DefaultLoadControl
  * (2 GB RAM / 8 GB flash).
  *
  * Buffer once up front (4 s) to start playback quickly, then hold a 25–60 s
- * cushion to absorb transient network dips without pausing playback again.
+ * cushion (adaptive: up to the user's "Buffer ahead" choice, 15–120 s, hard
+ * cap 180 s) to absorb transient network dips without pausing playback again.
  * The 48 MB byte cap (with prioritizeTimeOverSizeThresholds = false) keeps
  * high-bitrate 4K remuxes from exhausting the device's heap.
  *
@@ -24,30 +25,55 @@ object StreamLoadControl {
 
     fun create(
         preBufferMs: Int = BUFFER_FOR_PLAYBACK_MS,
-        rebufferMs: Int = BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+        rebufferMs: Int = BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+        /** Desired read-ahead cushion in ms; scales MIN/MAX buffer. */
+        bufferAheadMs: Long = MAX_BUFFER_MS,
+        /** When true, keep almost nothing buffered: tiny in-memory gate, no
+         *  read-ahead cushion and no pause-fill, so nothing is written to disk
+         *  / precached beyond the active read window. */
+        noBuffer: Boolean = false
     ): androidx.media3.exoplayer.LoadControl {
+        val (minMs, maxMs, preMs, rebufMs, targetBytes, continueOnPause) = if (noBuffer) {
+            // Minimal in-memory gate only; no read-ahead cushion, no pause-fill.
+            val tiny = 1_000
+            TinyBuffers(tiny, tiny, 500, 1_000, 2 * 1024 * 1024, false)
+        } else {
+            val mx = bufferAheadMs.coerceIn(MIN_BUFFER_MS.toLong(), 180_000L).toInt()
+            val mn = minOf(MIN_BUFFER_MS, mx / 2)
+            TinyBuffers(mn, mx, preBufferMs, rebufferMs, TARGET_BUFFER_BYTES, true)
+        }
         val base = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(
-            MIN_BUFFER_MS,
-            MAX_BUFFER_MS,
-            preBufferMs,
-            rebufferMs
-        )
-        .setTargetBufferBytes(TARGET_BUFFER_BYTES)
-        .setPrioritizeTimeOverSizeThresholds(false)
-        .setBackBuffer(10_000, true)
-        .build()
-        return BufferingLoadControl(base)
+            .setBufferDurationsMs(minMs, maxMs, preMs, rebufMs)
+            .setTargetBufferBytes(targetBytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(10_000, true)
+            .build()
+        return BufferingLoadControl(base, maxMs, continueOnPause)
     }
 }
 
+/** Small immutable bundle of load-control tuning knobs. */
+private data class TinyBuffers(
+    val minMs: Int,
+    val maxMs: Int,
+    val preMs: Int,
+    val rebufMs: Int,
+    val targetBytes: Int,
+    val continueOnPause: Boolean
+)
+
 /** Wraps [DefaultLoadControl] so buffering continues on pause until the
  *  max buffer is reached (stale chunks evicted by the LRU cache evictor). */
-class BufferingLoadControl(private val delegate: DefaultLoadControl) : androidx.media3.exoplayer.LoadControl by delegate {
+class BufferingLoadControl(
+    private val delegate: DefaultLoadControl,
+    private val maxBufferMs: Int = MAX_BUFFER_MS,
+    private val continueOnPause: Boolean = true
+) : androidx.media3.exoplayer.LoadControl by delegate {
     override fun shouldContinueLoading(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean {
+        if (!continueOnPause) return false
         if (delegate.shouldContinueLoading(parameters)) return true
         // Keep pulling data while paused so the full cushion fills; LRU evicts
         // stale chunks once the 350 MB cache cap is reached.
-        return parameters.bufferedDurationUs < StreamLoadControl.MAX_BUFFER_MS * 1000L
+        return parameters.bufferedDurationUs < maxBufferMs * 1000L
     }
 }

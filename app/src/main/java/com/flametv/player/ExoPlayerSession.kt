@@ -21,7 +21,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import okhttp3.Request
 
 /**
  * ExoPlayer (Media3) wrapper for primary playback.
@@ -91,6 +97,16 @@ class ExoPlayerSession(
 
     @Volatile
     private var prebufferError: String? = null
+
+    // Adaptive disk-cache read-ahead (prefetchLoop). Best-effort and never on
+    // the playback path; cancelled/reset in release().
+    private var prefetchUrl: String = ""
+    private var prefetchHeaders: Map<String, String>? = null
+    private var prefetchPrebufferSec: Int = 120
+    private var prefetchContentLength: Long? = null
+    private var prefetchProbed: Boolean = false
+    private var prefetchJob: Job? = null
+    private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
     private var currentMediaUrl: String = ""
@@ -229,12 +245,20 @@ class ExoPlayerSession(
         mediaUrl: String,
         headers: Map<String, String>? = null,
         subtitles: List<Map<String, String>>? = null,
-        mimeType: String? = null
+        mimeType: String? = null,
+        prebufferSec: Int = 120,
+        /** When true, keep almost nothing buffered (no disk precache/read-ahead). */
+        noBuffer: Boolean = false
     ) {
         currentMediaUrl = mediaUrl
         _prebufferPhase = PrebufferPhase.IDLE
         prebufferError = null
         release()
+        prefetchUrl = mediaUrl
+        prefetchHeaders = headers
+        prefetchPrebufferSec = prebufferSec.coerceIn(0, 300)
+        prefetchContentLength = null
+        prefetchProbed = false
         attachLayoutListener()
         try {
             // Pooled OkHttp transport (15 s connect / 30 s read, backoff on
@@ -247,10 +271,14 @@ class ExoPlayerSession(
             // once below with fixed targets so Media3 never hits the runtime-swap NPE.
             val meter = DefaultBandwidthMeter.Builder(context.applicationContext).build()
             bandwidthMeter = meter
-            // Start fast (4 s gate) and sustain a 25–60 s / 48 MB cushion that
-            // keeps filling while playing and on pause; LRU evicts stale chunks.
+            // Start fast (4 s gate) and sustain an adaptive 25–120 s / 48 MB
+            // in-memory cushion (disk read-ahead fills the rest) that keeps
+            // filling while playing and on pause; LRU evicts stale chunks.
             // Built once (immutable) so Media3 never hits the runtime-swap NPE.
-            val loadControl = StreamLoadControl.create()
+            val loadControl = StreamLoadControl.create(
+                bufferAheadMs = prebufferSec.coerceIn(0, 300) * 1_000L,
+                noBuffer = noBuffer
+            )
             // Extension renderers ON as fallback for DTS/TrueHD/AC-3/E-AC-3
             // when MediaCodec cannot handle the format natively.
             val renderersFactory = DefaultRenderersFactory(context)
@@ -283,6 +311,7 @@ class ExoPlayerSession(
                 ?.let(mediaItemBuilder::setSubtitleConfigurations)
             player.setMediaItem(mediaItemBuilder.build())
             player.prepare()
+            startPrefetch()
             Log.d(TAG, "Prepared media: $mediaUrl")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to prepare ExoPlayer media: $mediaUrl", e)
@@ -368,6 +397,112 @@ class ExoPlayerSession(
                 return false
             }
             delay(250L)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Adaptive prefetch (disk-cache read-ahead)
+    // -------------------------------------------------------------------------
+
+    private fun startPrefetch() {
+        if (prefetchJob?.isActive == true) return
+        prefetchJob = prefetchScope.launch { prefetchLoop() }
+    }
+
+    private suspend fun prefetchLoop() {
+        while (true) {
+            val player = exoPlayer
+            if (player == null) return
+            val url = prefetchUrl
+            if (url.isEmpty() || url.startsWith("file:")) {
+                delay(1_000L)
+                continue
+            }
+            if (player.playbackState != Player.STATE_READY || !player.isPlaying) {
+                delay(1_000L)
+                continue
+            }
+            val duration = player.duration
+            if (duration <= 0L) {
+                delay(1_000L)
+                continue
+            }
+            val bufferedAhead =
+                (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
+            val desiredAheadMs =
+                (prefetchPrebufferSec * 1_000L + 30_000L).coerceAtMost(300_000L)
+            if (bufferedAhead >= desiredAheadMs) {
+                delay(3_000L)
+                continue
+            }
+            val total = contentLengthFor(url, prefetchHeaders)
+            if (total <= 0L) {
+                // No Content-Length (chunked/live stream): the load control is
+                // the only cushion available; there is no time->byte mapping.
+                delay(2_000L)
+                continue
+            }
+            val margin = total / 50L // 2% slack for index/VFR drift
+            val playheadBytes = total * player.currentPosition / duration
+            val desiredBytes =
+                total * (player.currentPosition + desiredAheadMs) / duration
+            val from = (playheadBytes - margin).coerceAtLeast(0L)
+            val to = (desiredBytes + margin).coerceAtMost(total)
+            if (to <= from) {
+                delay(2_000L)
+                continue
+            }
+            // Chunk by measured bandwidth so a slow link isn't hammered and a
+            // fast link fills the cushion quickly.
+            val bps = bandwidthMeter?.bitrateEstimate ?: 0L
+            val chunk = when {
+                bps >= 6_000_000L -> 16L * 1024 * 1024
+                bps >= 2_000_000L -> 8L * 1024 * 1024
+                else -> 4L * 1024 * 1024
+            }.coerceAtMost(to - from)
+            val targetTo = minOf(to, from + chunk)
+            val startedMs = System.currentTimeMillis()
+            StreamTransport.prefetchBytes(context, url, prefetchHeaders, from, targetTo)
+            val elapsedMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+            // Cap prefetch at ~1.5x realtime so a fast link doesn't saturate
+            // and a tight link stays playable.
+            val fetched = targetTo - from
+            val realtimeMs = if (bps > 0L) (fetched * 1500L) / bps else elapsedMs + 1_500L
+            delay(maxOf(500L, (realtimeMs - elapsedMs).coerceAtLeast(0L)))
+        }
+    }
+
+    /** Content-Length of [url] (cached per media), or 0 if unknown. Probed at
+     *  most once per media so chunked/live streams don't re-HEAD every loop. */
+    private fun contentLengthFor(url: String, headers: Map<String, String>?): Long {
+        prefetchContentLength?.let { return it }
+        if (prefetchProbed) return 0L
+        prefetchProbed = true
+        val length = runCatching { probeContentLength(url, headers) }.getOrDefault(-1L)
+        if (length > 0L) prefetchContentLength = length
+        return length
+    }
+
+    /** HEAD, falling back to a 1-byte ranged GET (Content-Range exposes the
+     *  total) only when the server doesn't implement HEAD. */
+    private fun probeContentLength(url: String, headers: Map<String, String>?): Long {
+        val builder = Request.Builder().url(url)
+        headers?.forEach { (name, value) -> builder.addHeader(name, value) }
+        val client = StreamTransport.httpClient
+        client.newCall(builder.head().build()).execute().use { response ->
+            if (response.isSuccessful) {
+                val length = response.body?.contentLength() ?: -1L
+                // A 200 without Content-Length is chunked: no static size.
+                return if (length > 0L) length else -1L
+            }
+            if (response.code != 405 && response.code != 501) return -1L
+        }
+        client.newCall(builder.header("Range", "bytes=0-0").build()).execute().use { response ->
+            val total = response.header("Content-Range")
+                ?.substringAfterLast('/')
+                ?.trim()
+                ?.toLongOrNull() ?: -1L
+            return if (total > 0L) total else -1L
         }
     }
 
@@ -555,6 +690,12 @@ class ExoPlayerSession(
         pendingSeekMs = null
         _prebufferPhase = PrebufferPhase.IDLE
         prebufferError = null
+        prefetchJob?.cancel()
+        prefetchJob = null
+        prefetchUrl = ""
+        prefetchHeaders = null
+        prefetchContentLength = null
+        prefetchProbed = false
         audioSelectionInProgress = false
         userSelectedAudio = false
         detachLayoutListener()

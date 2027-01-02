@@ -738,7 +738,8 @@ fun PlayerScreen(
                     else null,
                     subtitles = if (streamSubtitles.isNotEmpty())
                     streamSubtitles else null,
-                    prebufferSec = playerSettings.prebufferSec
+                    prebufferSec = playerSettings.prebufferSec,
+                    noBuffer = playerSettings.noBuffer
                 )
                 if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
                 s.play()
@@ -828,7 +829,9 @@ fun PlayerScreen(
                 streamUrl,
                 if (streamHeaders.isNotEmpty()) streamHeaders else null,
                 subtitles = subtitleTracks,
-                mimeType = streamMime
+                mimeType = streamMime,
+                prebufferSec = playerSettings.prebufferSec,
+                noBuffer = playerSettings.noBuffer
             )
             if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
             // Single immutable 4s pre-buffer in StreamLoadControl; no runtime
@@ -903,7 +906,8 @@ fun PlayerScreen(
                     tenBit = tenBit,
                     headers = if (streamHeaders.isNotEmpty()) streamHeaders else null,
                     subtitles = subtitleTracks,
-                    prebufferSec = playerSettings.prebufferSec
+                    prebufferSec = playerSettings.prebufferSec,
+                    noBuffer = playerSettings.noBuffer
                 )
                 if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
                 s.play()

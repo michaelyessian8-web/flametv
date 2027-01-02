@@ -80,6 +80,8 @@ sealed class TorBoxAuthState {
     data class Error(val message: String) : TorBoxAuthState()
 }
 
+private const val AI_SYNC_BANNER_MS = 4_000L
+
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
     /** Known mislabeled TorBox torrents: lowercase filename substring -> corrected title. */
     private val TORBOX_TITLE_CORRECTIONS = mapOf(
@@ -140,7 +142,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 val source = json.optString("source", "none")
                 if (offset != 0L) {
                     playerPreferences.update { s -> s.copy(audioDelayMs = offset) }
-                    _avSyncStatus.value = "AI A/V sync ($source): ${if (offset > 0) "+" else ""}$offset ms"
+                    val msg = "AI A/V sync ($source): ${if (offset > 0) "+" else ""}$offset ms"
+                    _avSyncStatus.value = msg
+                    // Auto-dismiss the transient banner so it doesn't linger on screen.
+                    // Only clear if it's still this same message (not superseded by a newer sync).
+                    viewModelScope.launch {
+                        delay(AI_SYNC_BANNER_MS)
+                        if (_avSyncStatus.value == msg) _avSyncStatus.value = ""
+                    }
                 } else {
                     _avSyncStatus.value = ""
                 }
