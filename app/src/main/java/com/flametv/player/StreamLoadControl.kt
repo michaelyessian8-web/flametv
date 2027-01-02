@@ -69,6 +69,12 @@ class BufferingLoadControl(
     private val maxBufferMs: Int = StreamLoadControl.MAX_BUFFER_MS,
     private val continueOnPause: Boolean = true
 ) : androidx.media3.exoplayer.LoadControl by delegate {
+    // DefaultLoadControl in this Media3 version does not implement
+    // getBackBufferDurationUs() (the interface default throws "not
+    // implemented"), and ExoPlayer calls it while building. Return the back
+    // buffer we configured (10 s) instead of crashing player creation.
+    override fun getBackBufferDurationUs(): Long = 10_000_000L
+
     override fun shouldContinueLoading(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean {
         if (!continueOnPause) return false
         if (delegate.shouldContinueLoading(parameters)) return true
