@@ -27,7 +27,7 @@ object StreamLoadControl {
         preBufferMs: Int = BUFFER_FOR_PLAYBACK_MS,
         rebufferMs: Int = BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
         /** Desired read-ahead cushion in ms; scales MIN/MAX buffer. */
-        bufferAheadMs: Long = MAX_BUFFER_MS,
+        bufferAheadMs: Long = MAX_BUFFER_MS.toLong(),
         /** When true, keep almost nothing buffered: tiny in-memory gate, no
          *  read-ahead cushion and no pause-fill, so nothing is written to disk
          *  / precached beyond the active read window. */
@@ -66,7 +66,7 @@ private data class TinyBuffers(
  *  max buffer is reached (stale chunks evicted by the LRU cache evictor). */
 class BufferingLoadControl(
     private val delegate: DefaultLoadControl,
-    private val maxBufferMs: Int = MAX_BUFFER_MS,
+    private val maxBufferMs: Int = StreamLoadControl.MAX_BUFFER_MS,
     private val continueOnPause: Boolean = true
 ) : androidx.media3.exoplayer.LoadControl by delegate {
     override fun shouldContinueLoading(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean {
