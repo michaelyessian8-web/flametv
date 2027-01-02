@@ -3038,9 +3038,11 @@ fun nextTorboxEpisode(
         it.showTitle.equals(current.showTitle, ignoreCase = true) ||
             normalizeShowTitle(it.showTitle) == normalizeShowTitle(current.showTitle)
     }
+    // Kotlin's Pair is not Comparable, so rank (season, episode) as an int.
+    val curKey = cur.first * 1000 + cur.second
     return sameShow.mapNotNull { tb -> ep(tb)?.let { tb to it } }
-        .filter { it.second > cur }
-        .minByOrNull { it.second }?.first
+        .filter { it.second.first * 1000 + it.second.second > curKey }
+        .minByOrNull { it.second.first * 1000 + it.second.second }?.first
 }
 
 /**
