@@ -80,12 +80,16 @@ jobs:
         # For more details on CodeQL's query packs, refer to: https://docs.github.com/en/code-security/code-scanning/automatically-scanning-your-code-for-vulnerabilities-and-errors/configuring-code-scanning#using-queries-in-ql-packs
         # queries: security-extended,security-and-quality
 
-    # If the analyze step fails for one of the languages you are analyzing with
-    # "We were unable to automatically build your code", modify the matrix above
-    # to set the build mode to "manual" for that language. Then modify this step
-    # to build your code.
+    # Android Gradle project: assembleDebug needs the Android SDK + JDK 17.
     # ℹ️ Command-line programs to run using the OS shell.
     # 📚 See https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#jobsjob_idstepsrun
+    - name: Set up JDK 17
+      if: matrix.build-mode == 'manual'
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '17'
+
     - name: Run manual build steps
       if: matrix.build-mode == 'manual'
       shell: bash
@@ -101,6 +105,9 @@ jobs:
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
         fi
         echo "sdk.dir=$ANDROID_HOME" > local.properties
+        if [ ! -f gradlew ]; then
+          gradle wrapper --gradle-version 8.14.4 --distribution-type bin
+        fi
         chmod +x gradlew
         ./gradlew assembleDebug --no-daemon
 
