@@ -103,7 +103,8 @@ fun TorBoxScreen(
                 error.isNotBlank() -> Text(error, color = Color(0xFFFF5252), fontSize = 16.sp)
                 items.isEmpty() -> Text("No torrents found in TorBox cloud.", color = TextSecondary, fontSize = 16.sp)
                 else -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(items) { item, index ->
+                    items(items.size) { index ->
+                        val item = items[index]
                         Column(Modifier.fillMaxWidth().background(Color(0xFF1A1A22)).padding(12.dp)) {
                             // Poster + title row; pressing plays the first file (or the zip).
                             TvFocusRow(

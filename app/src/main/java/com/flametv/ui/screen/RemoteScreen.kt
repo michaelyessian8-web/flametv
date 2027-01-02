@@ -122,8 +122,8 @@ fun RemoteScreen(viewModel: LibraryViewModel) {
 private fun RemoteButton(
     label: String,
     op: String,
-    onClick: () -> Unit,
-    focusRequester: FocusRequester? = null
+    focusRequester: FocusRequester? = null,
+    onClick: () -> Unit
 ) {
     TvButton(
         label,
