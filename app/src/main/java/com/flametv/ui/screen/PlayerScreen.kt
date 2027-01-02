@@ -828,7 +828,8 @@ fun PlayerScreen(
                 streamUrl,
                 if (streamHeaders.isNotEmpty()) streamHeaders else null,
                 subtitles = subtitleTracks,
-                mimeType = streamMime
+                mimeType = streamMime,
+                prebufferSec = playerSettings.prebufferSec
             )
             if (resumeMs > 0L) s.seekTo(resumeMs, whenReady = true)
             // Single immutable 4s pre-buffer in StreamLoadControl; no runtime
