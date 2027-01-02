@@ -79,33 +79,10 @@ object FlameServer {
     const val DEBIAN_HOTSPOT_BASE = "http://$DEBIAN_HOTSPOT_HOST:$PORT"
     const val LOOPBACK_BASE = "http://127.0.0.1:$PORT"
 
-    /** Debian library host resolved from the current default gateway
-     *  (the AP/router the TV is joined to), falling back to
-     *  [LIBRARY_HOST_FALLBACK]. Re-resolved at most once per minute. */
+    /** Debian library host resolved to [LIBRARY_HOST_FALLBACK]. */
     fun libraryHost(context: Context): String {
-        val now = System.currentTimeMillis()
-        if (_libraryHost != null && now - _libraryHostResolvedAt < 60_000L) {
-            return _libraryHost!!
-        }
-        val gateway = try {
-            val wm = context.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            val dhcp = wm?.dhcpInfo
-            if (dhcp != null && dhcp.gateway != 0) {
-                // dhcp.gateway is an int in network byte order; format it as
-                // a dotted-quad IP without depending on android.text.Formatter.
-                val bytes = intToBytes(dhcp.gateway)
-                InetAddress.getByAddress(bytes).hostAddress
-            } else null
-        } catch (e: Exception) {
-            null
-        }
-        _libraryHost = gateway ?: LIBRARY_HOST_FALLBACK
-        _libraryHostResolvedAt = now
-        return _libraryHost!!
+        return LIBRARY_HOST_FALLBACK
     }
-
-    @Volatile private var _libraryHost: String? = null
-    @Volatile private var _libraryHostResolvedAt = 0L
 
     /** Converts an int in network byte order to a 4-byte array for InetAddress. */
     private fun intToBytes(value: Int): ByteArray =
