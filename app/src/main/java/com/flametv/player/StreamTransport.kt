@@ -210,12 +210,13 @@ object StreamTransport {
         headers: Map<String, String>?,
         startByte: Long,
         endByte: Long
-    ) {
-        if (endByte <= startByte) return
+    ): Boolean {
+        if (endByte <= startByte) return true
         val dataSource = CacheDataSource.Factory()
             .setCache(cache(context))
             .setUpstreamDataSourceFactory(okHttpDataSourceFactory(headers))
             .createDataSource()
+        var fetched = 0L
         try {
             val spec = DataSpec(Uri.parse(url), startByte, endByte - startByte)
             dataSource.open(spec)
@@ -223,14 +224,17 @@ object StreamTransport {
             while (true) {
                 val read = dataSource.read(buffer, 0, buffer.size)
                 if (read < 0) break
+                fetched += read
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w("StreamTransport", "Prefetch $startByte-$endByte failed", e)
+            return false
         } finally {
             runCatching { dataSource.close() }
         }
+        return fetched >= endByte - startByte
     }
 
     /** Clear cached video chunks on demand or when storage is critically low. */

@@ -60,7 +60,7 @@ object StreamLoadControl {
             .setPrioritizeTimeOverSizeThresholds(false)
             .setBackBuffer(10_000, true)
             .build()
-        return BufferingLoadControl(base, maxMs, continueOnPause)
+        return BufferingLoadControl(base, maxMs, targetBytes, continueOnPause)
     }
 }
 
@@ -79,6 +79,7 @@ private data class TinyBuffers(
 class BufferingLoadControl(
     private val delegate: DefaultLoadControl,
     private val maxBufferMs: Int = StreamLoadControl.MAX_BUFFER_MS,
+    private val maxBufferBytes: Int = StreamLoadControl.TARGET_BUFFER_BYTES,
     private val continueOnPause: Boolean = true
 ) : androidx.media3.exoplayer.LoadControl by delegate {
     // DefaultLoadControl in this Media3 version does not implement
@@ -98,10 +99,16 @@ class BufferingLoadControl(
     }
 
     override fun shouldContinueLoading(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean {
-        if (!continueOnPause) return false
+        // Always let DefaultLoadControl drive normal playback. In minimal
+        // (no-buffer) mode this is the only loading path and must never be
+        // turned off wholesale.
         if (delegate.shouldContinueLoading(parameters)) return true
-        // Keep pulling data while paused so the full cushion fills; LRU evicts
-        // stale chunks once the 350 MB cache cap is reached.
-        return parameters.bufferedDurationUs < maxBufferMs * 1000L
+        if (!continueOnPause || parameters.playWhenReady) return false
+        // User paused: keep filling the ahead cushion until either the time
+        // target or the byte budget is reached. The byte cap is required on
+        // 2 GB TV boxes; ignoring it can OOM on high-bitrate 4K streams.
+        if (parameters.bufferedDurationUs >= maxBufferMs * 1000L) return false
+        val allocator = delegate.allocator
+        return maxBufferBytes <= 0 || allocator.totalBytesAllocated < maxBufferBytes
     }
 }

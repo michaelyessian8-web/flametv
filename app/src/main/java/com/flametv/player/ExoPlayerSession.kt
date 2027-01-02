@@ -105,6 +105,8 @@ class ExoPlayerSession(
     private var prefetchPrebufferSec: Int = 120
     private var prefetchContentLength: Long? = null
     private var prefetchProbed: Boolean = false
+    private var prefetchCoveredFrom: Long = -1L
+    private var prefetchCoveredTo: Long = -1L
     private var prefetchJob: Job? = null
     private val healthExecutor = java.util.concurrent.Executors
         .newSingleThreadScheduledExecutor { r ->
@@ -266,6 +268,8 @@ class ExoPlayerSession(
         prefetchPrebufferSec = prebufferSec.coerceIn(0, 300)
         prefetchContentLength = null
         prefetchProbed = false
+        prefetchCoveredFrom = -1L
+        prefetchCoveredTo = -1L
         attachLayoutListener()
         try {
             // Pooled OkHttp transport (15 s connect / 30 s read, backoff on
@@ -320,7 +324,7 @@ class ExoPlayerSession(
                 ?.let(mediaItemBuilder::setSubtitleConfigurations)
             player.setMediaItem(mediaItemBuilder.build())
             player.prepare()
-            startPrefetch()
+            if (!noBuffer) startPrefetch()
             Log.d(TAG, "Prepared media: $mediaUrl")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to prepare ExoPlayer media: $mediaUrl", e)
@@ -429,11 +433,20 @@ class ExoPlayerSession(
             // Guard against the player being released mid-iteration (otherwise
             // player.playbackState throws IllegalStateException on a released
             // ExoPlayer and crashes the prefetch coroutine).
-            val ready: Boolean
-            val dur: Long
-            val bufAhead: Long
+            var paused = false
+            var dur = 0L
+            var pos = 0L
+            var bufAhead = 0L
             try {
-                if (player.playbackState != Player.STATE_READY || !player.isPlaying) {
+                if (player.playbackState != Player.STATE_READY) {
+                    delay(1_000L)
+                    continue
+                }
+                val playing = player.isPlaying
+                paused = !playing && !player.playWhenReady
+                // Keep buffering both while playing and while the user has
+                // paused, so resume does not wait for the network again.
+                if (!playing && !paused) {
                     delay(1_000L)
                     continue
                 }
@@ -442,7 +455,8 @@ class ExoPlayerSession(
                     delay(1_000L)
                     continue
                 }
-                bufAhead = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
+                pos = player.currentPosition
+                bufAhead = (player.bufferedPosition - pos).coerceAtLeast(0L)
             } catch (e: IllegalStateException) {
                 delay(1_000L)
                 continue
@@ -463,15 +477,25 @@ class ExoPlayerSession(
                 continue
             }
             val margin = total / 50L // 2% slack for index/VFR drift
-            val playheadBytes = total * player.currentPosition / duration
+            val playheadBytes = (total * pos / duration).coerceIn(0L, total)
             val desiredBytes =
-                total * (player.currentPosition + desiredAheadMs) / duration
+                (total * (pos + desiredAheadMs) / duration).coerceIn(0L, total)
             val from = (playheadBytes - margin).coerceAtLeast(0L)
             val to = (desiredBytes + margin).coerceAtMost(total)
             if (to <= from) {
                 delay(2_000L)
                 continue
             }
+            // Skip the already-prefetched prefix of the window. The player's
+            // bufferedPosition does not include disk-only prefetch, so without
+            // this the loop would re-read the same bytes forever while paused.
+            val hasPrefix = prefetchCoveredFrom in 0..from &&
+                prefetchCoveredTo > from
+            if (hasPrefix && prefetchCoveredTo >= to) {
+                delay(if (paused) 2_000L else 1_500L)
+                continue
+            }
+            val fetchFrom = if (hasPrefix) prefetchCoveredTo else from
             // Chunk by measured bandwidth so a slow link isn't hammered and a
             // fast link fills the cushion quickly.
             val bps = bandwidthMeter?.bitrateEstimate ?: 0L
@@ -479,14 +503,24 @@ class ExoPlayerSession(
                 bps >= 6_000_000L -> 16L * 1024 * 1024
                 bps >= 2_000_000L -> 8L * 1024 * 1024
                 else -> 4L * 1024 * 1024
-            }.coerceAtMost(to - from)
-            val targetTo = minOf(to, from + chunk)
+            }.coerceAtMost(to - fetchFrom)
+            val targetTo = minOf(to, fetchFrom + chunk)
             val startedMs = System.currentTimeMillis()
-            StreamTransport.prefetchBytes(context, url, prefetchHeaders, from, targetTo)
+            val ok = StreamTransport.prefetchBytes(
+                context, url, prefetchHeaders, fetchFrom, targetTo
+            )
+            if (ok) {
+                if (hasPrefix) {
+                    prefetchCoveredTo = maxOf(prefetchCoveredTo, targetTo)
+                } else {
+                    prefetchCoveredFrom = fetchFrom
+                    prefetchCoveredTo = targetTo
+                }
+            }
             val elapsedMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
             // Cap prefetch at ~1.5x realtime so a fast link doesn't saturate
             // and a tight link stays playable.
-            val fetched = targetTo - from
+            val fetched = targetTo - fetchFrom
             val realtimeMs = if (bps > 0L) (fetched * 1500L) / bps else elapsedMs + 1_500L
             delay(maxOf(500L, (realtimeMs - elapsedMs).coerceAtLeast(0L)))
         }
@@ -705,7 +739,9 @@ class ExoPlayerSession(
         healthFuture = healthExecutor.scheduleWithFixedDelay({
             try {
                 val p = exoPlayer ?: return@scheduleWithFixedDelay
-                if (!p.isPlaying) return@scheduleWithFixedDelay
+                // Report while paused too so the host keeps the torrent
+                // frontier fed during a pause.
+                if (p.playbackState != Player.STATE_READY) return@scheduleWithFixedDelay
                 val pos = p.currentPosition
                 val dur = p.duration
                 val buf = (p.bufferedPosition - p.currentPosition).coerceAtLeast(0)
@@ -760,6 +796,8 @@ class ExoPlayerSession(
         prefetchHeaders = null
         prefetchContentLength = null
         prefetchProbed = false
+        prefetchCoveredFrom = -1L
+        prefetchCoveredTo = -1L
         audioSelectionInProgress = false
         userSelectedAudio = false
         detachLayoutListener()
