@@ -87,6 +87,10 @@ class BufferingLoadControl(
     // buffer we configured (10 s) instead of crashing player creation.
     override fun getBackBufferDurationUs(): Long = 10_000_000L
 
+    // DefaultLoadControl in this Media3 version doesn't implement this either;
+    // ExoPlayer calls it while building and the interface default throws.
+    override fun retainBackBufferFromKeyframe(): Boolean = true
+
     override fun shouldContinueLoading(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean {
         if (!continueOnPause) return false
         if (delegate.shouldContinueLoading(parameters)) return true
