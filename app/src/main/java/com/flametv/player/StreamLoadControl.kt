@@ -92,11 +92,50 @@ class BufferingLoadControl(
     // ExoPlayer calls it while building and the interface default throws.
     override fun retainBackBufferFromKeyframe(): Boolean = true
 
-    // DefaultLoadControl in this Media3 version doesn't implement onStopped
-    // either; ExoPlayer calls it on stop and the interface default throws.
-    override fun onStopped() {
-        // no-op: delegate has no back-buffer state to clear here
+    // Kotlin interface delegation does not forward Java default-method
+    // overloads (the PlayerId variants), so ExoPlayer hits the LoadControl
+    // interface defaults, which unconditionally throw. Forward every callback
+    // ExoPlayer invokes to the real DefaultLoadControl explicitly.
+    @Deprecated("Deprecated in Media3")
+    override fun onPrepared() {
+        // ExoPlayer uses the PlayerId overload; never call the throwing default.
     }
+
+    override fun onPrepared(playerId: androidx.media3.exoplayer.analytics.PlayerId) {
+        delegate.onPrepared(playerId)
+    }
+
+    override fun onTracksSelected(
+        parameters: androidx.media3.exoplayer.LoadControl.Parameters,
+        trackGroups: androidx.media3.exoplayer.source.TrackGroupArray,
+        trackSelections: Array<androidx.media3.exoplayer.trackselection.ExoTrackSelection?>
+    ) {
+        delegate.onTracksSelected(parameters, trackGroups, trackSelections)
+    }
+
+    @Deprecated("Deprecated in Media3")
+    override fun onStopped() {
+        // ExoPlayer uses the PlayerId overload; never call the throwing default.
+    }
+
+    override fun onStopped(playerId: androidx.media3.exoplayer.analytics.PlayerId) {
+        delegate.onStopped(playerId)
+    }
+
+    @Deprecated("Deprecated in Media3")
+    override fun onReleased() {
+        // ExoPlayer uses the PlayerId overload; never call the throwing default.
+    }
+
+    override fun onReleased(playerId: androidx.media3.exoplayer.analytics.PlayerId) {
+        delegate.onReleased(playerId)
+    }
+
+    override fun getBackBufferDurationUs(playerId: androidx.media3.exoplayer.analytics.PlayerId): Long =
+        delegate.getBackBufferDurationUs(playerId)
+
+    override fun retainBackBufferFromKeyframe(playerId: androidx.media3.exoplayer.analytics.PlayerId): Boolean =
+        delegate.retainBackBufferFromKeyframe(playerId)
 
     override fun shouldContinueLoading(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean {
         // Always let DefaultLoadControl drive normal playback. In minimal
