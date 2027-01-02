@@ -162,7 +162,6 @@ def _chat_completions(messages: list, model: Optional[str] = None) -> Optional[d
         "model": model or AI_MODEL or "qwen/qwen3.8-27b",
         "messages": messages,
         "temperature": 0,
-        "response_format": {"type": "json_object"},
         "stream": False,
     }
     data = json.dumps(payload).encode("utf-8")
