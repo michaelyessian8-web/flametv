@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -45,6 +46,8 @@ import com.flametv.data.database.MediaItemEntity
 import com.flametv.data.network.TmdbEpisode
 import com.flametv.data.network.TmdbItem
 import com.flametv.ui.LibraryViewModel
+import com.flametv.ui.component.FocusOnEntry
+import com.flametv.ui.component.TvButton
 import com.flametv.ui.continueEpisodeForShow
 import com.flametv.ui.episodesForShow
 import com.flametv.ui.formatWatchTime
@@ -72,7 +75,15 @@ fun DetailsScreen(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Title not found.", color = Color.White, fontSize = 18.sp)
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = onBack) { Text("Back") }
+                TvButton(
+                    "←  Back",
+                    onClick = onBack,
+                    containerColor = Color(0xFF6D6D6E).copy(alpha = 0.7f),
+                    contentColor = Color.White,
+                    height = 44.dp,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
         return
@@ -96,6 +107,18 @@ private fun MovieDetails(item: MediaItemEntity, viewModel: LibraryViewModel, onP
     val pagePad = pagePadding()
     val overviewEndPad = if (isCompactWidth()) pagePad else 200.dp
     val textFraction = if (isCompactWidth()) 0.95f else 0.65f
+    val playFocus = remember { FocusRequester() }
+    FocusOnEntry(playFocus)
+    val streamItem = com.flametv.data.network.TmdbItem(
+        id = item.tmdbId ?: 0,
+        mediaType = "movie",
+        title = item.title,
+        overview = item.overview,
+        posterPath = item.posterUrl.ifBlank { null },
+        backdropPath = item.backdropUrl.ifBlank { null },
+        voteAverage = item.rating,
+        releaseDate = item.year?.toString()
+    )
     Column(Modifier.fillMaxSize().background(BackgroundBlack)) {
         Box(Modifier.fillMaxWidth().height(430.dp)) {
             val backdrop = item.backdropUrl.ifBlank { item.posterUrl }
@@ -120,68 +143,43 @@ private fun MovieDetails(item: MediaItemEntity, viewModel: LibraryViewModel, onP
                     Modifier.padding(top = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Button(
-                        onClick = { onPlay(false) }, shape = RoundedCornerShape(6),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                        modifier = Modifier.height(48.dp).tvActivate { onPlay(false) }
-                    ) {
-                        Text(
-                            when {
-                                item.incomplete ->
-                                    "▶  Stream now · ${(item.downloadPercent * 100).toInt()}% downloaded"
-                                item.isInProgress && item.durationMs > 0 ->
-                                    "▶  Resume · ${formatWatchTime(item.durationMs - item.positionMs)} left"
-                                item.isInProgress -> "▶  Resume · ${formatWatchTime(item.positionMs)}"
-                                else -> "▶  Play"
-                            },
-                            fontSize = 17.sp, fontWeight = FontWeight.Bold
+                    TvButton(
+                        text = when {
+                            item.incomplete ->
+                                "▶  Stream now · ${(item.downloadPercent * 100).toInt()}% downloaded"
+                            item.isInProgress && item.durationMs > 0 ->
+                                "▶  Resume · ${formatWatchTime(item.durationMs - item.positionMs)} left"
+                            item.isInProgress -> "▶  Resume · ${formatWatchTime(item.positionMs)}"
+                            else -> "▶  Play"
+                        },
+                        onClick = { onPlay(false) },
+                        containerColor = Color.White,
+                        contentColor = Color.Black,
+                        height = 48.dp,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        focusRequester = playFocus
+                    )
+                    if (item.isInProgress || item.isFinished) {
+                        TvButton(
+                            "↺  Restart",
+                            onClick = { onPlay(true) },
+                            containerColor = Color(0xFF6D6D6E).copy(alpha = 0.7f),
+                            contentColor = Color.White,
+                            height = 48.dp,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
-                    if (item.isInProgress || item.isFinished) {
-                        Button(
-                            onClick = { onPlay(true) }, shape = RoundedCornerShape(6),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF6D6D6E).copy(alpha = 0.7f),
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier.height(48.dp).tvActivate { onPlay(true) }
-                        ) { Text("↺  Restart", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
-                    }
-                    Button(
-                        onClick = {
-                            viewModel.resolveAndStreamInternet(
-                                com.flametv.data.network.TmdbItem(
-                                    id = item.tmdbId ?: 0,
-                                    mediaType = "movie",
-                                    title = item.title,
-                                    overview = item.overview,
-                                    posterPath = item.posterUrl.ifBlank { null },
-                                    backdropPath = item.backdropUrl.ifBlank { null },
-                                    voteAverage = item.rating,
-                                    releaseDate = item.year?.toString()
-                                ), "movie"
-                            )
-                        },
-                        shape = RoundedCornerShape(6),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF2196F3),
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.height(48.dp).tvActivate {
-                            viewModel.resolveAndStreamInternet(
-                                com.flametv.data.network.TmdbItem(
-                                    id = item.tmdbId ?: 0,
-                                    mediaType = "movie",
-                                    title = item.title,
-                                    overview = item.overview,
-                                    posterPath = item.posterUrl.ifBlank { null },
-                                    backdropPath = item.backdropUrl.ifBlank { null },
-                                    voteAverage = item.rating,
-                                    releaseDate = item.year?.toString()
-                                ), "movie"
-                            )
-                        }
-                    ) { Text("🌐  Stream", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                    TvButton(
+                        "🌐  Stream",
+                        onClick = { viewModel.resolveAndStreamInternet(streamItem, "movie") },
+                        containerColor = Color(0xFF2196F3),
+                        contentColor = Color.White,
+                        height = 48.dp,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -279,6 +277,8 @@ private fun TvShowDetails(
     val resumeEpisode = episodes.filter { it.isInProgress }.maxByOrNull { it.lastPlayedAt }
     val pagePad = pagePadding()
     val textFraction = if (isCompactWidth()) 0.95f else 0.65f
+    val playFocus = remember { FocusRequester() }
+    FocusOnEntry(playFocus)
 
     LazyColumn(
         Modifier.fillMaxSize().background(BackgroundBlack),
@@ -313,40 +313,39 @@ private fun TvShowDetails(
                         Modifier.padding(top = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Button(
-                            onClick = { onPlay(continueTarget, false) }, shape = RoundedCornerShape(6),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                            modifier = Modifier.height(48.dp)
-                                .tvActivate { onPlay(continueTarget, false) }
-                        ) {
-                            Text(
-                                when {
-                                    continueTarget.incomplete ->
-                                        "▶  Stream S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}" +
-                                            " · ${(continueTarget.downloadPercent * 100).toInt()}% downloaded"
-                                    resumeEpisode != null && resumeEpisode.id == continueTarget.id &&
-                                        resumeEpisode.durationMs > 0 ->
-                                        "▶  Resume S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}" +
-                                            " · ${formatWatchTime(resumeEpisode.durationMs - resumeEpisode.positionMs)} left"
-                                    resumeEpisode != null && resumeEpisode.id == continueTarget.id ->
-                                        "▶  Resume S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}" +
-                                            " · ${formatWatchTime(resumeEpisode.positionMs)}"
-                                    episodes.all { it.isFinished } -> "▶  Play Again"
-                                    else -> "▶  Play S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}"
-                                },
-                                fontSize = 17.sp, fontWeight = FontWeight.Bold
-                            )
-                        }
+                        TvButton(
+                            text = when {
+                                continueTarget.incomplete ->
+                                    "▶  Stream S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}" +
+                                        " · ${(continueTarget.downloadPercent * 100).toInt()}% downloaded"
+                                resumeEpisode != null && resumeEpisode.id == continueTarget.id &&
+                                    resumeEpisode.durationMs > 0 ->
+                                    "▶  Resume S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}" +
+                                        " · ${formatWatchTime(resumeEpisode.durationMs - resumeEpisode.positionMs)} left"
+                                resumeEpisode != null && resumeEpisode.id == continueTarget.id ->
+                                    "▶  Resume S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}" +
+                                        " · ${formatWatchTime(resumeEpisode.positionMs)}"
+                                episodes.all { it.isFinished } -> "▶  Play Again"
+                                else -> "▶  Play S${continueTarget.season ?: 1}E${continueTarget.episode ?: 1}"
+                            },
+                            onClick = { onPlay(continueTarget, false) },
+                            containerColor = Color.White,
+                            contentColor = Color.Black,
+                            height = 48.dp,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            focusRequester = playFocus
+                        )
                         if (continueTarget.isInProgress || continueTarget.isFinished) {
-                            Button(
-                                onClick = { onPlay(continueTarget, true) }, shape = RoundedCornerShape(6),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF6D6D6E).copy(alpha = 0.7f),
-                                    contentColor = Color.White
-                                ),
-                                modifier = Modifier.height(48.dp)
-                                    .tvActivate { onPlay(continueTarget, true) }
-                            ) { Text("↺  Restart", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                            TvButton(
+                                "↺  Restart",
+                                onClick = { onPlay(continueTarget, true) },
+                                containerColor = Color(0xFF6D6D6E).copy(alpha = 0.7f),
+                                contentColor = Color.White,
+                                height = 48.dp,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }

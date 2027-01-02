@@ -33,6 +33,9 @@ import com.flametv.ui.theme.BackgroundBlack
 import com.flametv.ui.theme.FlameRed
 import com.flametv.ui.theme.SurfaceDark
 import com.flametv.ui.theme.TextSecondary
+import androidx.compose.ui.focus.FocusRequester
+import com.flametv.ui.component.FocusOnEntry
+import com.flametv.ui.component.TvButton
 import com.flametv.ui.LibraryViewModel
 
 /**
@@ -52,6 +55,8 @@ fun AddTorrentScreen(viewModel: LibraryViewModel) {
     val message by viewModel.requestMessage.collectAsState()
     var magnetTitle by remember { mutableStateOf("") }
     var magnetLink by remember { mutableStateOf("") }
+    val addFocus = remember { FocusRequester() }
+    FocusOnEntry(addFocus)
 
     LazyColumn(
         Modifier.fillMaxSize().background(BackgroundBlack),
@@ -132,21 +137,16 @@ fun AddTorrentScreen(viewModel: LibraryViewModel) {
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Button(
+                    TvButton(
+                        "Add magnet / torrent link",
                         onClick = { viewModel.requestMagnet(magnetTitle, magnetLink) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = FlameRed,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.height(46.dp)
-                            .tvActivate { viewModel.requestMagnet(magnetTitle, magnetLink) }
-                    ) {
-                        Text(
-                            "Add magnet / torrent link",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                        containerColor = FlameRed,
+                        contentColor = Color.White,
+                        height = 48.dp,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        focusRequester = addFocus
+                    )
                 }
             }
         }

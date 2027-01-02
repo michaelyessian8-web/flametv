@@ -31,6 +31,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flametv.ui.tvActivate
+import androidx.compose.ui.focus.FocusRequester
+import com.flametv.ui.component.TvButton
 
 @Composable
 fun PlaybackErrorOverlay(
@@ -46,6 +48,24 @@ fun PlaybackErrorOverlay(
 ) {
     val clipboard = LocalClipboardManager.current
     var showDetails by remember(state.technicalDetails) { mutableStateOf(false) }
+    val nextFocus = remember { FocusRequester() }
+    val switchFocus = remember { FocusRequester() }
+    val sourcesFocus = remember { FocusRequester() }
+    val backFocus = remember { FocusRequester() }
+    val detailsFocus = remember { FocusRequester() }
+    val copyFocus = remember { FocusRequester() }
+    LaunchedEffect(state.canRetry, state.canTryNextSource, state.canSwitchBackend, state.canOpenSourcePicker, busy) {
+        kotlinx.coroutines.delay(150)
+        runCatching {
+            when {
+                state.canRetry && !busy -> primaryFocus.requestFocus()
+                state.canTryNextSource && !busy -> nextFocus.requestFocus()
+                state.canSwitchBackend && !busy -> switchFocus.requestFocus()
+                state.canOpenSourcePicker && !busy -> sourcesFocus.requestFocus()
+                else -> backFocus.requestFocus()
+            }
+        }
+    }
     Box(
         modifier
             .widthIn(max = 760.dp)
@@ -58,50 +78,80 @@ fun PlaybackErrorOverlay(
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (state.canRetry) {
-                    Button(
+                    TvButton(
+                        if (busy) "Retrying…" else "Retry",
                         onClick = onRetry,
                         enabled = !busy,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                        modifier = Modifier.focusRequester(primaryFocus).tvActivate { if (!busy) onRetry() }
-                    ) { Text(if (busy) "Retrying…" else "Retry", fontWeight = FontWeight.Bold) }
+                        containerColor = Color.White,
+                        contentColor = Color.Black,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        focusRequester = primaryFocus
+                    )
                 }
                 if (state.canTryNextSource) {
-                    Button(
+                    TvButton(
+                        "Try Next Source",
                         onClick = onNextSource,
                         enabled = !busy,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A32), contentColor = Color.White),
-                        modifier = Modifier.tvActivate { if (!busy) onNextSource() }
-                    ) { Text("Try Next Source") }
+                        containerColor = Color(0xFF2A2A32),
+                        contentColor = Color.White,
+                        fontSize = 15.sp,
+                        focusRequester = nextFocus
+                    )
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (state.canSwitchBackend) {
-                    TextButton(onClick = onSwitchBackend, enabled = !busy,
-                        modifier = Modifier.tvActivate { if (!busy) onSwitchBackend() }) {
-                        Text("Switch player", color = Color(0xFFBFD7FF))
-                    }
+                    TvButton(
+                        "Switch player",
+                        onClick = onSwitchBackend,
+                        enabled = !busy,
+                        containerColor = Color(0xFF2A2A32),
+                        contentColor = Color(0xFFBFD7FF),
+                        fontSize = 13.sp,
+                        focusRequester = switchFocus
+                    )
                 }
                 if (state.canOpenSourcePicker) {
-                    TextButton(onClick = onOpenSources, enabled = !busy,
-                        modifier = Modifier.tvActivate { if (!busy) onOpenSources() }) {
-                        Text("Source picker", color = Color(0xFFBFD7FF))
-                    }
+                    TvButton(
+                        "Source picker",
+                        onClick = onOpenSources,
+                        enabled = !busy,
+                        containerColor = Color(0xFF2A2A32),
+                        contentColor = Color(0xFFBFD7FF),
+                        fontSize = 13.sp,
+                        focusRequester = sourcesFocus
+                    )
                 }
-                TextButton(onClick = onBack, modifier = Modifier.tvActivate(onBack)) {
-                    Text("Back", color = Color(0xFFCCCCCC))
-                }
+                TvButton(
+                    "Back",
+                    onClick = onBack,
+                    containerColor = Color(0xFF2A2A32),
+                    contentColor = Color(0xFFCCCCCC),
+                    fontSize = 13.sp,
+                    focusRequester = backFocus
+                )
             }
 
-            TextButton(onClick = { showDetails = !showDetails },
-                modifier = Modifier.tvActivate { showDetails = !showDetails }) {
-                Text(if (showDetails) "Hide technical details" else "Technical details", color = Color(0xFF9A9AA3))
-            }
+            TvButton(
+                if (showDetails) "Hide technical details" else "Technical details",
+                onClick = { showDetails = !showDetails },
+                containerColor = Color(0xFF2A2A32),
+                contentColor = Color(0xFF9A9AA3),
+                fontSize = 13.sp,
+                focusRequester = detailsFocus
+            )
             if (showDetails) {
                 Text(state.technicalDetails, color = Color(0xFF9A9AA3), fontSize = 12.sp, lineHeight = 17.sp)
-                TextButton(onClick = { clipboard.setText(AnnotatedString(state.technicalDetails)) },
-                    modifier = Modifier.tvActivate { clipboard.setText(AnnotatedString(state.technicalDetails)) }) {
-                    Text("Copy details", color = Color(0xFFBFD7FF))
-                }
+                TvButton(
+                    "Copy details",
+                    onClick = { clipboard.setText(AnnotatedString(state.technicalDetails)) },
+                    containerColor = Color(0xFF2A2A32),
+                    contentColor = Color(0xFFBFD7FF),
+                    fontSize = 13.sp,
+                    focusRequester = copyFocus
+                )
             }
         }
     }
@@ -124,9 +174,13 @@ fun PlaybackStatusBanner(
         Text(text, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
         if (onCancel != null) {
             Spacer(Modifier.height(0.dp))
-            TextButton(onClick = onCancel, modifier = Modifier.tvActivate(onCancel)) {
-                Text("Cancel", color = Color(0xFFCCCCCC))
-            }
+            TvButton(
+                "Cancel",
+                onClick = onCancel,
+                containerColor = Color(0xFF2A2A32),
+                contentColor = Color(0xFFCCCCCC),
+                fontSize = 13.sp
+            )
         }
     }
 }

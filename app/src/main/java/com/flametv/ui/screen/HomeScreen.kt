@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -40,8 +41,10 @@ import com.flametv.data.network.TorBoxClient
 import com.flametv.data.network.TmdbItem
 import com.flametv.ui.DiscoverRow
 import com.flametv.ui.LibraryViewModel
+import com.flametv.ui.component.FocusOnEntry
 import com.flametv.ui.component.MediaCard
 import com.flametv.ui.component.SectionTitle
+import com.flametv.ui.component.TvButton
 import com.flametv.ui.groupedShows
 import com.flametv.ui.isCompactWidth
 import com.flametv.ui.normalizedTitle
@@ -268,13 +271,13 @@ fun HomeScreen(
                 Box(
                     Modifier.fillMaxWidth().padding(horizontal = pagePad, vertical = 8.dp)
                 ) {
-                    Button(
+                    TvButton(
+                        "Open Discover",
                         onClick = onOpenDiscover,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF2A2A32), contentColor = Color.White
-                        ),
-                        modifier = Modifier.tvActivate(onOpenDiscover)
-                    ) { Text("Open Discover", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                        containerColor = Color(0xFF2A2A32),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -390,6 +393,8 @@ private fun LazyListScope.catalogRail(
 @Composable
 private fun HeroBanner(item: MediaItemEntity, onPlay: () -> Unit, onDetails: () -> Unit) {
     val heroCompact = isCompactWidth()
+    val playFocus = remember { FocusRequester() }
+    FocusOnEntry(playFocus)
     Box(Modifier.fillMaxWidth().height(if (heroCompact) 300.dp else 420.dp)) {
         val backdrop = item.backdropUrl.ifBlank { item.episodeStillUrl }.ifBlank { item.posterUrl }
         if (backdrop.isNotBlank()) {
@@ -442,20 +447,25 @@ private fun HeroBanner(item: MediaItemEntity, onPlay: () -> Unit, onDetails: () 
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Initial focus target for the remote: pressing OK on this hero Play works on entry.
-                Button(
+                TvButton(
+                    "▶  Play",
                     onClick = onPlay,
-                    shape = RoundedCornerShape(6),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                    modifier = Modifier.height(48.dp).tvActivate(onPlay)
-                ) { Text("▶  Play", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
-                Button(
+                    containerColor = Color.White,
+                    contentColor = Color.Black,
+                    height = 48.dp,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    focusRequester = playFocus
+                )
+                TvButton(
+                    "More Info",
                     onClick = onDetails,
-                    shape = RoundedCornerShape(6),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF6D6D6E).copy(alpha = 0.7f), contentColor = Color.White
-                    ),
-                    modifier = Modifier.height(48.dp).tvActivate(onDetails)
-                ) { Text("More Info", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                    containerColor = Color(0xFF6D6D6E).copy(alpha = 0.7f),
+                    contentColor = Color.White,
+                    height = 48.dp,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }

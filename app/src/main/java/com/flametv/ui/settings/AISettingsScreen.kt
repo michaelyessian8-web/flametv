@@ -34,6 +34,9 @@ import com.flametv.ui.theme.BackgroundBlack
 import com.flametv.ui.theme.FlameRed
 import com.flametv.ui.theme.TextSecondary
 import com.flametv.ui.tvActivate
+import androidx.compose.ui.focus.FocusRequester
+import com.flametv.ui.component.FocusOnEntry
+import com.flametv.ui.component.TvButton
 
 /**
  * AI & Playback Optimization settings screen.
@@ -52,6 +55,12 @@ fun AISettingsScreen(
     // Capture delegated properties into local vals so smart casts work
     val lastError = aiStatus.lastError
     val latencyMs = aiStatus.latencyMs
+    val backFocus = remember { FocusRequester() }
+    val refreshFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(250)
+        runCatching { refreshFocus.requestFocus() }
+    }
 
     androidx.compose.foundation.layout.Box(
         modifier = Modifier.fillMaxSize().background(BackgroundBlack).padding(16.dp)
@@ -66,9 +75,16 @@ fun AISettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = onBack, modifier = Modifier.tvActivate { onBack() }) {
-                    Text("← Back", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                }
+                TvButton(
+                    "←  Back",
+                    onClick = onBack,
+                    containerColor = Color(0xFF6D6D6E).copy(alpha = 0.7f),
+                    contentColor = Color.White,
+                    height = 44.dp,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    focusRequester = backFocus
+                )
                 Text(
                     "AI & Playback Optimization",
                     color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold
@@ -145,15 +161,16 @@ fun AISettingsScreen(
             }
 
             // Refresh button
-            Button(
+            TvButton(
+                "Refresh AI Status",
                 onClick = { viewModel.refreshAIStatus() },
-                modifier = Modifier.fillMaxWidth().tvActivate { viewModel.refreshAIStatus() },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = FlameRed, contentColor = Color.White
-                )
-            ) {
-                Text("Refresh AI Status", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            }
+                containerColor = FlameRed,
+                contentColor = Color.White,
+                modifier = Modifier.fillMaxWidth(),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                focusRequester = refreshFocus
+            )
 
             // Divider
             androidx.compose.foundation.layout.Box(
@@ -189,7 +206,7 @@ fun AISettingsScreen(
                         label = label,
                         value = value,
                         ok = ok,
-                        modifier = Modifier.fillMaxWidth().tvActivate {}
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
@@ -247,8 +264,7 @@ private fun DetailRow(
     Row(
         modifier = modifier.fillMaxWidth()
             .padding(vertical = 6.dp)
-            .background(Color(0xFF1C1C22), RoundedCornerShape(6.dp))
-            .clickable { /* row is read-only */ },
+            .background(Color(0xFF1C1C22), RoundedCornerShape(6.dp)),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(

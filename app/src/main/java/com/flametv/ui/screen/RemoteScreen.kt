@@ -28,6 +28,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.net.HttpURLConnection
 import java.net.URL
+import androidx.compose.ui.focus.FocusRequester
+import com.flametv.ui.component.FocusOnEntry
+import com.flametv.ui.component.TvButton
 
 private val RemoteBg = Color(0xFF121212)
 private val RemoteBtn = Color(0xFF2A2A2A)
@@ -39,6 +42,8 @@ fun RemoteScreen(viewModel: LibraryViewModel) {
     val settings by viewModel.settings.collectAsState()
     val serverBase = settings.serverUrl.trimEnd('/')
     var status by remember { mutableStateOf("") }
+    val okFocus = remember { FocusRequester() }
+    FocusOnEntry(okFocus)
 
     fun sendCmd(op: String) {
         status = "Sending $op…"
@@ -86,7 +91,7 @@ fun RemoteScreen(viewModel: LibraryViewModel) {
             RemoteButton("▲ Up", "up") { sendCmd("up") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 RemoteButton("◀ Left", "left") { sendCmd("left") }
-                RemoteButton("OK", "ok") { sendCmd("ok") }
+                RemoteButton("OK", "ok", focusRequester = okFocus) { sendCmd("ok") }
                 RemoteButton("Right ▶", "right") { sendCmd("right") }
             }
             RemoteButton("▼ Down", "down") { sendCmd("down") }
@@ -114,13 +119,21 @@ fun RemoteScreen(viewModel: LibraryViewModel) {
 }
 
 @Composable
-private fun RemoteButton(label: String, op: String, onClick: () -> Unit) {
-    Button(
+private fun RemoteButton(
+    label: String,
+    op: String,
+    onClick: () -> Unit,
+    focusRequester: FocusRequester? = null
+) {
+    TvButton(
+        label,
         onClick = onClick,
-        colors = ButtonDefaults.buttonColors(containerColor = RemoteBtn, contentColor = Color.White),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.padding(4.dp)
-    ) {
-        Text(label, fontSize = 14.sp)
-    }
+        modifier = Modifier.padding(4.dp),
+        containerColor = RemoteBtn,
+        contentColor = Color.White,
+        height = 48.dp,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        focusRequester = focusRequester
+    )
 }

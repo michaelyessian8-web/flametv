@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -57,8 +58,11 @@ import com.flametv.data.network.TorBoxClient
 import com.flametv.data.network.TmdbSeason
 import com.flametv.ui.DiscoverRow
 import com.flametv.ui.LibraryViewModel
+import com.flametv.ui.component.FocusOnEntry
 import com.flametv.ui.component.SectionTitle
+import com.flametv.ui.component.TvButton
 import com.flametv.ui.component.TvFocusCard
+import com.flametv.ui.component.TvFocusRow
 import com.flametv.ui.isCompactWidth
 import com.flametv.ui.normalizedTitle
 import com.flametv.ui.pagePadding
@@ -321,15 +325,16 @@ fun DiscoverScreen(
                         colors = discoverFieldColors(),
                         modifier = Modifier.weight(1f)
                     )
-                    Button(
+                    TvButton(
+                        "Search",
                         onClick = { viewModel.searchTmdb(query) },
                         enabled = !loading,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF2A2A32), contentColor = Color.White
-                        ),
-                        modifier = Modifier.height(52.dp)
-                            .tvActivate { if (!loading) viewModel.searchTmdb(query) }
-                    ) { Text("Search", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                        containerColor = Color(0xFF2A2A32),
+                        contentColor = Color.White,
+                        height = 52.dp,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                                     }
                 if (loading) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -422,16 +427,15 @@ fun DiscoverScreen(
                     Modifier.fillMaxWidth().padding(horizontal = pagePad, vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Button(
+                    TvButton(
+                        "Load 100 more titles",
                         onClick = { viewModel.loadMoreDiscover() },
                         enabled = !loading,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF2A2A32), contentColor = Color.White
-                        ),
-                        modifier = Modifier.tvActivate {
-                            if (!loading) viewModel.loadMoreDiscover()
-                        }
-                    ) { Text("Load 100 more titles", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                        containerColor = Color(0xFF2A2A32),
+                        contentColor = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -594,6 +598,12 @@ private fun TmdbDetailView(
     val pagePad = pagePadding()
     val overviewEndPad = if (isCompactWidth()) pagePad else 200.dp
     val textFraction = if (isCompactWidth()) 0.95f else 0.65f
+    val playFocus = remember { FocusRequester() }
+    val backFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(150)
+        runCatching { if (inLibrary) playFocus.requestFocus() else backFocus.requestFocus() }
+    }
     val backdrop = item.backdropUrl().ifBlank { item.posterUrl() }
 
     LazyColumn(
@@ -650,72 +660,60 @@ private fun TmdbDetailView(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Button(
-                            onClick = onBack, shape = RoundedCornerShape(6),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF6D6D6E).copy(alpha = 0.7f),
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier.height(48.dp).tvActivate { onBack() }
-                        ) { Text("←  Back", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
-                        Button(
-                            onClick = onPlay, enabled = inLibrary,
-                            shape = RoundedCornerShape(6),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White, contentColor = Color.Black,
-                                disabledContainerColor = Color(0xFF3A3A44),
-                                disabledContentColor = Color(0xFF9E9EA7)
-                            ),
-                            modifier = Modifier.height(48.dp).tvActivate { if (inLibrary) onPlay() }
-                        ) {
-                            Text(
-                                if (inLibrary) "▶  Play" else "▶  Play · not in library",
-                                fontSize = 16.sp, fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Button(
+                        TvButton(
+                            "←  Back",
+                            onClick = onBack,
+                            containerColor = Color(0xFF6D6D6E).copy(alpha = 0.7f),
+                            contentColor = Color.White,
+                            height = 48.dp,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            focusRequester = backFocus
+                        )
+                        TvButton(
+                            if (inLibrary) "▶  Play" else "▶  Play · not in library",
+                            onClick = onPlay,
+                            enabled = inLibrary,
+                            containerColor = Color.White,
+                            contentColor = Color.Black,
+                            height = 48.dp,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            focusRequester = playFocus
+                        )
+                        TvButton(
+                            when {
+                                inLibrary -> "⬇  Download · in library"
+                                !canRequest -> "⬇  Download · phone only"
+                                requestState != null -> "⬇  ${requestStateLabel(requestState)}"
+                                else -> "⬇  Download"
+                            },
                             onClick = onDownload,
                             enabled = canRequest && !inLibrary && requestState == null,
-                            shape = RoundedCornerShape(6),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF2A2A32), contentColor = Color.White,
-                                disabledContainerColor = Color(0xFF3A3A44),
-                                disabledContentColor = Color(0xFF9E9EA7)
-                            ),
-                            modifier = Modifier.height(48.dp)
-                                .tvActivate {
-                                    if (canRequest && !inLibrary && requestState == null) onDownload()
-                                }
-                        ) {
-                            Text(
-                                when {
-                                    inLibrary -> "⬇  Download · in library"
-                                    !canRequest -> "⬇  Download · phone only"
-                                    requestState != null -> "⬇  ${requestStateLabel(requestState)}"
-                                    else -> "⬇  Download"
-                                },
-                                fontSize = 16.sp, fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Button(
-                            onClick = onStream, shape = RoundedCornerShape(6),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = FlameRed, contentColor = Color.White
-                            ),
-                            modifier = Modifier.height(48.dp).tvActivate { onStream() }
-                        ) {
-                            Text("∞  Stream", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = onCast, shape = RoundedCornerShape(6),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF2A2A32), contentColor = Color.White
-                            ),
-                            modifier = Modifier.height(48.dp).tvActivate { onCast() }
-                        ) {
-                            Text("📺 Cast", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        }
+                            containerColor = Color(0xFF2A2A32),
+                            contentColor = Color.White,
+                            height = 48.dp,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TvButton(
+                            "∞  Stream",
+                            onClick = onStream,
+                            containerColor = FlameRed,
+                            contentColor = Color.White,
+                            height = 48.dp,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TvButton(
+                            "📺 Cast",
+                            onClick = onCast,
+                            containerColor = Color(0xFF2A2A32),
+                            contentColor = Color.White,
+                            height = 48.dp,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -812,49 +810,50 @@ private fun CandidatePickerPanel(
                     " · %.2f GiB".format(c.size / 1073741824.0)
                 } else ""
                 val disabled = c.overBudget
-                Column(
-                    Modifier.fillMaxWidth()
-                        .background(Color(0xFF2A2A32), RoundedCornerShape(8.dp))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                TvFocusRow(
+                    onClick = { if (!disabled) onPick(c) },
+                    enabled = !disabled,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        c.title.ifBlank { "(unnamed source)" },
-                        color = if (disabled) Color(0xFF9E9EA7) else Color.White,
-                        fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        (c.metaLine.ifBlank { "source" }) + sizeLabel +
-                            if (disabled) " · too large for free space" else "",
-                        color = if (disabled) Color(0xFFFFAB91) else Color(0xFFFFCC80),
-                        fontSize = 11.sp
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { if (!disabled) onPick(c) },
-                            enabled = !disabled,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = FlameRed, contentColor = Color.White,
-                                disabledContainerColor = Color(0xFF3A3A44),
-                                disabledContentColor = Color(0xFF9E9EA7)
-                            ),
-                            modifier = Modifier.height(36.dp).tvActivate { if (!disabled) onPick(c) }
+                    Column(
+                        Modifier.fillMaxWidth().padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            c.title.ifBlank { "(unnamed source)" },
+                            color = if (disabled) Color(0xFF9E9EA7) else Color.White,
+                            fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            (c.metaLine.ifBlank { "source" }) + sizeLabel +
+                                if (disabled) " · too large for free space" else "",
+                            color = if (disabled) Color(0xFFFFAB91) else Color(0xFFFFCC80),
+                            fontSize = 11.sp
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(if (disabled) "Too large" else "Stream this", fontSize = 12.sp)
+                            Text(
+                                if (disabled) "Too large" else "Stream this →",
+                                color = if (disabled) Color(0xFF9E9EA7) else Color(0xFF4CAF50),
+                                fontSize = 12.sp, fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
+            TvButton(
+                "Close",
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF3A3A44), contentColor = Color.White
-                ),
-                modifier = Modifier.tvActivate { onDismiss() }
-            ) { Text("Close", fontSize = 12.sp) }
+                containerColor = Color(0xFF3A3A44),
+                contentColor = Color.White,
+                fontSize = 12.sp
+            )
         }
     }
 }
@@ -917,13 +916,13 @@ private fun StreamBufferingPanel(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
+                    TvButton(
+                        "Cancel",
                         onClick = onCancelStream,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF3A3A44), contentColor = Color.White
-                        ),
-                        modifier = Modifier.tvActivate { onCancelStream() }
-                    ) { Text("Cancel", fontSize = 12.sp) }
+                        containerColor = Color(0xFF3A3A44),
+                        contentColor = Color.White,
+                        fontSize = 12.sp
+                    )
                 }
             }
         }
@@ -980,28 +979,31 @@ private fun SeasonEpisodeRow(
         modifier = Modifier.padding(top = 10.dp)
     )
     eps.sortedWith(compareBy({ it.episodeNumber })).forEach { ep ->
-        Row(
-            Modifier.fillMaxWidth()
-                .background(Color(0xFF1C1C22), RoundedCornerShape(8.dp))
-                .padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        TvFocusRow(
+            onClick = { onStreamEpisode(ep) },
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("S%02dE%02d".format(ep.seasonNumber, ep.episodeNumber) +
-                        (if (ep.name.isNotBlank()) " · ${ep.name}" else ""),
-                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                if (ep.overview.isNotBlank()) {
-                    Text(ep.overview, color = TextSecondary, fontSize = 11.sp,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp))
+            Row(
+                Modifier.fillMaxWidth().padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("S%02dE%02d".format(ep.seasonNumber, ep.episodeNumber) +
+                            (if (ep.name.isNotBlank()) " · ${ep.name}" else ""),
+                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    if (ep.overview.isNotBlank()) {
+                        Text(ep.overview, color = TextSecondary, fontSize = 11.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp))
+                    }
                 }
+                Text(
+                    "∞  Stream",
+                    color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 12.dp)
+                )
             }
-            Button(
-                onClick = { onStreamEpisode(ep) },
-                colors = ButtonDefaults.buttonColors(containerColor = FlameRed, contentColor = Color.White),
-                modifier = Modifier.height(36.dp).tvActivate { onStreamEpisode(ep) }
-            ) { Text("∞  Stream", fontSize = 12.sp) }
         }
     }
 }

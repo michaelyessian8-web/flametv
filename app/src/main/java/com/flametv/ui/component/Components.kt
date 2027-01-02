@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,9 +39,12 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalIndication
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -81,6 +86,144 @@ fun TvFocusCard(
             .tvClickable { onClick() },
         contentAlignment = Alignment.Center
     ) { content(focused) }
+}
+
+/**
+ * Primary/secondary action with an unmistakable TV cursor: white 3dp border,
+ * 4% scale on focus, press feedback on touch, and Center/Enter activation.
+ * Use instead of a bare Material Button wherever the cursor must be obvious.
+ */
+@Composable
+fun TvButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    containerColor: Color = Color(0xFF2A2A32),
+    contentColor: Color = Color.White,
+    height: Dp = 48.dp,
+    fontSize: TextUnit = 14.sp,
+    fontWeight: FontWeight = FontWeight.SemiBold,
+    focusRequester: FocusRequester? = null
+) {
+    var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val shape = RoundedCornerShape(6.dp)
+    Box(
+        modifier = modifier
+            .height(height)
+            .clip(shape)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { focused = it.isFocused }
+            .graphicsLayer {
+                val s = if (focused) 1.04f else if (pressed) 0.98f else 1f
+                scaleX = s; scaleY = s
+            }
+            .background(if (enabled) containerColor else Color(0xFF2A2A32).copy(alpha = 0.45f), shape)
+            .border(
+                width = if (focused) 3.dp else 1.dp,
+                color = if (focused) Color.White else Color(0xFF555555),
+                shape = shape
+            )
+            .then(
+                if (enabled) Modifier
+                    .focusable()
+                    .clickable(
+                        onClick = onClick,
+                        indication = LocalIndication.current,
+                        interactionSource = interaction
+                    )
+                    .onKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown &&
+                            (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
+                        ) {
+                            onClick()
+                            true
+                        } else false
+                    }
+                else Modifier
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.padding(horizontal = 20.dp)) {
+            Text(
+                text = text,
+                color = if (enabled) contentColor else contentColor.copy(alpha = 0.4f),
+                fontSize = fontSize,
+                fontWeight = fontWeight,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+/**
+ * Focusable content row with the same clear cursor language as [TvButton]:
+ * white border, accent background, subtle scale. Use for whole rows/cards
+ * where the entire surface should be the click target (episode rows, source
+ * candidates, TorBox items).
+ */
+@Composable
+fun TvFocusRow(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    focusRequester: FocusRequester? = null,
+    content: @Composable () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { focused = it.isFocused }
+            .graphicsLayer {
+                val s = if (focused) 1.02f else if (pressed) 0.99f else 1f
+                scaleX = s; scaleY = s
+            }
+            .background(if (focused) Color(0xFF2A2A38) else Color.Transparent, shape)
+            .border(
+                width = if (focused) 3.dp else 1.dp,
+                color = if (focused) Color.White else Color(0xFF3A3A44),
+                shape = shape
+            )
+            .then(
+                if (enabled) Modifier
+                    .focusable()
+                    .clickable(
+                        onClick = onClick,
+                        indication = LocalIndication.current,
+                        interactionSource = interaction
+                    )
+                    .onKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown &&
+                            (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
+                        ) {
+                            onClick()
+                            true
+                        } else false
+                    }
+                else Modifier
+            ),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        content()
+    }
+}
+
+/** Requests focus on [requester] once the screen/entry is composed. */
+@Composable
+fun FocusOnEntry(requester: FocusRequester, delayMs: Long = 150L) {
+    LaunchedEffect(requester) {
+        kotlinx.coroutines.delay(delayMs)
+        runCatching { requester.requestFocus() }
+    }
 }
 
 /** 16:9 backdrop card used in horizontal carousels, with optional watch-progress bar. */

@@ -40,6 +40,9 @@ import com.flametv.ui.theme.BackgroundBlack
 import com.flametv.ui.theme.FlameRed
 import com.flametv.ui.theme.TextSecondary
 import com.flametv.ui.tvActivate
+import androidx.compose.ui.focus.FocusRequester
+import com.flametv.ui.component.FocusOnEntry
+import com.flametv.ui.component.TvButton
 
 @Composable
 fun TorBoxAuthScreen(
@@ -50,6 +53,23 @@ fun TorBoxAuthScreen(
     val settings by viewModel.settings.collectAsState()
     var keyInput by remember(settings.torboxApiKey) { mutableStateOf(settings.torboxApiKey) }
     var showDeviceCode by remember { mutableStateOf(false) }
+    val saveFocus = remember { FocusRequester() }
+    val generateFocus = remember { FocusRequester() }
+    val startFocus = remember { FocusRequester() }
+    val cancelFocus = remember { FocusRequester() }
+    val retryFocus = remember { FocusRequester() }
+    val backFocus = remember { FocusRequester() }
+    LaunchedEffect(showDeviceCode, state) {
+        kotlinx.coroutines.delay(250)
+        runCatching {
+            when {
+                showDeviceCode && state is TorBoxAuthState.WaitingForUser -> cancelFocus.requestFocus()
+                showDeviceCode && state is TorBoxAuthState.Error -> retryFocus.requestFocus()
+                showDeviceCode && state is TorBoxAuthState.Starting -> startFocus.requestFocus()
+                else -> saveFocus.requestFocus()
+            }
+        }
+    }
 
     androidx.compose.foundation.layout.Box(
         modifier = Modifier.fillMaxSize().background(BackgroundBlack).padding(32.dp)
@@ -75,13 +95,16 @@ fun TorBoxAuthScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Button(
+            TvButton(
+                "Save API Key",
                 onClick = { viewModel.saveTorboxKey(keyInput) },
-                colors = ButtonDefaults.buttonColors(containerColor = FlameRed, contentColor = Color.White),
-                modifier = Modifier.height(48.dp).tvActivate { viewModel.saveTorboxKey(keyInput) }
-            ) {
-                Text("Save API Key", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            }
+                containerColor = FlameRed,
+                contentColor = Color.White,
+                height = 48.dp,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                focusRequester = saveFocus
+            )
 
             if (settings.torboxApiKey.isNotBlank()) {
                 Text("✅ API key saved (${settings.torboxApiKey.take(8)}…)", color = Color(0xFF4CAF50), fontSize = 14.sp)
@@ -94,13 +117,15 @@ fun TorBoxAuthScreen(
             if (settings.serverAuthToken.isNotBlank()) {
                 Text("Server auth token saved (${settings.serverAuthToken.take(8)}…)", color = Color(0xFF4CAF50), fontSize = 14.sp)
             }
-            Button(
+            TvButton(
+                "Generate Token",
                 onClick = { viewModel.generateServerAuthToken() },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A32), contentColor = Color.White),
-                modifier = Modifier.height(40.dp).tvActivate { viewModel.generateServerAuthToken() }
-            ) {
-                Text("Generate Token", fontSize = 14.sp)
-            }
+                containerColor = Color(0xFF2A2A32),
+                contentColor = Color.White,
+                height = 40.dp,
+                fontSize = 14.sp,
+                focusRequester = generateFocus
+            )
             if (settings.serverAuthToken.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text("Set this on the server:", color = TextSecondary, fontSize = 14.sp)
@@ -109,20 +134,27 @@ fun TorBoxAuthScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            TextButton(onClick = { showDeviceCode = !showDeviceCode }) {
-                Text(if (showDeviceCode) "Hide device-code flow" else "Use device-code flow instead", color = TextSecondary, fontSize = 14.sp)
-            }
+            TvButton(
+                if (showDeviceCode) "Hide device-code flow" else "Use device-code flow instead",
+                onClick = { showDeviceCode = !showDeviceCode },
+                containerColor = Color(0xFF2A2A32),
+                contentColor = Color.White,
+                height = 40.dp,
+                fontSize = 14.sp
+            )
 
             if (showDeviceCode) {
                 when (state) {
                     is TorBoxAuthState.Idle -> {
-                        Button(
+                        TvButton(
+                            "Start device code flow",
                             onClick = { viewModel.startTorBoxAuth() },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A32), contentColor = Color.White),
-                            modifier = Modifier.height(40.dp).tvActivate { viewModel.startTorBoxAuth() }
-                        ) {
-                            Text("Start device code flow", fontSize = 14.sp)
-                        }
+                            containerColor = Color(0xFF2A2A32),
+                            contentColor = Color.White,
+                            height = 40.dp,
+                            fontSize = 14.sp,
+                            focusRequester = startFocus
+                        )
                     }
                     is TorBoxAuthState.Starting -> {
                         Text("Starting device code flow…", color = TextSecondary, fontSize = 16.sp)
@@ -155,13 +187,15 @@ fun TorBoxAuthScreen(
                         Text(s.userCode, color = FlameRed, fontSize = 48.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         Text("Waiting for you to approve…", color = TextSecondary, fontSize = 14.sp)
-                        Button(
+                        TvButton(
+                            "Cancel",
                             onClick = { viewModel.cancelTorBoxAuth() },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6D6D6E), contentColor = Color.White),
-                            modifier = Modifier.height(40.dp).tvActivate { viewModel.cancelTorBoxAuth() }
-                        ) {
-                            Text("Cancel", fontSize = 14.sp)
-                        }
+                            containerColor = Color(0xFF6D6D6E),
+                            contentColor = Color.White,
+                            height = 40.dp,
+                            fontSize = 14.sp,
+                            focusRequester = cancelFocus
+                        )
                     }
                     is TorBoxAuthState.Authenticated -> {
                         val s = state as TorBoxAuthState.Authenticated
@@ -171,25 +205,29 @@ fun TorBoxAuthScreen(
                     is TorBoxAuthState.Error -> {
                         val s = state as TorBoxAuthState.Error
                         Text("Error: ${s.message}", color = Color(0xFFFF5252), fontSize = 16.sp)
-                        Button(
+                        TvButton(
+                            "Retry",
                             onClick = { viewModel.startTorBoxAuth() },
-                            colors = ButtonDefaults.buttonColors(containerColor = FlameRed, contentColor = Color.White),
-                            modifier = Modifier.height(40.dp).tvActivate { viewModel.startTorBoxAuth() }
-                        ) {
-                            Text("Retry", fontSize = 14.sp)
-                        }
+                            containerColor = FlameRed,
+                            contentColor = Color.White,
+                            height = 40.dp,
+                            fontSize = 14.sp,
+                            focusRequester = retryFocus
+                        )
                     }
                 }
             }
 
             Spacer(Modifier.height(16.dp))
-            Button(
+            TvButton(
+                "Back",
                 onClick = onBack,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A32), contentColor = Color.White),
-                modifier = Modifier.height(40.dp).tvActivate(onBack)
-            ) {
-                Text("Back", fontSize = 14.sp)
-            }
+                containerColor = Color(0xFF2A2A32),
+                contentColor = Color.White,
+                height = 40.dp,
+                fontSize = 14.sp,
+                focusRequester = backFocus
+            )
         }
     }
 }
